@@ -8192,7 +8192,7 @@ function reconciliarViagensComCadencias(grupos, cap) {
           nova.historicoProgramacao.push({
             data: criadoEm,
             usuario: criadoPor,
-            evento: `Descarga calculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${nova.dtDescProg} ${nova.horaDescProg}`,
+            evento: `Descarga calculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${nova.dtDescProg} ${nova.horaDescProg}${sufixoAjusteDescarga(nova)}`,
           });
         }
         ops.push({ tipo: 'criar', chave: `grupo:${key}#${i}`, viagem: nova, motivo: grupoNovo ? 'Cadência nova' : 'Volume aumentou' });
@@ -8854,7 +8854,7 @@ function renderCardsOfertadasTransportador() {
           </div>
           <div class="transp-datas">
             <div class="d"><div class="lbl">↑ Carregamento</div><div class="val">${fmtShort(progCarreg)} ${horaCarreg}</div></div>
-            <div class="d"><div class="lbl">↓ Descarga</div><div class="val">${fmtShort(progDesc)} ${horaDesc}</div></div>
+            <div class="d"><div class="lbl">↓ Descarga</div><div class="val">${fmtShort(progDesc)} ${horaDesc} ${marcaAjusteDescarga(v)}</div></div>
           </div>
           ${prazoAceiteHtml(v, false)}
           ${freteOfertaCardHtml(v)}
@@ -9118,6 +9118,7 @@ function renderViagensTable() {
               ${descEditavel ? '' : 'disabled'}
               title="${descEditavel ? 'Viagem CIF — data de descarga editável manualmente' : 'Calculado automaticamente a partir do carregamento + leadtime (Fornecedores + aba Leadtime) — não editável diretamente'}">
             ${marcaAvisoData(alertaDesc)}
+            ${descEditavel ? '' : marcaAjusteDescarga(v)}
             ${(!descEditavel && semLeadtime) ? `<span style="color:var(--danger);font-size:13px;cursor:help;flex-shrink:0" title="Sem leadtime cadastrado para Origem × Destino desta viagem — a descarga não é calculada automaticamente. Cadastre a rota na aba Leadtime (casando as cidades de Fornecedores e Bases) e reedite o carregamento.">⚠</span>` : ''}
           </div>
         </td>
@@ -15677,6 +15678,7 @@ async function salvarModalDataDesejada() {
     // digitado só vale como fallback pra rota ainda sem leadtime cadastrado.
     v.dtCarregProg = novoCarreg;
     v.dtDescProg = novoDesc;
+    v.descargaAjusteAviso = ''; // digitada à mão; o recálculo abaixo põe o aviso de novo se ajustar
     leadtimeHoras = recalcularDescargaPorLeadtime(v);
   }
   const notaProgramacao = semProgramacaoAinda
@@ -15694,7 +15696,7 @@ async function salvarModalDataDesejada() {
     v.historicoProgramacao.push({
       data: new Date().toISOString(),
       usuario: _authUsuarioAtual?.nome || '',
-      evento: `Descarga da Programação recalculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${v.dtDescProg} ${v.horaDescProg}`,
+      evento: `Descarga da Programação recalculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${v.dtDescProg} ${v.horaDescProg}${sufixoAjusteDescarga(v)}`,
     });
   }
   if (['Aceito', 'Placa Enviada'].includes(v.status)) {
@@ -15766,6 +15768,7 @@ async function salvarDataProgramacaoInline(realIdx, tipo, valorInput) {
   }
   v[campo] = novo;
   v[campoHora] = novaHora;
+  if (tipo === 'desc') v.descargaAjusteAviso = ''; // descarga digitada à mão: sem aviso de ajuste das 08h
   if (!Array.isArray(v.historicoProgramacao)) v.historicoProgramacao = [];
   v.historicoProgramacao.push({
     data: new Date().toISOString(),
@@ -15784,7 +15787,7 @@ async function salvarDataProgramacaoInline(realIdx, tipo, valorInput) {
       v.historicoProgramacao.push({
         data: new Date().toISOString(),
         usuario: _authUsuarioAtual?.nome || '',
-        evento: `Descarga recalculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${v.dtDescProg} ${v.horaDescProg}`,
+        evento: `Descarga recalculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${v.dtDescProg} ${v.horaDescProg}${sufixoAjusteDescarga(v)}`,
       });
     }
   }
@@ -16226,7 +16229,7 @@ async function salvarAgendamentoInline(realIdx, valor) {
         v.historicoProgramacao.push({
           data: new Date().toISOString(),
           usuario: _authUsuarioAtual?.nome || '',
-          evento: `Descarga recalculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${v.dtDescProg} ${v.horaDescProg}`,
+          evento: `Descarga recalculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${v.dtDescProg} ${v.horaDescProg}${sufixoAjusteDescarga(v)}`,
         });
       }
       if (['Aceito', 'Placa Enviada'].includes(v.status)) {
@@ -16419,7 +16422,7 @@ async function salvarViagem() {
       v.historicoProgramacao.push({
         data: new Date().toISOString(),
         usuario: _authUsuarioAtual?.nome || '',
-        evento: `Descarga recalculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${v.dtDescProg} ${v.horaDescProg}`,
+        evento: `Descarga recalculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${v.dtDescProg} ${v.horaDescProg}${sufixoAjusteDescarga(v)}`,
       });
     }
     if (['Aceito', 'Placa Enviada'].includes(v.status)) {
@@ -18084,7 +18087,7 @@ function reprocessarJanelaCarregamentoRetroativo() {
     if (descargaMudou) {
       v.historicoProgramacao.push({
         data: agora, usuario,
-        evento: `Descarga recalculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${v.dtDescProg} ${v.horaDescProg}`,
+        evento: `Descarga recalculada via leadtime (${leadtimeHoras.toFixed(2)}h): ${v.dtDescProg} ${v.horaDescProg}${sufixoAjusteDescarga(v)}`,
       });
     }
     marcarEAgendar(v);
@@ -18141,23 +18144,48 @@ function buscarLeadtimeHorasParaViagem(v) {
 // Domingo aqui é fixo (não segue o DSR do motorista, ver aplicarFolgaDsr): é a BASE de
 // destino que não opera aos domingos, então a entrega empurra pra segunda independente
 // de qual dia é a folga do motorista escalado.
-//  - depois das 18h            → empurra pro dia seguinte às 8h
+//  Janela de recebimento da base: 08h às 15h (padrão da Amanda, 30/11/2026; antes era só
+//  "depois das 18h" e a chegada de madrugada ficava como calculada, ex.: 03:00).
+//  - antes das 08h (madrugada) → mesmo dia às 8h
+//  - depois das 15h            → dia seguinte às 8h (15:00 em ponto ainda recebe)
 //  - domingo (qualquer hora)   → segunda às 8h
 //  - sábado a partir das 12h   → segunda às 8h
+// Quando empurra, ajustarDataHoraDescarga.motivo diz por quê (vira o aviso na tela/histórico).
+const HORA_INICIO_DESCARGA = 8;
+const HORA_LIMITE_DESCARGA = 15;
 function ajustarDataHoraDescarga(dt) {
   const d = new Date(dt);
-  if (d.getHours() >= 18) {
+  const motivos = [];
+  const minutos = d.getHours() * 60 + d.getMinutes();
+  if (minutos < HORA_INICIO_DESCARGA * 60) {
+    d.setHours(HORA_INICIO_DESCARGA, 0, 0, 0);
+    motivos.push(`chegada antes das ${String(HORA_INICIO_DESCARGA).padStart(2, '0')}h`);
+  } else if (minutos > HORA_LIMITE_DESCARGA * 60) {
     d.setDate(d.getDate() + 1);
-    d.setHours(8, 0, 0, 0);
+    d.setHours(HORA_INICIO_DESCARGA, 0, 0, 0);
+    motivos.push(`chegada depois das ${HORA_LIMITE_DESCARGA}h`);
   }
   if (d.getDay() === 0) {
     d.setDate(d.getDate() + 1);
     d.setHours(8, 0, 0, 0);
+    motivos.push('base não recebe no domingo');
   } else if (d.getDay() === 6 && d.getHours() >= 12) {
     d.setDate(d.getDate() + 2);
     d.setHours(8, 0, 0, 0);
+    motivos.push('base não recebe sábado à tarde');
   }
+  ajustarDataHoraDescarga.motivo = motivos.join('; ');
   return d;
+}
+
+// Aviso de que a descarga calculada foi empurrada para as 08h (v.descargaAjusteAviso, gravado
+// por recalcularDescargaPorLeadtime). Vazio quando a chegada calculada já cabia no horário.
+function sufixoAjusteDescarga(v) {
+  return v && v.descargaAjusteAviso ? ` — ⚠ ajustada para as 08h: ${v.descargaAjusteAviso}` : '';
+}
+function marcaAjusteDescarga(v) {
+  if (!v || !v.descargaAjusteAviso) return '';
+  return `<span style="color:var(--warn,#d97706);font-size:12px;cursor:help;flex-shrink:0" title="Descarga ajustada para as 08h: ${esc(v.descargaAjusteAviso)}. Pelo leadtime a chegada seria nesse horário, mas a base só recebe das ${String(HORA_INICIO_DESCARGA).padStart(2, '0')}h às ${HORA_LIMITE_DESCARGA}h (e não no domingo / sábado à tarde).">🕗</span>`;
 }
 
 function formatarDataHoraProg(d) {
@@ -18227,6 +18255,12 @@ function recalcularDescargaPorLeadtime(v) {
   const { data, hora } = formatarDataHoraProg(ajustado);
   v.dtDescProg = data;
   v.horaDescProg = hora;
+  if (ajustado.getTime() !== bruto.getTime()) {
+    const calc = formatarDataHoraProg(bruto);
+    v.descargaAjusteAviso = `pelo leadtime chegaria ${calc.data.slice(0, 5)} às ${calc.hora} (${ajustarDataHoraDescarga.motivo})`;
+  } else {
+    v.descargaAjusteAviso = '';
+  }
   return leadtimeHoras;
 }
 
