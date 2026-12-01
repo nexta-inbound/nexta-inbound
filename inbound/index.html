@@ -582,6 +582,7 @@
     font-weight: 500;
   }
   .prod-diesel { background: rgba(34,85,204,0.18); color: #8DB0FF; border: 1px solid rgba(141,176,255,0.32); }
+  .prod-diesel-s500 { background: rgba(234,179,8,0.16); color: #FFD54A; border: 1px solid rgba(255,213,74,0.34); }
   .prod-biodiesel { background: rgba(54,209,107,0.16); color: #5DF08B; border: 1px solid rgba(93,240,139,0.30); }
   .prod-hidratado { background: rgba(249,115,22,0.18); color: #FFAE6A; border: 1px solid rgba(255,174,106,0.32); }
   .prod-anidro { background: rgba(124,58,237,0.20); color: #D0B4FF; border: 1px solid rgba(208,180,255,0.30); }
@@ -8004,7 +8005,7 @@ function salvarNovaCadencia() {
 
 function prodTag(p) {
   const cls = p === PRODUTO_RETORNO_VAZIO ? 'prod-retorno'
-    : p.includes('Diesel') ? 'prod-diesel' : p.includes('Biodiesel') ? 'prod-biodiesel' : p.includes('Hidratado') ? 'prod-hidratado' : 'prod-anidro';
+    : p.includes('Diesel') ? (p.includes('S500') ? 'prod-diesel-s500' : 'prod-diesel') : p.includes('Biodiesel') ? 'prod-biodiesel' : p.includes('Hidratado') ? 'prod-hidratado' : 'prod-anidro';
   return `<span class="product-tag ${cls}">${p}</span>`;
 }
 
