@@ -377,6 +377,8 @@
         <button class="btn btn-sm" onclick="baixarModeloPedidos()" title="Baixar planilha modelo de pedidos">Modelo</button>
         <button class="btn btn-sm" id="btn-pedidos-resumo" onclick="togglePedidosResumo()" title="Resumo dos pedidos filtrados: volume total, por operação, quantidade de pedidos e clientes">📊 Resumo</button>
         <button class="btn btn-yellow btn-sm" onclick="document.getElementById('upload-pedidos-input').click()">Importar Excel</button>
+        <!-- Pedidos CIF direto do datalake do SAP, consultado na hora do clique (sem robô). Liberado para administradores e internos. -->
+        <button class="btn btn-sm" id="btn-pedidos-sap" onclick="abrirPedidosSap()" title="Puxar os pedidos CIF direto do SAP (datalake), na hora">📥 Puxar pedidos do SAP</button>
         <button class="btn btn-sm" onclick="exportarPedidosPlanilha()" title="Baixar os pedidos atuais no mesmo arquivo/formato que foi importado">⬇ Exportar Excel</button>
         <button class="btn btn-green btn-sm" onclick="abrirFormPedido(null)">+ Inserir</button>
         <button class="btn btn-danger btn-sm" onclick="limparTodosPedidos()">Limpar todos</button>
@@ -1686,6 +1688,25 @@
           <button class="btn" onclick="freteFecharRestaurarBackup()">Cancelar</button>
           <button class="btn btn-green" onclick="freteConfirmarRestaurarBackup()">Restaurar</button>
         </div>
+      </div>
+    </div>
+  </div>
+  <!-- ── MODAL PEDIDOS DO SAP (datalake, consulta na hora) ───────────────── -->
+  <div id="modal-pedidos-sap" class="modal-backdrop" onclick="fecharPedidosSap(event)">
+    <div class="modal-card" style="max-width:720px;width:96vw;" onclick="event.stopPropagation()">
+      <div class="modal-head">
+        <div style="display:flex;align-items:baseline;gap:8px;">
+          <span style="font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--text-3);text-transform:uppercase;">Datalake SAP · CIF</span>
+          <div style="font-family:var(--font-cond);font-size:16px;font-weight:700;">📥 Pedidos do SAP</div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <input type="date" id="pedsap-dia" class="input" style="font-size:12px;padding:4px 8px;" onchange="consultarPedidosSap()" title="Data de entrega (Data Entrega Portal)"/>
+          <button class="btn btn-sm" onclick="consultarPedidosSap()" title="Consultar o SAP de novo">🔄</button>
+          <button class="btn btn-sm btn-danger" onclick="fecharPedidosSap()">Fechar</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="pedsap-body"><div class="empty">Carregando...</div></div>
       </div>
     </div>
   </div>

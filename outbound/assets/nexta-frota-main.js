@@ -1144,7 +1144,7 @@ function identBadgeHtml(id){
     'Preto Petronas':'background:#111827;color:#fff;border:1px solid #000',
     'Plotado Petronas':'background:repeating-linear-gradient(135deg,#00A19C 0 6px,#0E7C77 6px 12px);color:#fff;border:1px solid #00877F',
   }[v];
-  if(est) return `<span class="badge" style="${est}">${esc(v)}</span>`;
+  if(est) return `<span class="badge ident-tag" data-ident="${esc(v)}" style="${est}">${esc(v)}</span>`;
   return `<span class="badge ${identEhPetronas(v)?'b-teal':'b-gray'}" title="${identEhPetronas(v)?'Valor antigo — edite a placa e escolha Verde, Preto ou Plotado':''}">${esc(v)}</span>`;
 }
 function identOptsHtml(atual){

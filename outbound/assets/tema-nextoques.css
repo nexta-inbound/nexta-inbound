@@ -40,6 +40,12 @@ h1, h2, h3, .page-title, .section-title, .card-title {
   font-family: 'Barlow Condensed', 'Barlow', sans-serif !important; letter-spacing: .01em;
 }
 .btn-lime { color: #111A0A !important; }
+/* Abas em MAIUSCULAS (Amanda 01/12/2026): na Barlow o "l" minusculo e' um traco igual ao "I" ("CIientes") */
+:is(#roteirizador-shell, body) .tab { text-transform: uppercase !important; letter-spacing: .05em !important; }
+/* Amanda 01/12/2026: botao verde cheio (Carregar no Roteirizador, Salvar...) com texto branco ficava ruim -> fundo
+   limao + texto escuro, igual ao .btn-lime */
+:is(#roteirizador-shell, .modal-card, body) .btn-green { background: var(--lime) !important; color: #111A0A !important; border: none !important; font-weight: 600; }
+:is(#roteirizador-shell, .modal-card, body) .btn-green:hover:not(:disabled) { background: var(--lime2) !important; color: #111A0A !important; }
 
 /* ── Roteirizador (bloco proprio #roteirizador-shell, antes tema claro roxo) ── */
 #roteirizador-shell {
@@ -56,71 +62,104 @@ h1, h2, h3, .page-title, .section-title, .card-title {
   --radius: 10px; --radius-sm: 8px; --radius-lg: 18px;
   --font: 'Barlow', Arial, sans-serif; --font-cond: 'Barlow Condensed', 'Barlow', sans-serif;
   --bg-2: #17251B;  /* usado no codigo como var(--bg-2, #F4F6F1): sem definir, caia no cinza claro */
+  --pet-green: #8DC830; --pet-green-bg: rgba(141, 200, 48, .12); /* botao marcado do Frete (Dia/Semana...): sem definir, ficava texto preto sem fundo */
   background: var(--bg) !important; color: var(--text) !important;
 }
-:is(#roteirizador-shell, .modal-card) [style*="background:#fef9c3" i], :is(#roteirizador-shell, .modal-card) [style*="background:#fef3e2" i] { background: var(--amber-bg) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="background:#f0fff4" i], :is(#roteirizador-shell, .modal-card) [style*="background:#f0f9eb" i],
-:is(#roteirizador-shell, .modal-card) [style*="background:#dcfce7" i] { background: var(--green-bg) !important; }
-:is(#roteirizador-shell, .modal-card) input, :is(#roteirizador-shell, .modal-card) select, :is(#roteirizador-shell, .modal-card) textarea {
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#fef9c3" i], :is(#roteirizador-shell, .modal-card, body) [style*="background:#fef3e2" i] { background: var(--amber-bg) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#f0fff4" i], :is(#roteirizador-shell, .modal-card, body) [style*="background:#f0f9eb" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#dcfce7" i] { background: var(--green-bg) !important; }
+:is(#roteirizador-shell, .modal-card, body) input, :is(#roteirizador-shell, .modal-card, body) select, :is(#roteirizador-shell, .modal-card, body) textarea {
   background: #17251B !important; color: var(--text) !important; border-color: var(--border) !important;
 }
-:is(#roteirizador-shell, .modal-card) input::placeholder, :is(#roteirizador-shell, .modal-card) textarea::placeholder { color: var(--text-4) !important; }
+:is(#roteirizador-shell, .modal-card, body) input::placeholder, :is(#roteirizador-shell, .modal-card, body) textarea::placeholder { color: var(--text-4) !important; }
 
 /* Cores fixas no codigo do roteirizador (style="..."): fundos claros viram superficie escura.
    A ordem importa: o generico (#fff) vem antes dos tons especificos (#fff7ed, #fffbeb...), que o sobrescrevem. */
-:is(#roteirizador-shell, .modal-card) [style*="background:#fff" i], :is(#roteirizador-shell, .modal-card) [style*="background: #fff" i],
-:is(#roteirizador-shell, .modal-card) [style*="background:#f9fafb" i], :is(#roteirizador-shell, .modal-card) [style*="background: #f9fafb" i],
-:is(#roteirizador-shell, .modal-card) [style*="background:#f3f4f6" i], :is(#roteirizador-shell, .modal-card) [style*="background: #f3f4f6" i],
-:is(#roteirizador-shell, .modal-card) [style*="background:white" i], :is(#roteirizador-shell, .modal-card) [style*="background-color:#fff" i] {
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#fff" i], :is(#roteirizador-shell, .modal-card, body) [style*="background: #fff" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#f9fafb" i], :is(#roteirizador-shell, .modal-card, body) [style*="background: #f9fafb" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#f3f4f6" i], :is(#roteirizador-shell, .modal-card, body) [style*="background: #f3f4f6" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background:white" i], :is(#roteirizador-shell, .modal-card, body) [style*="background-color:#fff" i] {
   background: var(--surface) !important;
 }
-:is(#roteirizador-shell, .modal-card) [style*="background:#fef3c7" i], :is(#roteirizador-shell, .modal-card) [style*="background:#fffbeb" i],
-:is(#roteirizador-shell, .modal-card) [style*="background:#fff7ed" i], :is(#roteirizador-shell, .modal-card) [style*="background:#fffdf0" i],
-:is(#roteirizador-shell, .modal-card) [style*="background:#fffbf2" i], :is(#roteirizador-shell, .modal-card) [style*="background: #fef3c7" i],
-:is(#roteirizador-shell, .modal-card) [style*="background: #fffbeb" i], :is(#roteirizador-shell, .modal-card) [style*="background: #fff7ed" i] {
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#fef3c7" i], :is(#roteirizador-shell, .modal-card, body) [style*="background:#fffbeb" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#fff7ed" i], :is(#roteirizador-shell, .modal-card, body) [style*="background:#fffdf0" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#fffbf2" i], :is(#roteirizador-shell, .modal-card, body) [style*="background: #fef3c7" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background: #fffbeb" i], :is(#roteirizador-shell, .modal-card, body) [style*="background: #fff7ed" i] {
   background: var(--amber-bg) !important;
 }
-:is(#roteirizador-shell, .modal-card) [style*="background:#fee2e2" i], :is(#roteirizador-shell, .modal-card) [style*="background:#fef2f2" i],
-:is(#roteirizador-shell, .modal-card) [style*="background:#fff5f5" i], :is(#roteirizador-shell, .modal-card) [style*="background:#fff1f2" i],
-:is(#roteirizador-shell, .modal-card) [style*="background: #fee2e2" i], :is(#roteirizador-shell, .modal-card) [style*="background: #fef2f2" i] {
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#fee2e2" i], :is(#roteirizador-shell, .modal-card, body) [style*="background:#fef2f2" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#fff5f5" i], :is(#roteirizador-shell, .modal-card, body) [style*="background:#fff1f2" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background: #fee2e2" i], :is(#roteirizador-shell, .modal-card, body) [style*="background: #fef2f2" i] {
   background: var(--red-bg) !important;
 }
-:is(#roteirizador-shell, .modal-card) [style*="background:#eff6ff" i], :is(#roteirizador-shell, .modal-card) [style*="background:#eef3ff" i],
-:is(#roteirizador-shell, .modal-card) [style*="background:#eef2ff" i], :is(#roteirizador-shell, .modal-card) [style*="background: #eff6ff" i],
-:is(#roteirizador-shell, .modal-card) [style*="background: #eef2ff" i] {
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#eff6ff" i], :is(#roteirizador-shell, .modal-card, body) [style*="background:#eef3ff" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#eef2ff" i], :is(#roteirizador-shell, .modal-card, body) [style*="background: #eff6ff" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background: #eef2ff" i] {
   background: var(--blue-bg) !important;
 }
-:is(#roteirizador-shell, .modal-card) [style*="background:#f0fdf4" i], :is(#roteirizador-shell, .modal-card) [style*="background:#d1fae5" i],
-:is(#roteirizador-shell, .modal-card) [style*="background: #f0fdf4" i] {
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#f0fdf4" i], :is(#roteirizador-shell, .modal-card, body) [style*="background:#d1fae5" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background: #f0fdf4" i] {
   background: var(--green-bg) !important;
 }
-:is(#roteirizador-shell, .modal-card) [style*="background:#4f46e5" i], :is(#roteirizador-shell, .modal-card) [style*="background: #4f46e5" i] {
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#4f46e5" i], :is(#roteirizador-shell, .modal-card, body) [style*="background: #4f46e5" i] {
   background: var(--accent) !important; color: #111A0A !important;
 }
 /* Textos fixos: cinzas escuros/medios e tons de alerta pensados para fundo branco */
-:is(#roteirizador-shell, .modal-card) [style*="color:#111827" i], :is(#roteirizador-shell, .modal-card) [style*="color:#1f2937" i],
-:is(#roteirizador-shell, .modal-card) [style*="color:#374151" i], :is(#roteirizador-shell, .modal-card) [style*="color: #111827" i],
-:is(#roteirizador-shell, .modal-card) [style*="color: #374151" i] { color: var(--text) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="color:#4b5563" i], :is(#roteirizador-shell, .modal-card) [style*="color:#6b7280" i],
-:is(#roteirizador-shell, .modal-card) [style*="color: #6b7280" i], :is(#roteirizador-shell, .modal-card) [style*="color:#4a6535" i] { color: var(--text-3) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="color:#9ca3af" i], :is(#roteirizador-shell, .modal-card) [style*="color: #9ca3af" i] { color: var(--text-4) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="color:#92400e" i], :is(#roteirizador-shell, .modal-card) [style*="color:#b45309" i],
-:is(#roteirizador-shell, .modal-card) [style*="color:#78350f" i] { color: var(--amber-text) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="color:#b91c1c" i], :is(#roteirizador-shell, .modal-card) [style*="color:#dc2626" i],
-:is(#roteirizador-shell, .modal-card) [style*="color:#7f1d1d" i] { color: var(--red-text) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="color:#1d4ed8" i], :is(#roteirizador-shell, .modal-card) [style*="color:#3730a3" i],
-:is(#roteirizador-shell, .modal-card) [style*="color:#1e3a8a" i] { color: var(--blue-text) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="color:#4f46e5" i] { color: var(--accent) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#111827" i], :is(#roteirizador-shell, .modal-card, body) [style*="color:#1f2937" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#374151" i], :is(#roteirizador-shell, .modal-card, body) [style*="color: #111827" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="color: #374151" i] { color: var(--text) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#4b5563" i], :is(#roteirizador-shell, .modal-card, body) [style*="color:#6b7280" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="color: #6b7280" i], :is(#roteirizador-shell, .modal-card, body) [style*="color:#4a6535" i] { color: var(--text-3) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#9ca3af" i], :is(#roteirizador-shell, .modal-card, body) [style*="color: #9ca3af" i] { color: var(--text-4) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#92400e" i], :is(#roteirizador-shell, .modal-card, body) [style*="color:#b45309" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#78350f" i] { color: var(--amber-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#b91c1c" i], :is(#roteirizador-shell, .modal-card, body) [style*="color:#dc2626" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#7f1d1d" i] { color: var(--red-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#1d4ed8" i], :is(#roteirizador-shell, .modal-card, body) [style*="color:#3730a3" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#1e3a8a" i] { color: var(--blue-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#4f46e5" i] { color: var(--accent) !important; }
 /* Bordas claras */
-:is(#roteirizador-shell, .modal-card) [style*="solid #d1d5db" i], :is(#roteirizador-shell, .modal-card) [style*="solid #e5e7eb" i],
-:is(#roteirizador-shell, .modal-card) [style*="solid #f3f4f6" i] { border-color: var(--border) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="solid #fde68a" i], :is(#roteirizador-shell, .modal-card) [style*="solid #fcd34d" i] { border-color: var(--amber-border) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="solid #fecaca" i] { border-color: var(--red-border) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="solid #93c5fd" i], :is(#roteirizador-shell, .modal-card) [style*="solid #bfdbfe" i] { border-color: var(--blue-border) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="solid #d1d5db" i], :is(#roteirizador-shell, .modal-card, body) [style*="solid #e5e7eb" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="solid #f3f4f6" i] { border-color: var(--border) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="solid #fde68a" i], :is(#roteirizador-shell, .modal-card, body) [style*="solid #fcd34d" i] { border-color: var(--amber-border) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="solid #fecaca" i] { border-color: var(--red-border) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="solid #93c5fd" i], :is(#roteirizador-shell, .modal-card, body) [style*="solid #bfdbfe" i] { border-color: var(--blue-border) !important; }
+
+/* Mesmas cores na forma rgb(): quando o JS mexe no style do elemento (ex.: el.style.display='flex' ao abrir o
+   filtro de Operacao/Periodo do Dashboard, ou o onmouseover="this.style.background='#F3F4F6'"), o navegador
+   regrava o atributo e "#fff" vira "rgb(255, 255, 255)" — sem isto o painel voltava a ficar branco ao abrir. */
+:is(#roteirizador-shell, .modal-card, body) [style*="background: rgb(255, 255, 255)" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background-color: rgb(255, 255, 255)" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background: rgb(249, 250, 251)" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background: rgb(248, 250, 252)" i] { background: var(--surface) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="background: rgb(243, 244, 246)" i] { background: var(--card2, #223528) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="rgb(209, 213, 219)" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="rgb(229, 231, 235)" i] { border-color: var(--border) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color: rgb(17, 24, 39)" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="color: rgb(55, 65, 81)" i] { color: var(--text) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color: rgb(107, 114, 128)" i] { color: var(--text-3) !important; }
+/* Tons de alerta claros na forma rgb() (ex.: aviso "clientes com cadastro incompleto", que o JS mostra/esconde) */
+:is(#roteirizador-shell, .modal-card, body) :is([style*="background: rgb(254, 243, 199)" i], [style*="background: rgb(255, 251, 235)" i],
+  [style*="background: rgb(255, 247, 237)" i], [style*="background: rgb(254, 249, 195)" i]) { background: var(--amber-bg) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="background: rgb(254, 226, 226)" i], [style*="background: rgb(254, 242, 242)" i]) { background: var(--red-bg) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="background: rgb(239, 246, 255)" i], [style*="background: rgb(219, 234, 254)" i]) { background: var(--blue-bg) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="background: rgb(240, 253, 244)" i], [style*="background: rgb(220, 252, 231)" i]) { background: var(--green-bg) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="color: rgb(146, 64, 14)" i], [style*="color: rgb(180, 83, 9)" i], [style*="color: rgb(120, 53, 15)" i]) { color: var(--amber-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="color: rgb(185, 28, 28)" i], [style*="color: rgb(220, 38, 38)" i]) { color: var(--red-text) !important; }
+/* Botoes Dia/Semana/Mes/Periodo e de ordenacao do Frete: ao desmarcar, o JS zera o style e o botao caia no cinza
+   claro padrao do navegador. Sem !important: o botao marcado (style inline verde) continua valendo. */
+#roteirizador-shell button:is([id^="frete-btn-"], [id^="frete-ordem-"]) {
+  background: transparent; color: var(--text-3); border: 1px solid var(--border-dk);
+}
+/* Botao com fundo na cor de destaque (verde-limao) e texto branco: texto escuro, como o .btn-lime */
+:is(#roteirizador-shell, .modal-card, body) [style*="background:var(--accent" i][style*="color:#fff" i] { color: #111A0A !important; }
 
 /* ── Janelas (modais) do roteirizador: ficam FORA do #roteirizador-shell (ex.: mapa da viagem, quadro de custo
-   #mv-custo, alerta de pedagio). Mesmas variaveis escuras; o fundo do proprio cartao continua o do app. ── */
-.modal-card {
+   #mv-custo, alerta de pedagio). Mesmas variaveis escuras; o fundo do proprio cartao continua o do app.
+   01/12/2026 (Amanda: "pra todos que estao com essa cor ... coloca a cor preta/verde escuro"): as trocas de
+   cor fixa (style="background:#fff" etc.) passaram a valer no sistema TODO (body), nao so' no roteirizador e
+   nas janelas — Dashboard, filtros (Operacao, Clientes, Periodo...) e demais paineis ficavam brancos. ── */
+body, .modal-card {
   --surface: #1A2A20; --bg-2: #17251B; --text-2: #D7E5C6; --text-3: #BFD4A8; --text-4: #7FA069;
   --accent: #8DC830; --accent-bg: rgba(141, 200, 48, .14); --accent-border: rgba(141, 200, 48, .40);
   --amber-text: #FDE68A; --amber-bg: rgba(250, 204, 21, .10); --amber-border: rgba(250, 204, 21, .35);
@@ -129,21 +168,57 @@ h1, h2, h3, .page-title, .section-title, .card-title {
   --green-text: #CDEB8B; --green-bg: rgba(141, 200, 48, .12);
 }
 /* Tons que so' aparecem no quadro de custo / alerta de pedagio */
-:is(#roteirizador-shell, .modal-card) [style*="background:#f8fafc" i],
-:is(#roteirizador-shell, .modal-card) [style*="background: #f8fafc" i] { background: var(--surface) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="background:#fef9f3" i],
-:is(#roteirizador-shell, .modal-card) [style*="background: #fef9f3" i] { background: var(--amber-bg) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="color:#15803d" i], :is(#roteirizador-shell, .modal-card) [style*="color:#166534" i] { color: var(--green-text) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="solid #fed7aa" i], :is(#roteirizador-shell, .modal-card) [style*="solid #fdba74" i] { border-color: var(--amber-border) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="color:#9a3412" i], :is(#roteirizador-shell, .modal-card) [style*="color:#c2410c" i] { color: var(--amber-text) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="background:#dbeafe" i] { background: var(--blue-bg) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="color:#1e40af" i] { color: var(--blue-text) !important; }
-:is(#roteirizador-shell, .modal-card) [style*="solid #d97706" i] { border-color: var(--amber-border) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#f8fafc" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background: #f8fafc" i] { background: var(--surface) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#fef9f3" i],
+:is(#roteirizador-shell, .modal-card, body) [style*="background: #fef9f3" i] { background: var(--amber-bg) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#15803d" i], :is(#roteirizador-shell, .modal-card, body) [style*="color:#166534" i] { color: var(--green-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="solid #fed7aa" i], :is(#roteirizador-shell, .modal-card, body) [style*="solid #fdba74" i] { border-color: var(--amber-border) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#9a3412" i], :is(#roteirizador-shell, .modal-card, body) [style*="color:#c2410c" i] { color: var(--amber-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#dbeafe" i] { background: var(--blue-bg) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#1e40af" i] { color: var(--blue-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="solid #d97706" i] { border-color: var(--amber-border) !important; }
+/* 01/12/2026 (Amanda: "quando o fundo for verde ... nao da pra ver"): textos escuros que ainda nao tinham troca —
+   verde-escuro (#065F46: "100% livre", "Disponivel", "painel"), ardosia (#334155) e marrom (#854D0E) */
+:is(#roteirizador-shell, .modal-card, body) :is([style*="color:#065f46" i], [style*="color: #065f46" i], [style*="color: rgb(6, 95, 70)" i],
+  [style*="color:#047857" i], [style*="color:#14532d" i]) { color: var(--green-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="solid #6ee7b7" i], [style*="solid #86efac" i]) { border-color: var(--green-border, rgba(141,200,48,.35)) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="color:#334155" i], [style*="color: #334155" i], [style*="color: rgb(51, 65, 85)" i],
+  [style*="color:#475569" i]) { color: var(--text) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="color:#854d0e" i], [style*="color: #854d0e" i], [style*="color: rgb(133, 77, 14)" i]) { color: var(--amber-text) !important; }
+/* Etiqueta de identidade do veiculo (Branco / Petronas): a cor E' a informacao (caminhao branco, verde, preto...).
+   Mantem o fundo proprio por cima das trocas acima — chip branco com texto escuro aparece bem no fundo verde. */
+/* Uma linha so' (no Painel "Verde Petronas"/"Plotado Petronas" quebravam em duas linhas) */
+:is(#roteirizador-shell, .modal-card, body) .ident-tag { white-space: nowrap !important; display: inline-flex; align-items: center; line-height: 1.2; }
+/* ...menos na tabela do Painel: coluna de largura fixa (table-layout:fixed) — em uma linha o texto vazava da etiqueta */
+:is(#roteirizador-shell, .modal-card, body) .table .ident-tag { white-space: normal !important; text-align: center; justify-content: center; line-height: 1.15; max-width: 100%; }
+:is(#roteirizador-shell, .modal-card, body) .ident-tag[data-ident="Branco"] { background: #F1F5F9 !important; color: #1E293B !important; border-color: #CBD5E1 !important; }
+/* Amanda 01/12/2026 "eu nao enxergo os plotados": as listras eram 2 tons de verde-petroleo = igual ao Verde no
+   fundo verde escuro. Plotado = listras verde-petroleo + branco com borda amarela tracejada; Preto ganha borda clara. */
+:is(#roteirizador-shell, .modal-card, body) .ident-tag[data-ident="Verde Petronas"] { background: #00A19C !important; color: #fff !important; border: 1px solid #5EEAD4 !important; }
+:is(#roteirizador-shell, .modal-card, body) .ident-tag[data-ident="Preto Petronas"] { background: #000 !important; color: #fff !important; border: 1px solid #9CA3AF !important; }
+:is(#roteirizador-shell, .modal-card, body) .ident-tag[data-ident="Plotado Petronas"] {
+  background: repeating-linear-gradient(135deg, #007F7A 0 7px, #2BB8B0 7px 10px) !important;
+  color: #fff !important; border: 2px dashed #EEFE7A !important; font-weight: 700;
+  text-shadow: 0 0 2px #00403D, 0 0 2px #00403D, 0 1px 2px #00403D;
+}
+:is(#roteirizador-shell, .modal-card, body) .ident-tag[data-ident="Petronas"] { background: #FEF08A !important; color: #713F12 !important; border-color: #FACC15 !important; }
+:is(#roteirizador-shell, .modal-card, body) .ident-tag[data-ident="Outro"] { background: #E2E8F0 !important; color: #1E293B !important; border-color: #CBD5E1 !important; }
 
 /* Botoes ".btn" sem cor propria (ex.: Excel, PDF, Siglas, Ofertar na Operacao sob demanda) ficavam com o cinza
    claro padrao do navegador. :where() = prioridade zero: qualquer cor ja definida (btn-lime, btn-outline, style="")
    continua valendo; so' pega quem nao tinha cor nenhuma. */
-:where(.btn) { background: var(--card2); color: var(--text); border: 1px solid var(--border2); }
-:where(.btn):hover { border-color: var(--lime); }
+/* Amanda 01/12/2026: texto branco ficava ruim -> verde-limao vazado (texto + borda limao, fundo escuro) */
+/* :is(#id, .modal-card, body) = prioridade de id: vence o "#roteirizador-shell .btn" e o ".btn" do main.css (que
+   deixavam o texto branco/cinza); quem tem cor propria fica de fora pelo :not(); style="" na tag continua valendo. */
+:is(#roteirizador-shell, .modal-card, body) .btn:not(.btn-green, .btn-lime, .btn-danger, .btn-yellow, .btn-edit,
+  .btn-toggle-on, .btn-toggle-off, .btn-reset-pwd, .btn-unlock, .btn-unlock-plate, .btn-logout, .btn-otimizar-ded) {
+  background: transparent; color: var(--lime); border: 1px solid var(--lime); font-weight: 600;
+}
+:is(#roteirizador-shell, .modal-card, body) .btn:not(.btn-green, .btn-lime, .btn-danger, .btn-yellow, .btn-edit,
+  .btn-toggle-on, .btn-toggle-off, .btn-reset-pwd, .btn-unlock, .btn-unlock-plate, .btn-logout, .btn-otimizar-ded):hover:not(:disabled) {
+  background: rgba(200,240,50,.10); color: var(--lime); border-color: var(--lime);
+}
+.btn:disabled { opacity: .45; cursor: not-allowed; }
 /* Campos travados (ex.: nome/perfil/transportadora na janela ✏️, que agora sao da tela Usuarios do portal) */
 input:disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }

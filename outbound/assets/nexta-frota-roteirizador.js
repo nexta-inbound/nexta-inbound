@@ -5238,6 +5238,7 @@ function _renderPedidosPernoiteBar() {
     </div>`;
 }
 function renderPedidos() {
+  if (typeof atualizarBotaoPedidosSap === 'function') atualizarBotaoPedidosSap(); // 📥 SAP: só Amanda/Eric
   const el = document.getElementById('pedidos-list');
   if (!pedidos.length) { el.innerHTML = ''; _renderPedidosResumo([]); return; }
   const filtroCliente = valId('f-ped-cliente');
@@ -6422,6 +6423,7 @@ function confirmarQuebraPedido() {
     identidadePetronas:   p.identidadePetronas,
     identsAceitas:        Array.isArray(p.identsAceitas) ? [...p.identsAceitas] : undefined,
     dataEntregaLogistica: p.dataEntregaLogistica,
+    turnoEntrega:         p.turnoEntrega || '',  // a quebra herda o turno do pedido original (Amanda, 01/12/2026)
     produtos:             prodsPt2,
     _quebraGrupo:         grupo,
     _quebraParte:         parte1 + 1,
@@ -6574,7 +6576,8 @@ function xlsxMapPedidosLiberadosRows(rows) {
         codigoSAP: erpId,
         ordens: [],       // Nos. Ordem SAP acumulados por linha do Excel
         cliente,
-        cidade,
+        // Planilha/SAP sem cidade (o botão "Puxar pedidos do SAP" publicado vem sem: o DW é rede interna) → cadastro
+        cidade: cidade || cliCad?.cidade || '',
         lat: cliCad?.lat ?? 0,
         lon: cliCad?.lon ?? 0,
         terminal,
@@ -6767,6 +6770,232 @@ function baixarModeloPedidos() {
   XLSX.utils.book_append_sheet(wb, ws, 'Pedidos');
   XLSX.writeFile(wb, 'modelo_pedidos_liberados.xlsx');
 }
+// ─── Pedidos do SAP (datalake) — botão "📥 Puxar pedidos do SAP" ──────────────
+// Amanda, 01/12/2026: no lugar da planilha manual, os pedidos CIF vêm do datalake do SAP, consultado NA HORA do
+// clique (sem robô sincronizando, nada gravado no banco). Regra = PBI "Nexta - Status Pedidos" (CIF, APROVADO/EM_PROCESSAMENTO;
+// BLOQUEADO só aparece à parte; volume > 0, m³ = qt_volume/1000, Terminal pelo de-para fixo) — ver
+// nexta_extractors/extractors/datalake_argenta/outbound_pedidos.py. Liberado para administradores e internos.
+// Localhost: quem consulta é o ajudante local (python outbound_pedidos.py --servir 8765). No site: função do Firebase.
+// Liberado para administradores e internos (Amanda, 01/12/2026: "para todos os internos"); transportador não.
+const PEDIDOS_SAP_PAPEIS = ['admin', 'operacional'];
+const PEDIDOS_SAP_LOCAL = 'http://127.0.0.1:8765/pedidos';
+let _pedidosSapDados = null;
+const _escSap = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+const _numSap = n => Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+function _pedidosSapLiberado() {
+  const u = window.S && window.S.user && window.USERS_DB ? window.USERS_DB[window.S.user] : null;
+  return !!(u && PEDIDOS_SAP_PAPEIS.includes(u.role));
+}
+function atualizarBotaoPedidosSap() {
+  const b = document.getElementById('btn-pedidos-sap');
+  if (!b) return;
+  const ok = _pedidosSapLiberado();
+  b.disabled = !ok;
+  b.style.opacity = ok ? '' : '.45';
+  b.style.cursor = ok ? '' : 'not-allowed';
+  b.title = ok ? 'Puxar os pedidos CIF direto do SAP (datalake), na hora' : 'Liberado só para administradores e internos';
+}
+function _isoLocalSap(d) { const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
+function _diaSeguinteSap() {
+  const d = new Date(); d.setDate(d.getDate() + 1);
+  if (d.getDay() === 0) d.setDate(d.getDate() + 1); // domingo não tem entrega: sábado → segunda
+  return _isoLocalSap(d);
+}
+function _fmtDiaSap(iso) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? `${m[3]}/${m[2]}` : (iso || '—'); }
+function _fmtDataHoraSap(iso) { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso || ''); return m ? `${m[3]}/${m[2]} às ${m[4]}:${m[5]}` : '—'; }
+function abrirPedidosSap() {
+  if (!_pedidosSapLiberado()) { alert('Liberado só para administradores e internos.'); return; }
+  const inp = document.getElementById('pedsap-dia');
+  if (inp && !inp.value) inp.value = _diaSeguinteSap();
+  document.getElementById('modal-pedidos-sap').classList.add('show');
+  consultarPedidosSap();
+}
+function fecharPedidosSap(ev = null) {
+  if (ev && ev.target && ev.target.id !== 'modal-pedidos-sap') return;
+  document.getElementById('modal-pedidos-sap').classList.remove('show');
+}
+const PEDIDOS_SAP_URL = 'https://southamerica-east1-nexta-logistica.cloudfunctions.net/pedidosSap';
+async function _buscarPedidosSap(dia) {
+  // Localhost: tenta primeiro o ajudante local (teste sem publicar); desligado → usa a função do Firebase.
+  if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+    try {
+      const r = await fetch(`${PEDIDOS_SAP_LOCAL}?dia=${encodeURIComponent(dia)}`);
+      const j = await r.json();
+      if (!r.ok || j.erro) throw new Error(j.erro || `HTTP ${r.status}`);
+      return j;
+    } catch (e) {
+      if (!(e instanceof TypeError)) throw e; // TypeError = ajudante desligado: segue para a função
+    }
+  }
+  const token = typeof window.obterTokenOutbound === 'function' ? await window.obterTokenOutbound() : '';
+  let resp;
+  try {
+    resp = await fetch(PEDIDOS_SAP_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ dia }) });
+  } catch (e) { throw new Error('Não consegui falar com o servidor (função pedidosSap). Verifique a internet ou se a função foi publicada.'); }
+  let dados = {};
+  try { dados = await resp.json(); } catch (_) { /* resposta sem JSON */ }
+  if (!resp.ok || dados.erro) throw new Error(dados.erro || `HTTP ${resp.status}`);
+  return dados;
+}
+async function consultarPedidosSap() {
+  const body = document.getElementById('pedsap-body');
+  const dia = document.getElementById('pedsap-dia').value || _diaSeguinteSap();
+  body.innerHTML = '<div class="empty">⏳ Consultando o SAP (datalake)...</div>';
+  try {
+    _pedidosSapDados = await _buscarPedidosSap(dia);
+  } catch (e) {
+    _pedidosSapDados = null;
+    body.innerHTML = `<div class="empty" style="color:var(--red-text)">⚠️ ${_escSap(e.message)}</div>`;
+    return;
+  }
+  const d = _pedidosSapDados, r = d.resumo;
+  const outros = Object.entries(d.datas || {}).filter(([k]) => k !== d.dia)
+    .map(([k, n]) => `<a href="#" style="color:var(--accent)" onclick="document.getElementById('pedsap-dia').value='${k}';consultarPedidosSap();return false;">${_fmtDiaSap(k)} (${n})</a>`).join(' · ');
+  const situ = Object.entries(r.por_situacao || {}).map(([k, n]) => `${_escSap(k)}: ${n}`).join(' · ');
+  const avisosHtml = (d.avisos || []).map(a => `<div style="margin-top:8px;font-size:11px;color:var(--text-3)">ℹ️ ${_escSap(a)}</div>`).join('');
+  const semTerm = avisosHtml + (Object.keys(d.semTerminal || {}).length
+    ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--amber-bg);color:var(--amber-text);font-size:12px;">⚠️ Sem terminal no de-para: ${_escSap(Object.keys(d.semTerminal).join(', '))}</div>` : '');
+  const linhasTerm = Object.entries(r.por_terminal || {}).map(([t, v]) =>
+    `<tr><td style="padding:5px 8px">${_escSap(t)}</td><td style="padding:5px 8px;text-align:right">${v.pedidos}</td><td style="padding:5px 8px;text-align:right">${_numSap(v.volume_m3)}</td><td style="padding:5px 8px;text-align:right">${v.clientes}</td></tr>`).join('');
+  // Caixinha por pedido (Amanda, 01/12/2026): APROVADO/EM_PROCESSAMENTO vêm marcados; BLOQUEADO vem desmarcado e o
+  // analista decide se sobe mesmo assim. Só os marcados vão para o Roteirizador (e para a planilha baixada).
+  _pedidosSapMarcados = new Set((d.linhas || []).map(l => String(l['No. Ordem SAP'])));
+  const bloq = d.bloqueados || [];
+  const bloqOutros = Object.entries(d.bloqueadosDatas || {}).filter(([k]) => k !== d.dia).map(([k, n]) => `${_fmtDiaSap(k)} (${n})`).join(' · ');
+  const listaLib = _agruparPedidosSap(d.linhas || []);
+  const listaBloq = _agruparPedidosSap(bloq);
+  const libHtml = listaLib.length ? `
+    <div style="margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+      <div style="font-weight:700;font-size:13px;">✅ Aprovados / em processamento <span style="font-weight:400;font-size:11px;color:var(--text-3)">(${listaLib.length} pedido(s) — desmarque o que não quiser subir)</span></div>
+      <div style="font-size:11px;white-space:nowrap;"><a href="#" style="color:var(--accent)" onclick="marcarTodosPedidosSap(true);return false;">marcar todos</a> · <a href="#" style="color:var(--accent)" onclick="marcarTodosPedidosSap(false);return false;">desmarcar todos</a></div>
+    </div>
+    ${_tabelaPedidosSap(listaLib, false)}` : '';
+  const bloqHtml = (bloq.length || bloqOutros) ? `
+    <div style="margin-top:14px;padding:10px 12px;border-radius:10px;border:1px solid var(--amber-border);background:var(--amber-bg);">
+      <div style="font-weight:700;color:var(--amber-text);font-size:13px;margin-bottom:4px;">🔒 Bloqueados no SAP — marque só se quiser roteirizar mesmo assim</div>
+      <div style="font-size:11px;color:var(--text-3);margin-bottom:${bloq.length ? 8 : 0}px;">${bloq.length
+        ? `${listaBloq.length} pedido(s), ${_numSap(bloq.reduce((s, b) => s + (+b['Volume Pedido (m³)'] || 0), 0))} m³ para ${_fmtDiaSap(d.dia)} · vêm desmarcados`
+        : `Nenhum para ${_fmtDiaSap(d.dia)}`}${bloqOutros ? ` · outras datas (itens): ${bloqOutros}` : ''}</div>
+      ${bloq.length ? _tabelaPedidosSap(listaBloq, true) : ''}
+    </div>` : '';
+  const kpi = (v, l) => `<div style="padding:10px;text-align:center;border:1px solid var(--border);border-radius:10px;background:var(--bg-2)"><div style="font-size:22px;font-weight:700">${v}</div><div style="font-size:11px;color:var(--text-3)">${l}</div></div>`;
+  body.innerHTML = `
+    <div style="font-size:12px;color:var(--text-3);margin-bottom:10px;">
+      🕒 <b style="color:var(--text)">Dados do SAP atualizados em ${_fmtDataHoraSap(d.atualizadoEm)}</b>
+      <span style="margin-left:6px">(consultado ${_fmtDataHoraSap(d.consultadoEm)})</span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;">
+      ${kpi(r.pedidos, 'pedidos')}${kpi(_numSap(r.volume_m3) + ' m³', 'volume')}${kpi(r.clientes, 'clientes')}
+    </div>
+    <div style="font-size:12px;color:var(--text-3);margin-bottom:6px;">Entrega <b style="color:var(--text)">${_fmtDiaSap(d.dia)}</b>${situ ? ` · ${situ}` : ''}${outros ? `<br>Outras datas no SAP (itens): ${outros}` : ''}</div>
+    ${r.pedidos ? `<div style="overflow-x:auto"><table style="width:100%;font-size:12px;border-collapse:collapse">
+      <thead><tr style="color:var(--text-3);text-align:left"><th style="padding:5px 8px">Terminal</th><th style="padding:5px 8px;text-align:right">Pedidos</th><th style="padding:5px 8px;text-align:right">m³</th><th style="padding:5px 8px;text-align:right">Clientes</th></tr></thead>
+      <tbody>${linhasTerm}</tbody></table></div>` : '<div class="empty">Nenhum pedido CIF para essa data.</div>'}
+    ${semTerm}
+    ${libHtml}
+    ${bloqHtml}
+    <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:14px;flex-wrap:wrap;">
+      <span id="pedsap-selecao" style="font-size:12px;color:var(--text-3);margin-right:auto;"></span>
+      <button class="btn btn-sm" id="pedsap-btn-excel" onclick="baixarPedidosSapExcel()">⬇ Baixar planilha</button>
+      <button class="btn btn-green btn-sm" id="pedsap-btn-carregar" onclick="carregarPedidosSapNoRoteirizador()">✓ Carregar no Roteirizador</button>
+    </div>`;
+  _atualizarSelecaoPedidosSap();
+}
+let _pedidosSapMarcados = new Set();
+// Itens (uma linha por produto) → um registro por pedido, para a lista com caixinha
+function _agruparPedidosSap(linhas) {
+  const por = new Map();
+  linhas.forEach(l => {
+    const k = String(l['No. Ordem SAP']);
+    if (!por.has(k)) por.set(k, { ordem: k, cliente: l['Clientes Razão Social'], cidade: l['Cidade Entrega'], terminal: l['Terminal'], produtos: [], m3: 0, situacao: l['Situação'] });
+    const p = por.get(k);
+    if (l['Produto'] && !p.produtos.includes(l['Produto'])) p.produtos.push(l['Produto']);
+    p.m3 += +l['Volume Pedido (m³)'] || 0;
+  });
+  return [...por.values()];
+}
+function _tabelaPedidosSap(lista, bloqueado) {
+  const th = 'padding:4px 8px';
+  return `<div style="overflow:auto;max-height:260px;margin-top:6px;border:1px solid var(--border);border-radius:8px;"><table style="width:100%;font-size:12px;border-collapse:collapse">
+    <thead><tr style="color:var(--text-3);text-align:left"><th style="${th};width:28px"></th><th style="${th}">Pedido</th><th style="${th}">Cliente</th><th style="${th}">Terminal</th><th style="${th}">Produto</th><th style="${th};text-align:right">m³</th>${bloqueado ? '' : `<th style="${th}">Situação</th>`}</tr></thead>
+    <tbody>${lista.map(p => `<tr style="border-top:1px solid var(--border)">
+      <td style="${th}"><input type="checkbox" data-ordem="${_escSap(p.ordem)}" ${_pedidosSapMarcados.has(p.ordem) ? 'checked' : ''} onchange="marcarPedidoSap(this)" style="cursor:pointer;accent-color:var(--accent);width:15px;height:15px;"></td>
+      <td style="${th};white-space:nowrap">${bloqueado ? '🔒 ' : ''}${_escSap(p.ordem)}</td>
+      <td style="${th}">${_escSap(p.cliente)}${p.cidade ? ` <span style="color:var(--text-3)">· ${_escSap(p.cidade)}</span>` : ''}</td>
+      <td style="${th}">${_escSap(p.terminal || '—')}</td>
+      <td style="${th}">${_escSap(p.produtos.join(', '))}</td>
+      <td style="${th};text-align:right">${_numSap(p.m3)}</td>
+      ${bloqueado ? '' : `<td style="${th};font-size:11px;color:var(--text-3)">${_escSap(String(p.situacao || '').replace('_', ' ').toLowerCase())}</td>`}
+    </tr>`).join('')}</tbody></table></div>`;
+}
+function marcarPedidoSap(cb) {
+  const k = cb.dataset.ordem;
+  if (cb.checked) _pedidosSapMarcados.add(k); else _pedidosSapMarcados.delete(k);
+  _atualizarSelecaoPedidosSap();
+}
+function marcarTodosPedidosSap(marcar) {
+  // Só os aprovados/em processamento; bloqueado continua decisão um a um
+  (_pedidosSapDados?.linhas || []).forEach(l => { const k = String(l['No. Ordem SAP']); if (marcar) _pedidosSapMarcados.add(k); else _pedidosSapMarcados.delete(k); });
+  document.querySelectorAll('#pedsap-body input[type=checkbox][data-ordem]').forEach(cb => { cb.checked = _pedidosSapMarcados.has(cb.dataset.ordem); });
+  _atualizarSelecaoPedidosSap();
+}
+function _linhasPedidosSapSelecionadas() {
+  const d = _pedidosSapDados || {};
+  return [...(d.linhas || []), ...(d.bloqueados || [])].filter(l => _pedidosSapMarcados.has(String(l['No. Ordem SAP'])));
+}
+function _atualizarSelecaoPedidosSap() {
+  const sel = _linhasPedidosSapSelecionadas();
+  const n = new Set(sel.map(l => String(l['No. Ordem SAP']))).size;
+  const nb = new Set((_pedidosSapDados?.bloqueados || []).map(l => String(l['No. Ordem SAP'])).filter(k => _pedidosSapMarcados.has(k))).size;
+  const m3 = sel.reduce((s, l) => s + (+l['Volume Pedido (m³)'] || 0), 0);
+  const info = document.getElementById('pedsap-selecao');
+  if (info) info.innerHTML = n ? `Selecionados: <b style="color:var(--text)">${n} pedido(s) · ${_numSap(m3)} m³</b>${nb ? ` <span style="color:var(--amber-text)">(${nb} bloqueado(s))</span>` : ''}` : 'Nenhum pedido selecionado';
+  ['pedsap-btn-excel', 'pedsap-btn-carregar'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = !n; });
+}
+function _linhasPedidosSapParaPlanilha() {
+  // Mesmo formato da planilha "pedidos liberados"; a data vai como Date para o import tratar igual ao Excel.
+  // Só os pedidos marcados (inclui bloqueado que o analista marcou).
+  return _linhasPedidosSapSelecionadas().map(l => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(l['Data Entrega Portal'] || '');
+    return { ...l, 'Data Entrega Portal': m ? new Date(+m[1], +m[2] - 1, +m[3]) : '' };
+  });
+}
+function baixarPedidosSapExcel() {
+  if (typeof XLSX === 'undefined') { alert('SheetJS não carregado.'); return; }
+  const ws = XLSX.utils.json_to_sheet(_linhasPedidosSapParaPlanilha(), { cellDates: true, dateNF: 'dd/mm/yyyy' });
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Pedidos');
+  XLSX.writeFile(wb, `pedidos_sap_${_pedidosSapDados.dia}.xlsx`, { cellDates: true });
+}
+function carregarPedidosSapNoRoteirizador() {
+  const linhas = _linhasPedidosSapParaPlanilha();
+  if (!linhas.length) return;
+  const nSel = new Set(linhas.map(l => String(l['No. Ordem SAP']))).size;
+  if (pedidos.length && !confirm(`Substituir os ${pedidos.length} pedido(s) carregados pelos ${nSel} selecionado(s) do SAP (entrega ${_fmtDiaSap(_pedidosSapDados.dia)})?`)) return;
+  const novos = xlsxMapPedidosLiberadosRows(linhas); // mesmo caminho da planilha importada
+  if (!novos.length) { alert('Nenhum pedido reconhecido.'); return; }
+  const cab = Object.keys(linhas[0]);
+  _pedidosPlanilhaOrigem = { arquivo: `pedidos_sap_${_pedidosSapDados.dia}.xlsx`, aba: 'Pedidos', cabecalho: cab, cabecalhoTexto: cab,
+    formatos: {}, colunasData: ['Data Entrega Portal'], larguras: null, importadoEm: new Date().toISOString() };
+  pedidos = novos;
+  _visaoConsolidada = null;
+  arquivoHistoricoAberto = null;
+  ultimoArquivoSalvoSessao = null;
+  _sincronizarDataOperacaoComPedidos();
+  renderPedidos();
+  fecharPedidosSap();
+  showTab('pedidos');
+  conferirProdutosPedidos(pedidos).catch(e => console.warn('[conferência produtos]', e));
+  if (typeof window.showToast === 'function')
+    window.showToast(`📥 ${novos.length} pedido(s) do SAP carregados (entrega ${_fmtDiaSap(_pedidosSapDados.dia)}, dados de ${_fmtDataHoraSap(_pedidosSapDados.atualizadoEm)}).`, true);
+}
+window.abrirPedidosSap = abrirPedidosSap;
+window.fecharPedidosSap = fecharPedidosSap;
+window.consultarPedidosSap = consultarPedidosSap;
+window.baixarPedidosSapExcel = baixarPedidosSapExcel;
+window.carregarPedidosSapNoRoteirizador = carregarPedidosSapNoRoteirizador;
+window.marcarPedidoSap = marcarPedidoSap;
+window.marcarTodosPedidosSap = marcarTodosPedidosSap;
 // ═══════════════════════════════════════════════════════════════════════════
 // CSV
 // ═══════════════════════════════════════════════════════════════════════════
@@ -10871,7 +11100,8 @@ function identTagHtml(v, tam = 9) {
     'Petronas':         'background:#FEF9C3;color:#854D0E;border:1px solid #FDE047;',
   }[id] || 'background:#F1F5F9;color:#334155;border:1px solid #CBD5E1;';
   const tit = id === 'Petronas' ? 'Cadastro antigo — edite o veículo e escolha Verde, Preto ou Plotado' : 'Identificação do veículo';
-  return `<span class="tag" style="font-size:${tam}px;${est}" title="${tit}">${id === 'Branco' ? '◻' : '⬡'} ${id}</span>`;
+  const dataIdent = ['Branco', 'Petronas'].includes(id) ? id : (IDENTS_VEICULO.includes(id) ? id : 'Outro');
+  return `<span class="tag ident-tag" data-ident="${dataIdent}" style="font-size:${tam}px;${est}" title="${tit}">${id === 'Branco' ? '◻' : '⬡'} ${id}</span>`;
 }
 window.identificacaoVeiculo = identificacaoVeiculo;
 
