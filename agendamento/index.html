@@ -288,8 +288,8 @@ tbody tr:hover td { background: var(--panel-soft); }
 .linhas-planilha .tabela-scroll { max-height: 280px; overflow-y: auto; margin-top: 8px; }
 .previa-acoes { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
 .placa { font-family: var(--mono); }
-/* Lista de agendamentos: placa verde = recurso no SAP; amarela = recurso no SAP com pendência no cadastro;
-   vermelha = sem cadastro no SAP (provisório ou nenhum) */
+/* Lista de agendamentos: placa verde = recurso no SAP; amarela = recurso no SAP com pendência no cadastro
+   ou qualificação vencida; vermelha = sem cadastro no SAP (provisório ou nenhum) */
 .placa-cad { display: inline-block; padding: 2px 8px; border-radius: 6px; font-family: var(--mono); font-size: 13.5px; font-weight: 500; }
 .placa-cad.ok { background: var(--success-dim); color: var(--success); }
 .placa-cad.pendente { background: var(--accent2-dim); color: var(--accent2); }
@@ -1102,12 +1102,14 @@ tbody tr:hover td { background: var(--panel-soft); }
         <div class="form-hint" id="recursosMetaTxt" style="margin:0">Aguardando a primeira sincronização do datalake.</div>
       </div>
       <div class="card">
-        <div class="card-title">Importar perfis de compartimento</div>
-        <div class="form-hint" id="perfisCompartimentoMetaTxt" style="margin:0 0 10px">Nenhuma planilha importada ainda.</div>
-        <div class="form-hint" style="margin-bottom:12px">Exporte no SAP a tela <strong>Perfis de Compartimento</strong> (.xlsx, .xls ou .csv), com as colunas Perfil do compartimento, Nº sequência, Tipo de Compartimento e Total de Lacres. Cada linha representa um compartimento; por exemplo, o tipo 5.000L vira uma capacidade de 5.000 litros. A numeração pode começar em qualquer CT (na 2ª carreta do bitrem o SAP continua a da 1ª, ex.: CT 5 a 9), desde que sem intervalo. A planilha substitui o catálogo inteiro.</div>
-        <input type="file" id="perfisCompartimentoArquivo" class="hidden" accept=".xlsx,.xls,.csv" onchange="lerPlanilhaPerfisCompartimento(this)">
-        <button class="btn btn-primary btn-sm" onclick="document.getElementById('perfisCompartimentoArquivo').click()">Escolher planilha…</button>
-        <div id="perfisCompartimentoPrevia"></div>
+        <div class="card-title">Perfis de compartimento</div>
+        <div class="form-hint" id="perfisCompartimentoMetaTxt" style="margin:0">Aguardando a primeira sincronização do datalake.</div>
+        <div id="perfisCompartimentoImportacaoManual" style="margin-top:12px">
+          <div class="form-hint" style="margin-bottom:12px"><strong>Contingência:</strong> enquanto a carga automática não estiver disponível, exporte no SAP a tela Perfis de Compartimento (.xlsx, .xls ou .csv), com as colunas Perfil do compartimento, Nº sequência, Tipo de Compartimento e Total de Lacres. A planilha substitui o catálogo inteiro.</div>
+          <input type="file" id="perfisCompartimentoArquivo" class="hidden" accept=".xlsx,.xls,.csv" onchange="lerPlanilhaPerfisCompartimento(this)">
+          <button class="btn btn-secondary btn-sm" onclick="document.getElementById('perfisCompartimentoArquivo').click()">Importar planilha de contingência…</button>
+          <div id="perfisCompartimentoPrevia"></div>
+        </div>
       </div>
       <div class="card">
         <div class="card-title">Consultar recursos</div>
@@ -1122,15 +1124,15 @@ tbody tr:hover td { background: var(--panel-soft); }
     <div class="subtab-content" id="sub-motoristas">
       <div class="card">
         <div class="card-title">Cadastros provisórios <span class="badge badge-warn hidden" id="pendentesMotQtd"></span></div>
-        <div class="form-hint" style="margin:0 0 12px">Motoristas sem cadastro no SAP, cadastrados por quem agendou (nome e CPF informados por essa pessoa). Cadastre o motorista no SAP e importe a planilha: o provisório sai daqui sozinho. Exclua o que estiver errado.</div>
+        <div class="form-hint" style="margin:0 0 12px">Motoristas sem cadastro no SAP, cadastrados por quem agendou (nome e CPF informados por essa pessoa). Cadastre o motorista no SAP: na próxima sincronização do datalake, o provisório sai daqui sozinho. Exclua o que estiver errado.</div>
         <div id="listaMotoristasPendentes"><div class="chip-empty">Nenhum cadastro provisório.</div></div>
       </div>
       <div class="card">
-        <div class="card-title">Importar planilha de motoristas do SAP</div>
-        <div class="form-hint" id="motoristasMetaTxt" style="margin:0 0 10px">Nenhuma planilha importada ainda.</div>
-        <div class="form-hint" style="margin-bottom:12px">Use a exportação do cadastro de motoristas do SAP (.xlsx), com as colunas Funcionário SIM REDE, BP, Nome, CPF, Validade CNH e Categoria CNH. RG e número da CNH não são levados para o portal. A planilha <strong>substitui o cadastro inteiro</strong>: motorista que não estiver nela sai do portal. Antes de gravar, o portal mostra o que muda.</div>
+        <div class="card-title">Sincronização de motoristas do SAP</div>
+        <div class="form-hint" id="motoristasMetaTxt" style="margin:0 0 10px">Aguardando a primeira sincronização do datalake.</div>
+        <div class="form-hint" style="margin-bottom:12px">O cadastro e as qualificações são atualizados automaticamente pelo datalake. A planilha abaixo fica somente como contingência e <strong>substitui o cadastro inteiro</strong> até a próxima sincronização automática. RG, número da CNH e números dos documentos adicionais não são levados para o portal.</div>
         <input type="file" id="motoristasArquivo" class="hidden" accept=".xlsx,.xls,.csv" onchange="lerPlanilhaMotoristas(this)">
-        <button class="btn btn-primary btn-sm" onclick="document.getElementById('motoristasArquivo').click()">Escolher planilha…</button>
+        <button class="btn btn-secondary btn-sm" onclick="document.getElementById('motoristasArquivo').click()">Importar planilha de contingência…</button>
         <div id="motoristasPrevia"></div>
       </div>
       <div class="card">
@@ -1231,7 +1233,7 @@ const STATE = {
   autoatendimentoUnsubs: {}, // listeners por protocolo; saem ao mudar os filtros
   historicoAutoatendimento: null, // protocolo aberto na janela de histórico
   motoristas: null,        // Cadastros → Motoristas: motoristas/ inteiro (null até abrir a subaba)
-  motoristasMeta: {},      // última importação da planilha de motoristas
+  motoristasMeta: {},      // última sincronização do datalake (ou importação de contingência)
   motoristasImport: null,  // planilha de motoristas lida e ainda não gravada
   motoristasPendentes: {}, // cadastros provisórios de motorista (feitos no agendamento), aguardando validação
   slotsAdmin: { baseId: '', baseSlots: {}, ocupados: {} },
@@ -2840,11 +2842,18 @@ function renderStatusMotorista(form = FORM_NOVO) {
   if (atual && atual.dados === undefined) texto = 'Consultando o cadastro de motoristas…';
   else if (atual?.origem === 'sap') {
     const d = atual.dados;
+    const vencidas = qualificacoesVencidasDoMotorista(d, hoje());
+    const cnhVencida = d.validadeCnh && d.validadeCnh < hoje();
     // BP e categoria da CNH só para a equipe interna; cliente e transportadora veem só que o motorista tem cadastro
     texto = STATE.usuario?.tipo === 'interno'
       ? `Motorista cadastrado no SAP` + (d.bp ? ` · BP ${d.bp}` : '') + (d.categoriaCnh ? ` · CNH ${d.categoriaCnh}` : '')
       : 'Motorista cadastrado';
-    cls = 'ok';
+    const problemas = [
+      ...(cnhVencida ? [`CNH vencida em ${formatDataBR(d.validadeCnh)}`] : []),
+      ...(vencidas.length ? [textoQualificacoesVencidas(vencidas)] : []),
+    ];
+    if (problemas.length) texto += ` · Atenção: ${problemas.join('; ')}`;
+    cls = problemas.length ? 'aviso' : 'ok';
   } else if (atual?.origem === 'provisorio') {
     texto = `Motorista com cadastro provisório, aguardando validação da Nexta. Se ainda não enviou, envie à Nexta: ${siglasDocsCadastro('motorista')}.`;
     cls = 'aviso';
@@ -3712,7 +3721,7 @@ function renderListaAgendamentos() {
 // Cor da placa na lista: cadastro ATUAL do veículo (provisório que já entrou no SAP muda de cor), não o do dia
 // do agendamento. Verde = recurso no SAP sem pendência; amarelo = recurso no SAP com pendência; vermelho = sem
 // recurso no SAP (provisório ou nada). Uma consulta por veículo (recursos + recursosPendentes), guardada até recarregar.
-// STATE.cadastroVeiculos[chave] = undefined (consultando) | { origem: 'sap' | 'provisorio' | null, id, pendencias, ordem } | { erro: true }
+// STATE.cadastroVeiculos[chave] = undefined (consultando) | { origem: 'sap' | 'provisorio' | null, id, pendencias, componentes, ordem } | { erro: true }
 // Pendências do recurso no SAP: todo recurso precisa de proprietário e volume máximo; truck (TRK) e toco (TOC)
 // também do perfil de compartimento. Volume abaixo de 1.000 L (0, 1, 22,5…) conta como não preenchido
 function pendenciasRecurso(r) {
@@ -3721,6 +3730,27 @@ function pendenciasRecurso(r) {
   if (!(r.volumeMax >= CAPACIDADE_MINIMA_VALIDA)) pendencias.push(r.volumeMax ? `volume máximo inválido (${formatVolume(r.volumeMax)})` : 'sem volume máximo');
   if (['TRK', 'TOC'].includes(r.tipo) && !r.perfil) pendencias.push('sem perfil de compartimento');
   return pendencias;
+}
+function componenteDaPlaca(recurso, placa) {
+  const alvo = placaMercosul(normalizarPlaca(placa));
+  return (recurso?.componentes || []).find((c) => placaMercosul(normalizarPlaca(c.placa)) === alvo) || null;
+}
+// A qualificação vale até o fim do dia informado. No agendamento, a referência é a data de carregamento:
+// assim uma placa que vence antes de uma carga futura já aparece em amarelo.
+function qualificacoesVencidasDaPlaca(recurso, placa, dataReferencia = hoje()) {
+  return (componenteDaPlaca(recurso, placa)?.qualificacoes || []).filter((q) => {
+    const fim = String(q?.fimValidade || '').slice(0, 10);
+    return fim && fim < dataReferencia;
+  });
+}
+function textoQualificacoesVencidas(qualificacoes) {
+  return qualificacoes.map((q) => `${q.descricao || q.codigo || 'Qualificação'} vencida em ${formatDataBR(q.fimValidade)}`).join('; ');
+}
+function qualificacoesVencidasDoMotorista(motorista, dataReferencia = hoje()) {
+  return (motorista?.qualificacoes || []).filter((q) => {
+    const fim = String(q?.fimValidade || '').slice(0, 10);
+    return fim && fim < dataReferencia;
+  });
 }
 function chaveDoAgendamento(a) {
   return a.recursoChave || chaveRecurso([a.placaCavalo, a.placaCarreta, a.placaCarreta2].map(normalizarPlaca).filter(Boolean));
@@ -3757,7 +3787,7 @@ function textoLiberacaoCadastro(a) {
   return `${capitalizar(partes.join(' e '))} ${partes.length > 1 || soCompartimentos ? 'liberados' : 'liberado'} temporariamente por ${l.liberadoPor || 'equipe Nexta'}${l.liberadoEm ? ` em ${dataHoraBR(l.liberadoEm)}` : ''}, enquanto aguarda a sincronização do datalake.`;
 }
 // Consulta (uma vez) o cadastro dos veículos e dos motoristas dos agendamentos da lista e redesenha quando voltam.
-// Motorista: STATE.cadastroMotoristas[cpf] = undefined (consultando) | { origem, bp, validadeCnh } | { erro: true }
+// Motorista: STATE.cadastroMotoristas[cpf] = undefined (consultando) | { origem, bp, validadeCnh, qualificacoes } | { erro: true }
 function consultarCadastrosDaLista(agendamentos) {
   const consultas = [];
   const consultar = (cache, chave, ler, guardar, rotulo) => {
@@ -3769,12 +3799,14 @@ function consultarCadastrosDaLista(agendamentos) {
     if (!chave || chave in STATE.cadastroVeiculos) continue;
     consultar(STATE.cadastroVeiculos, chave, (k) => Promise.all([window._fb.carregarRecurso(k), window._fb.carregarRecursoPendente(k)]),
       ([sap, provisorio]) => ({ origem: sap ? 'sap' : provisorio ? 'provisorio' : null, id: sap?.id || null, pendencias: sap ? pendenciasRecurso(sap) : [],
+        componentes: sap?.componentes || [],
         ordem: sap ? { id: sap.id, placas: sap.placas, outrosIds: sap.outrosIds } : null }), 'veículo'); // ordem: placas do agendamento x SAP
   }
   for (const cpf of new Set(agendamentos.map((a) => a.motoristaCpf))) {
     if (!cpf || cpf in STATE.cadastroMotoristas) continue;
     consultar(STATE.cadastroMotoristas, cpf, (k) => Promise.all([window._fb.carregarMotorista(k), window._fb.carregarMotoristaPendente(k)]),
-      ([sap, provisorio]) => ({ origem: sap ? 'sap' : provisorio ? 'provisorio' : null, bp: sap?.bp || null, validadeCnh: sap?.validadeCnh || null }), 'motorista');
+      ([sap, provisorio]) => ({ origem: sap ? 'sap' : provisorio ? 'provisorio' : null, bp: sap?.bp || null, validadeCnh: sap?.validadeCnh || null,
+        qualificacoes: sap?.qualificacoes || [] }), 'motorista');
   }
   if (consultas.length) Promise.all(consultas).then(() => renderListaAgendamentos());
 }
@@ -3786,9 +3818,15 @@ function motoristaComCadastro(a) {
   if ((!c || c.erro) && !manual) return esc(a.motorista); // consultando ou sem resposta: sem cor
   const cpf = `CPF ${formatCpf(a.motoristaCpf)}`;
   const sapLiberado = c?.origem === 'sap' && /^\d{1,10}$/.test(String(a.motoristaBp || c.bp || ''));
-  const vencida = sapLiberado && !!c.validadeCnh && c.validadeCnh < a.dataCarregamento;
+  const cnhVencida = sapLiberado && !!c.validadeCnh && c.validadeCnh < a.dataCarregamento;
+  const qualificacoesVencidas = sapLiberado ? qualificacoesVencidasDoMotorista(c, a.dataCarregamento || hoje()) : [];
+  const vencida = cnhVencida || qualificacoesVencidas.length > 0;
+  const problemas = [
+    ...(cnhVencida ? [`CNH vencida em ${formatDataBR(c.validadeCnh)}`] : []),
+    ...(qualificacoesVencidas.length ? [textoQualificacoesVencidas(qualificacoesVencidas)] : []),
+  ].join('; ');
   const titulo = sapLiberado
-    ? `${cpf}: cadastrado no SAP${c.bp ? ` (BP ${c.bp})` : ''}` + (vencida ? `, com a CNH vencida em ${formatDataBR(c.validadeCnh)} (carregamento em ${formatDataBR(a.dataCarregamento)})` : '')
+    ? `${cpf}: cadastrado no SAP${c.bp ? ` (BP ${c.bp})` : ''}` + (vencida ? `, com pendência: ${problemas} (carregamento em ${formatDataBR(a.dataCarregamento)})` : '')
     : manual ? `${cpf}: BP ${manual.bp} liberado temporariamente pela equipe Nexta; aguardando datalake`
     : c?.origem === 'sap' ? `${cpf}: cadastro encontrado no SAP, mas sem BP válido`
     : c.origem === 'provisorio' ? `${cpf}: cadastro provisório, aguardando validação da Nexta` : `${cpf}: sem cadastro no SAP`;
@@ -3798,8 +3836,10 @@ function motoristaComCadastro(a) {
 function placaComCadastro(a) {
   const c = STATE.cadastroVeiculos[chaveDoAgendamento(a)];
   const manual = liberacaoRecursoValida(a);
-  if ((!c || c.erro) && !manual) return `<span class="placa">${esc(a.placaCavalo)}</span>`; // consultando ou sem resposta: sem cor
-  const placas = [a.placaCavalo, a.placaCarreta, a.placaCarreta2].filter(Boolean).join(' + ');
+  const placasLista = [a.placaCavalo, a.placaCarreta, a.placaCarreta2].filter(Boolean);
+  const juntar = (itens) => itens.join('<span aria-hidden="true"> + </span>');
+  if ((!c || c.erro) && !manual) return juntar(placasLista.map((placa) => `<span class="placa">${esc(placa)}</span>`)); // consultando ou sem resposta: sem cor
+  const placas = placasLista.join(' + ');
   // As mesmas placas do recurso do SAP, em outra ordem: provisório nesta ordem (vermelho, como todo provisório) ou
   // agendamento de antes da conferência da ordem (amarelo, com a pendência)
   const foraDeOrdem = recursoForaDeOrdem(a, c);
@@ -3813,8 +3853,20 @@ function placaComCadastro(a) {
     : provisorioNaOrdem ? `${placas}: cadastro provisório nesta ordem de placas, aguardando validação da Nexta (no SAP: ${ordemSap})`
     : c?.origem === 'sap' ? `${placas}: recurso ${c.id} do SAP, com pendência: ${pendenciasTxt}`
     : c.origem === 'provisorio' ? `${placas}: cadastro provisório, aguardando validação da Nexta` : `${placas}: sem cadastro no SAP`;
-  const cor = sapLiberado || manual ? 'ok' : c?.origem === 'sap' && !provisorioNaOrdem ? 'pendente' : 'sem';
-  return `<span class="placa-cad ${cor}" title="${esc(titulo)}">${esc(a.placaCavalo)}</span>`;
+  const corBase = sapLiberado || manual ? 'ok' : c?.origem === 'sap' && !provisorioNaOrdem ? 'pendente' : 'sem';
+  return juntar(placasLista.map((placa) => {
+    const vencidas = c?.origem === 'sap' ? qualificacoesVencidasDaPlaca(c, placa, a.dataCarregamento || hoje()) : [];
+    const tituloPlaca = vencidas.length ? `${placa}: ${textoQualificacoesVencidas(vencidas)}. ${titulo}` : titulo;
+    return `<span class="placa-cad ${vencidas.length ? 'pendente' : corBase}" title="${esc(tituloPlaca)}">${esc(placa)}</span>`;
+  }));
+}
+function placaComQualificacao(a, placa) {
+  if (!placa) return '—';
+  const c = STATE.cadastroVeiculos[chaveDoAgendamento(a)];
+  const vencidas = c?.origem === 'sap' ? qualificacoesVencidasDaPlaca(c, placa, a.dataCarregamento || hoje()) : [];
+  return vencidas.length
+    ? `<span class="placa-cad pendente" title="${esc(textoQualificacoesVencidas(vencidas))}">${esc(placa)}</span>`
+    : `<span class="placa">${esc(placa)}</span>`;
 }
 
 function capitalizar(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : '—'; }
@@ -3854,9 +3906,9 @@ function abrirDetalheAgendamento(id) {
       <div class="info-item"></div><!-- mantém o alinhamento das 3 colunas -->
     </div>
     <div class="info-row">
-      <div class="info-item"><div class="info-lbl">Placa Cavalo</div><div class="info-val">${esc(a.placaCavalo)}${a.recursoProvisorio ? '<div class="form-hint aviso" style="margin:0">veículo com cadastro provisório</div>' : ''}</div></div>
-      <div class="info-item"><div class="info-lbl">Placa Carreta 1</div><div class="info-val">${esc(a.placaCarreta) || '—'}</div></div>
-      <div class="info-item"><div class="info-lbl">Placa Carreta 2</div><div class="info-val">${esc(a.placaCarreta2) || '—'}</div></div>
+      <div class="info-item"><div class="info-lbl">Placa Cavalo</div><div class="info-val">${placaComQualificacao(a, a.placaCavalo)}${a.recursoProvisorio ? '<div class="form-hint aviso" style="margin:0">veículo com cadastro provisório</div>' : ''}</div></div>
+      <div class="info-item"><div class="info-lbl">Placa Carreta 1</div><div class="info-val">${placaComQualificacao(a, a.placaCarreta)}</div></div>
+      <div class="info-item"><div class="info-lbl">Placa Carreta 2</div><div class="info-val">${placaComQualificacao(a, a.placaCarreta2)}</div></div>
     </div>
     <div class="info-row">
       <div class="info-item"><div class="info-lbl">Motorista</div><div class="info-val">${esc(a.motorista)}${a.motoristaProvisorio
@@ -4023,7 +4075,7 @@ function renderLiberacaoCadastro() {
           <div class="form-field"><label>Código do recurso no SAP</label><input type="text" maxlength="60" autocapitalize="characters" autocomplete="off" style="text-transform:uppercase" value="${esc(l.recursoId)}" oninput="atualizarCampoLiberacao('recursoId',this.value.toUpperCase())"></div></div>` : ''}
         ${l.configuracoes.length ? `${l.precisaRecurso ? '' : `<div class="card-title" style="margin-top:22px">Compartimentos</div>
           <div class="form-hint">O recurso ${esc(l.recursoOficial)} já está no SAP, mas faltam os compartimentos: ${l.configuracoes.map((cfg) => cfg.perfil
-            ? `a placa ${esc(cfg.placa)} tem o perfil <strong>${esc(cfg.perfil)}</strong>, que não está no catálogo de perfis de compartimento (Cadastros → Recursos → Importar perfis de compartimento)`
+            ? `a placa ${esc(cfg.placa)} tem o perfil <strong>${esc(cfg.perfil)}</strong>, que não está válido no catálogo do datalake; confira o perfil no SAP TM`
             : `o datalake não trouxe o perfil de compartimento da placa ${esc(cfg.placa)}`).join('; ')}. Sem eles, o quiosque manda o motorista ao guichê.</div>`}
           <div class="form-hint">Informe a configuração real de cada tanque. A quantidade de lacres é individual por compartimento e pode ser diferente de 3.</div>${configuracoes}` : ''}`}
     <div class="wizard-erro ${l.erro ? '' : 'hidden'}" id="liberacaoErro">${esc(l.erro)}</div>
@@ -6170,8 +6222,8 @@ async function removerAditivo(codigo) {
 }
 
 /* ── CADASTROS → RECURSOS (veículos e perfis de compartimento do SAP TM) ── */
-// recursos/ é sincronizado automaticamente do datalake. A planilha administrativa alimenta apenas
-// perfisCompartimento/: perfil SAP → capacidades, na ordem dos compartimentos.
+// recursos/ e perfisCompartimento/ sao sincronizados automaticamente do datalake. A importacao
+// administrativa de perfis fica disponivel apenas como contingencia antes da primeira sincronizacao.
 const XLSX_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 const TIPO_RECURSO = { CON: 'Conjunto', TRK: 'Truck', TOC: 'Toco', CAR: 'Carreta', sem_tipo: 'Sem tipo' };
 const CAMPOS_PERFIL_COMPARTIMENTO = ['perfil', 'capacidadesLitros', 'lacresPorCompartimento'];
@@ -6339,14 +6391,18 @@ function abrirSubRecursos() {
 function renderMetaRecursos() {
   const m = STATE.recursosMeta;
   document.getElementById('recursosMetaTxt').innerHTML = m?.sincronizadoEm
-    ? `Cadastro automático: <strong>${formatNumero(m.total)} recursos</strong> (${esc(textoPorTipo(m.porTipo))}), sincronizados do datalake em ${esc(dataHoraBR(m.sincronizadoEm))}. <strong>${formatNumero(m.comPerfilCompartimento)}</strong> possuem perfil de compartimento.`
+    ? `Cadastro automático: <strong>${formatNumero(m.total)} recursos</strong> (${esc(textoPorTipo(m.porTipo))}), sincronizados do datalake em ${esc(dataHoraBR(m.sincronizadoEm))}. <strong>${formatNumero(m.comPerfilCompartimento)}</strong> possuem perfil de compartimento.${m.placasComQualificacaoVencida ? ` <strong>${formatNumero(m.placasComQualificacaoVencida)}</strong> placas possuem qualificação vencida.` : ''}`
     : 'Aguardando a primeira sincronização do datalake.';
 }
 function renderMetaPerfisCompartimento() {
   const m = STATE.perfisCompartimentoMeta;
-  document.getElementById('perfisCompartimentoMetaTxt').innerHTML = m?.importadoEm
-    ? `Catálogo atual: <strong>${formatNumero(m.total)} perfis</strong> e ${formatNumero(m.compartimentos)} compartimentos, importados em ${esc(dataHoraBR(m.importadoEm))} por ${esc(m.importadoPor)} · arquivo ${esc(m.arquivo)}.`
-    : 'Nenhuma planilha de perfis importada ainda.';
+  const automatico = !!m?.sincronizadoEm;
+  document.getElementById('perfisCompartimentoMetaTxt').innerHTML = automatico
+    ? `Cadastro automático: <strong>${formatNumero(m.total)} perfis</strong> e ${formatNumero(m.compartimentos)} compartimentos, sincronizados do datalake em ${esc(dataHoraBR(m.sincronizadoEm))}.${m.perfisInvalidos ? ` <strong>${formatNumero(m.perfisInvalidos)}</strong> perfis inconsistentes não foram publicados.` : ''}`
+    : m?.importadoEm
+      ? `Catálogo de contingência: <strong>${formatNumero(m.total)} perfis</strong> e ${formatNumero(m.compartimentos)} compartimentos, importados em ${esc(dataHoraBR(m.importadoEm))} por ${esc(m.importadoPor)} · arquivo ${esc(m.arquivo)}.`
+      : 'Aguardando a primeira sincronização do datalake.';
+  document.getElementById('perfisCompartimentoImportacaoManual').classList.toggle('hidden', automatico);
 }
 
 // Cadastros provisórios (feitos no agendamento por quem não achou o veículo): a Nexta confere, cadastra no SAP
@@ -6469,6 +6525,21 @@ function perfisDoRecurso(r) {
   if (componentes.length) return componentes.map((c) => `${c.placa}: ${c.perfil}`).join(' · ');
   return r.perfil || '';
 }
+function qualificacoesDoRecursoTxt(r) {
+  return (r.componentes || []).flatMap((c) => (c.qualificacoes || []).map((q) =>
+    [c.placa, q.codigo, q.descricao, q.inicioValidade, q.fimValidade].filter(Boolean).join(' '))).join(' · ');
+}
+function htmlQualificacoesDoRecurso(r) {
+  const componentes = (r.componentes || []).filter((c) => c.qualificacoes?.length);
+  if (!componentes.length) return '—';
+  return componentes.map((c) => {
+    const vencidas = qualificacoesVencidasDaPlaca(r, c.placa, hoje());
+    const titulo = vencidas.length ? textoQualificacoesVencidas(vencidas)
+      : `${c.qualificacoes.length} qualificação${c.qualificacoes.length === 1 ? '' : 'ões'} dentro da validade`;
+    return `<div title="${esc(titulo)}"><span class="${vencidas.length ? 'placa-cad pendente' : 'placa'}">${esc(c.placa)}</span>`
+      + ` <span class="form-hint" style="margin:0">${vencidas.length ? `${vencidas.length} vencida${vencidas.length === 1 ? '' : 's'}` : `${c.qualificacoes.length} válida${c.qualificacoes.length === 1 ? '' : 's'}`}</span></div>`;
+  }).join('');
+}
 function renderListaRecursos() {
   const el = document.getElementById('listaRecursos');
   if (STATE.recursos === null) { el.innerHTML = '<div class="chip-empty">Carregando recursos…</div>'; return; }
@@ -6478,27 +6549,27 @@ function renderListaRecursos() {
   if (q.length < 3) { el.innerHTML = `<div class="chip-empty">Digite ao menos 3 letras ou números para buscar entre os ${formatNumero(lista.length)} recursos.</div>`; return; }
   const termos = placaValida(q) ? [q, placaMercosul(q)] : [q];
   const achados = lista
-    .filter((r) => { const placas = r.placas || []; const alvo = [r.id, ...placas, ...placas.map(placaMercosul), r.proprietario, r.motorista, perfisDoRecurso(r)].join(' ').toUpperCase(); return termos.some((t) => alvo.includes(t)); })
+    .filter((r) => { const placas = r.placas || []; const alvo = [r.id, ...placas, ...placas.map(placaMercosul), r.proprietario, r.motorista, perfisDoRecurso(r), qualificacoesDoRecursoTxt(r)].join(' ').toUpperCase(); return termos.some((t) => alvo.includes(t)); })
     .sort((a, b) => a.id.localeCompare(b.id));
   if (!achados.length) { el.innerHTML = '<div class="chip-empty">Nenhum recurso encontrado.</div>'; return; }
   el.innerHTML = `
     <div class="tabela-scroll">
       <table class="tabela-itens">
-        <thead><tr><th>Recurso (SAP)</th><th>Tipo</th><th class="num">Volume máx.</th><th>Perfil compart.</th><th>Proprietário</th><th>Motorista</th></tr></thead>
+        <thead><tr><th>Recurso (SAP)</th><th>Tipo</th><th class="num">Volume máx.</th><th>Perfil compart.</th><th>Qualificações</th><th>Proprietário</th><th>Motorista</th></tr></thead>
         <tbody>${achados.slice(0, MAX_RESULTADOS_RECURSO).map((r) => `<tr>
           <td class="placa">${esc(r.id)}${r.outrosIds ? `<div class="form-hint" style="margin:0">também ${r.outrosIds.map(esc).join(', ')}</div>` : ''}</td><td>${esc(rotuloTipoRecurso(r.tipo))}</td><td class="num">${formatVolume(r.volumeMax)}</td>
-          <td>${esc(perfisDoRecurso(r)) || '—'}</td><td>${esc(r.proprietario) || '—'}</td><td>${esc(r.motorista) || '—'}</td></tr>`).join('')}</tbody>
+          <td>${esc(perfisDoRecurso(r)) || '—'}</td><td>${htmlQualificacoesDoRecurso(r)}</td><td>${esc(r.proprietario) || '—'}</td><td>${esc(r.motorista) || '—'}</td></tr>`).join('')}</tbody>
       </table>
     </div>
     ${achados.length > MAX_RESULTADOS_RECURSO ? `<div class="form-hint">Mostrando ${MAX_RESULTADOS_RECURSO} de ${formatNumero(achados.length)}. Refine a busca.</div>` : ''}`;
 }
 
-/* ── CADASTROS → MOTORISTAS (cadastro de motoristas do SAP, importado da planilha) ── */
-// motoristas/<cpf> = { cpf, nome, bp?, categoriaCnh?, validadeCnh? (AAAA-MM-DD), funcionarioSim?, outrosBps? }.
+/* ── CADASTROS → MOTORISTAS (cadastro de motoristas do SAP, sincronizado do datalake) ── */
+// motoristas/<cpf> = { cpf, nome, bp?, categoriaCnh?, validadeCnh? (AAAA-MM-DD), funcionarioSim?, outrosBps?, qualificacoes? }.
 // RG e número da CNH ficam de fora: qualquer usuário que agenda lê o motorista pelo CPF.
-// A importação substitui motoristas/ inteiro; motoristasPendentes/<cpf> = cadastro provisório feito no agendamento.
+// A planilha é contingência e substitui motoristas/ inteiro; motoristasPendentes/<cpf> = provisório feito no agendamento.
 const COLUNAS_MOTORISTA = { cpf: 'cpf', nome: 'nome', bp: 'bp', categoria: 'categoria', validade: 'validade', funcionario: 'funcionario' };
-const CAMPOS_MOTORISTA = ['cpf', 'nome', 'bp', 'categoriaCnh', 'validadeCnh', 'funcionarioSim', 'outrosBps'];
+const CAMPOS_MOTORISTA = ['cpf', 'nome', 'bp', 'categoriaCnh', 'validadeCnh', 'funcionarioSim', 'outrosBps', 'qualificacoes'];
 const MAX_RESULTADOS_MOTORISTA = 100;
 let _buscaMotoristas = null;
 
@@ -6574,9 +6645,12 @@ function abrirSubMotoristas() {
 }
 function renderMetaMotoristas() {
   const m = STATE.motoristasMeta;
-  document.getElementById('motoristasMetaTxt').innerHTML = m?.importadoEm
-    ? `Cadastro atual: <strong>${formatNumero(m.total)} motoristas</strong>${m.funcionariosSim ? ` (${formatNumero(m.funcionariosSim)} funcionários SIM)` : ''}, importados em ${esc(dataHoraBR(m.importadoEm))} por ${esc(m.importadoPor)} · arquivo ${esc(m.arquivo)}.`
-    : 'Nenhuma planilha importada ainda.';
+  document.getElementById('motoristasMetaTxt').innerHTML = m?.sincronizadoEm
+    ? `Cadastro automático: <strong>${formatNumero(m.total)} motoristas</strong>${m.funcionariosSim ? ` (${formatNumero(m.funcionariosSim)} funcionários SIM)` : ''}, sincronizados do datalake em ${esc(dataHoraBR(m.sincronizadoEm))}. `
+      + `<strong>${formatNumero(m.comQualificacoes || 0)}</strong> possuem qualificações; <strong>${formatNumero(m.comQualificacaoVencida || 0)}</strong> possuem alguma vencida.`
+    : m?.importadoEm
+      ? `Cadastro de contingência: <strong>${formatNumero(m.total)} motoristas</strong>${m.funcionariosSim ? ` (${formatNumero(m.funcionariosSim)} funcionários SIM)` : ''}, importados em ${esc(dataHoraBR(m.importadoEm))} por ${esc(m.importadoPor)} · arquivo ${esc(m.arquivo)}.`
+      : 'Aguardando a primeira sincronização do datalake.';
 }
 
 // Cadastros provisórios de motorista (feitos no agendamento): a Nexta confere, cadastra no SAP e importa a planilha
@@ -6687,7 +6761,20 @@ async function confirmarImportacaoMotoristas() {
   }
 }
 
-// Busca por nome (sem acento), CPF ou BP
+function qualificacoesDoMotoristaTxt(m) {
+  return (m.qualificacoes || []).map((q) => [q.codigo, q.descricao, q.inicioValidade, q.fimValidade].filter(Boolean).join(' ')).join(' · ');
+}
+function htmlQualificacoesDoMotorista(m) {
+  if (!m.qualificacoes?.length) return '—';
+  const vencidas = qualificacoesVencidasDoMotorista(m, hoje());
+  const codigosVencidos = new Set(vencidas.map((q) => q.codigo));
+  return m.qualificacoes.map((q) => {
+    const vencida = codigosVencidos.has(q.codigo);
+    const validade = q.fimValidade ? `até ${formatDataBR(q.fimValidade)}` : 'sem vencimento';
+    return `<div><span class="${vencida ? 'placa-cad pendente' : ''}" title="${esc(vencida ? `${q.descricao || q.codigo} vencida em ${formatDataBR(q.fimValidade)}` : validade)}">${esc(q.descricao || q.codigo)}</span> <span class="form-hint" style="margin:0">${esc(validade)}</span></div>`;
+  }).join('');
+}
+// Busca por nome (sem acento), CPF, BP ou qualificação
 function renderListaMotoristas() {
   const el = document.getElementById('listaMotoristas');
   if (STATE.motoristas === null) { el.innerHTML = '<div class="chip-empty">Carregando motoristas…</div>'; return; }
@@ -6699,20 +6786,22 @@ function renderListaMotoristas() {
   const termo = normalizarBusca(busca);
   if ((porNumero ? digitos : termo).length < 3) { el.innerHTML = `<div class="chip-empty">Digite ao menos 3 letras ou números para buscar entre os ${formatNumero(lista.length)} motoristas.</div>`; return; }
   const achados = lista
-    .filter((m) => porNumero ? (m.cpf.includes(digitos) || [m.bp, ...(m.outrosBps || [])].some((bp) => String(bp || '').includes(digitos))) : normalizarBusca(m.nome).includes(termo))
+    .filter((m) => porNumero
+      ? (m.cpf.includes(digitos) || [m.bp, ...(m.outrosBps || [])].some((bp) => String(bp || '').includes(digitos)))
+      : normalizarBusca(`${m.nome} ${qualificacoesDoMotoristaTxt(m)}`).includes(termo))
     .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   if (!achados.length) { el.innerHTML = '<div class="chip-empty">Nenhum motorista encontrado.</div>'; return; }
   const hojeIso = hoje();
   el.innerHTML = `
     <div class="tabela-scroll">
       <table class="tabela-itens">
-        <thead><tr><th>Nome</th><th>CPF</th><th>BP</th><th>Categoria CNH</th><th>Validade CNH</th><th>Funcionário SIM</th></tr></thead>
+        <thead><tr><th>Nome</th><th>CPF</th><th>BP</th><th>Categoria CNH</th><th>Validade CNH</th><th>Qualificações</th><th>Funcionário SIM</th></tr></thead>
         <tbody>${achados.slice(0, MAX_RESULTADOS_MOTORISTA).map((m) => `<tr>
           <td class="quebra">${esc(m.nome)}</td><td class="placa">${esc(formatCpf(m.cpf))}</td>
           <td class="placa">${esc(m.bp) || '—'}${m.outrosBps ? `<div class="form-hint" style="margin:0">também ${m.outrosBps.map(esc).join(', ')}</div>` : ''}</td>
           <td>${esc(m.categoriaCnh) || '—'}</td>
           <td class="${m.validadeCnh && m.validadeCnh < hojeIso ? 'texto-perigo' : ''}">${esc(formatValidadeCnh(m.validadeCnh))}</td>
-          <td>${m.funcionarioSim ? 'Sim' : '—'}</td></tr>`).join('')}</tbody>
+          <td>${htmlQualificacoesDoMotorista(m)}</td><td>${m.funcionarioSim ? 'Sim' : '—'}</td></tr>`).join('')}</tbody>
       </table>
     </div>
     ${achados.length > MAX_RESULTADOS_MOTORISTA ? `<div class="form-hint">Mostrando ${MAX_RESULTADOS_MOTORISTA} de ${formatNumero(achados.length)}. Refine a busca.</div>` : ''}`;
@@ -7068,7 +7157,8 @@ async function abrirLaudo(baseId, produto, botao) {
     listarRecursos: async () => (await get(ref(db, 'recursos'))).val() || {},
     carregarRecurso: async (chave) => (await get(ref(db, 'recursos/' + chave))).val(),
     ouvirRecursosMeta: (cb, onErro) => ouvir('recursosMeta', cb, onErro),
-    // perfisCompartimento/<base64url do perfil>: catálogo temporariamente importado da extração SAP.
+    // perfisCompartimento/<base64url do perfil>: catalogo sincronizado do datalake.
+    // A gravacao administrativa abaixo e mantida apenas como contingencia antes da carga automatica.
     listarPerfisCompartimento: async () => (await get(ref(db, 'perfisCompartimento'))).val() || {},
     carregarPerfilCompartimento: async (chave) => (await get(ref(db, 'perfisCompartimento/' + chave))).val(),
     ouvirPerfisCompartimentoMeta: (cb, onErro) => ouvir('perfisCompartimentoMeta', cb, onErro),
