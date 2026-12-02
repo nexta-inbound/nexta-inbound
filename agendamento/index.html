@@ -3746,67 +3746,11 @@ function qualificacoesVencidasDaPlaca(recurso, placa, dataReferencia = hoje()) {
 function textoQualificacoesVencidas(qualificacoes) {
   return qualificacoes.map((q) => `${q.descricao || q.codigo || 'Qualificação'} vencida em ${formatDataBR(q.fimValidade)}`).join('; ');
 }
-// Pendências que podem fazer o SAP rejeitar o conjunto no autoatendimento. A assinatura é estável e permite
-// liberar apenas o retrato conferido pela equipe Nexta; uma pendência nova exige outra confirmação.
-function pendenciasDoConjunto(a, recurso) {
-  const cadastrais = Array.isArray(recurso?.pendencias) ? recurso.pendencias : pendenciasRecurso(recurso);
-  const codigoCadastral = (texto) => /propriet[aá]rio/i.test(texto) ? 'cadastro:proprietario'
-    : /volume m[aá]ximo/i.test(texto) ? 'cadastro:volume'
-    : /perfil de compartimento/i.test(texto) ? 'cadastro:perfil' : `cadastro:${texto}`;
-  const pendencias = cadastrais.map((texto) => ({ codigo: codigoCadastral(texto), texto }));
-  const referencia = a?.dataCarregamento || hoje();
-  for (const placa of [a?.placaCavalo, a?.placaCarreta, a?.placaCarreta2].filter(Boolean)) {
-    for (const q of qualificacoesVencidasDaPlaca(recurso, placa, referencia)) {
-      const placaNormalizada = placaMercosul(normalizarPlaca(placa));
-      const fim = String(q?.fimValidade || '').slice(0, 10);
-      const descricao = q.descricao || q.codigo || 'Qualificação';
-      pendencias.push({
-        codigo: `qualificacao:${placaNormalizada}:${q.codigo || q.descricao || ''}:${fim}`,
-        texto: `${placaNormalizada}: ${descricao} vencida em ${formatDataBR(fim)}`,
-      });
-    }
-  }
-  return pendencias.sort((a, b) => a.codigo.localeCompare(b.codigo));
-}
-function assinaturaPendenciasRecurso(pendencias) {
-  return JSON.stringify((pendencias || []).map((p) => p.codigo).sort());
-}
-function liberacaoPendenciasRecursoValida(a, recursoId, pendencias) {
-  const liberacao = a?.liberacaoCadastro?.pendenciasRecurso;
-  return !!liberacao && liberacao.confirmado === true
-    && liberacao.chave === chaveDoAgendamento(a)
-    && String(liberacao.recursoId || '') === String(recursoId || '')
-    && liberacao.assinatura === assinaturaPendenciasRecurso(pendencias);
-}
 function qualificacoesVencidasDoMotorista(motorista, dataReferencia = hoje()) {
   return (motorista?.qualificacoes || []).filter((q) => {
     const fim = String(q?.fimValidade || '').slice(0, 10);
     return fim && fim < dataReferencia;
   });
-}
-function pendenciasDoMotorista(a, motorista) {
-  const pendencias = [];
-  const referencia = a?.dataCarregamento || hoje();
-  const validadeCnh = String(motorista?.validadeCnh || '').slice(0, 10);
-  if (validadeCnh && validadeCnh < referencia) {
-    pendencias.push({ codigo: `cnh:${validadeCnh}`, texto: `CNH vencida em ${formatDataBR(validadeCnh)}` });
-  }
-  for (const q of qualificacoesVencidasDoMotorista(motorista, referencia)) {
-    const fim = String(q?.fimValidade || '').slice(0, 10);
-    const descricao = q.descricao || q.codigo || 'Qualificação';
-    pendencias.push({
-      codigo: `qualificacao:${q.codigo || q.descricao || ''}:${fim}`,
-      texto: `${descricao} vencida em ${formatDataBR(fim)}`,
-    });
-  }
-  return pendencias.sort((a, b) => a.codigo.localeCompare(b.codigo));
-}
-function liberacaoPendenciasMotoristaValida(a, motoristaBp, pendencias) {
-  const liberacao = a?.liberacaoCadastro?.pendenciasMotorista;
-  return !!liberacao && liberacao.confirmado === true
-    && liberacao.cpf === a.motoristaCpf
-    && String(liberacao.motoristaBp || '') === String(motoristaBp || '')
-    && liberacao.assinatura === assinaturaPendenciasRecurso(pendencias);
 }
 function chaveDoAgendamento(a) {
   return a.recursoChave || chaveRecurso([a.placaCavalo, a.placaCarreta, a.placaCarreta2].map(normalizarPlaca).filter(Boolean));
@@ -3835,20 +3779,12 @@ function textoLiberacaoCadastro(a) {
   const recursoManual = liberacaoRecursoValida(a);
   const usaMotorista = liberacaoMotoristaValida(a) && !/^\d{1,10}$/.test(String(a.motoristaBp || (cadMotorista?.origem === 'sap' ? cadMotorista.bp : '') || ''));
   // Recurso já no SAP: a liberação só completou os compartimentos que o perfil do datalake não trouxe
-  const soCompartimentos = !!recursoManual?.configuracoes?.length && cadRecurso?.origem === 'sap' && cadRecurso.id === recursoManual.id;
+  const soCompartimentos = !!recursoManual && cadRecurso?.origem === 'sap' && cadRecurso.id === recursoManual.id;
   const sapSemPendencia = cadRecurso?.origem === 'sap' && !cadRecurso.pendencias?.length && !recursoForaDeOrdem(a, cadRecurso);
   const usaRecurso = recursoManual && (soCompartimentos || !sapSemPendencia);
-  const pendenciasAtuais = cadRecurso?.origem === 'sap' ? pendenciasDoConjunto(a, cadRecurso) : [];
-  const recursoId = cadRecurso?.ordem ? idRecursoNaOrdem(cadRecurso.ordem, [a.placaCavalo, a.placaCarreta, a.placaCarreta2]) : cadRecurso?.id;
-  const usaPendencias = pendenciasAtuais.length && liberacaoPendenciasRecursoValida(a, recursoId || cadRecurso?.id, pendenciasAtuais);
-  const motoristaBp = String(a.motoristaBp || (cadMotorista?.origem === 'sap' ? cadMotorista.bp : '') || '');
-  const pendenciasMotorista = cadMotorista?.origem === 'sap' ? pendenciasDoMotorista(a, cadMotorista) : [];
-  const usaPendenciasMotorista = pendenciasMotorista.length
-    && liberacaoPendenciasMotoristaValida(a, motoristaBp, pendenciasMotorista);
-  if (!l || (!usaMotorista && !usaRecurso && !usaPendencias && !usaPendenciasMotorista)) return '';
-  const partes = [usaRecurso ? (soCompartimentos ? 'compartimentos' : 'recurso') : '', usaMotorista ? 'motorista' : '',
-    usaPendencias ? 'pendências do veículo' : '', usaPendenciasMotorista ? 'pendências do motorista' : ''].filter(Boolean);
-  return `Liberação temporária de ${partes.join(', ')} registrada por ${l.liberadoPor || 'equipe Nexta'}${l.liberadoEm ? ` em ${dataHoraBR(l.liberadoEm)}` : ''}, enquanto aguarda a sincronização do datalake.`;
+  if (!l || (!usaMotorista && !usaRecurso)) return '';
+  const partes = [usaRecurso ? (soCompartimentos ? 'compartimentos' : 'recurso') : '', usaMotorista ? 'motorista' : ''].filter(Boolean);
+  return `${capitalizar(partes.join(' e '))} ${partes.length > 1 || soCompartimentos ? 'liberados' : 'liberado'} temporariamente por ${l.liberadoPor || 'equipe Nexta'}${l.liberadoEm ? ` em ${dataHoraBR(l.liberadoEm)}` : ''}, enquanto aguarda a sincronização do datalake.`;
 }
 // Consulta (uma vez) o cadastro dos veículos e dos motoristas dos agendamentos da lista e redesenha quando voltam.
 // Motorista: STATE.cadastroMotoristas[cpf] = undefined (consultando) | { origem, bp, validadeCnh, qualificacoes } | { erro: true }
@@ -4050,7 +3986,7 @@ async function abrirLiberacaoCadastro(id) {
     const placasTanque = placasTanqueDaLiberacao(a);
     const [checkin, recurso, motorista, configsSalvas] = await Promise.all([
       window._fb.carregarCheckin(a.protocolo),
-      chaveDoAgendamento(a) ? window._fb.carregarRecurso(chaveDoAgendamento(a)).catch(() => null) : null,
+      a.recursoChave ? window._fb.carregarRecurso(a.recursoChave).catch(() => null) : null,
       a.motoristaCpf ? window._fb.carregarMotorista(a.motoristaCpf).catch(() => null) : null,
       Promise.all(placasTanque.map((placa) => window._fb.carregarConfigVeiculo(placa).catch(() => null))),
     ]);
@@ -4064,16 +4000,8 @@ async function abrirLiberacaoCadastro(id) {
     const bpOficial = String(a.motoristaBp || motorista?.bp || '').trim();
     // Provisório (sem recursoSap): o recurso do SAP só vale com as placas do agendamento na ordem dele, como no quiosque
     const recursoNaOrdem = recurso ? idRecursoNaOrdem(recurso, placasDoAgendamento(a)) : null;
-    const recursoOficial = String(recursoNaOrdem || (!recurso ? a.recursoSap : '') || '').trim();
+    const recursoOficial = String(a.recursoSap || recursoNaOrdem || '').trim();
     const manual = a.liberacaoCadastro || {};
-    const pendenciasAtuais = recurso ? pendenciasDoConjunto(a, recurso) : [];
-    const pendenciasMotoristaAtuais = motorista ? pendenciasDoMotorista(a, motorista) : [];
-    const idManual = manual.recurso?.chave === chaveDoAgendamento(a) ? manual.recurso.id : '';
-    const recursoIdPendencias = String(recursoNaOrdem || idManual || recurso?.id || recursoOficial || '').trim();
-    const pendenciasJaLiberadas = pendenciasAtuais.length
-      && liberacaoPendenciasRecursoValida(a, recursoIdPendencias, pendenciasAtuais);
-    const pendenciasMotoristaJaLiberadas = pendenciasMotoristaAtuais.length
-      && liberacaoPendenciasMotoristaValida(a, bpOficial, pendenciasMotoristaAtuais);
     const configsManuais = Array.isArray(manual.recurso?.configuracoes) ? manual.recurso.configuracoes : [];
     STATE.liberacao = {
       id, a, carregando: false, checkinIniciado,
@@ -4081,14 +4009,6 @@ async function abrirLiberacaoCadastro(id) {
       precisaRecurso: !recursoOficial,
       recursoOficial,
       ordemSap: recurso && recursoNaOrdem === null ? ordemDoRecursoTxt(recurso) : '', // as placas estão no SAP em outra ordem
-      recursoIdPendencias,
-      pendenciasRecurso: pendenciasJaLiberadas ? [] : pendenciasAtuais,
-      pendenciasRecursoJaLiberadas: pendenciasJaLiberadas ? pendenciasAtuais : [],
-      confirmouPendenciasRecurso: false,
-      motoristaBpPendencias: bpOficial,
-      pendenciasMotorista: pendenciasMotoristaJaLiberadas ? [] : pendenciasMotoristaAtuais,
-      pendenciasMotoristaJaLiberadas: pendenciasMotoristaJaLiberadas ? pendenciasMotoristaAtuais : [],
-      confirmouPendenciasMotorista: false,
       bp: String(manual.motorista?.cpf === a.motoristaCpf ? manual.motorista.bp || '' : ''),
       recursoId: String(manual.recurso?.chave === chaveDoAgendamento(a) ? manual.recurso.id || '' : '').toUpperCase(),
       // Só as placas sem perfil SAP; as outras o quiosque já resolve sozinho
@@ -4127,8 +4047,7 @@ function renderLiberacaoCadastro() {
       <div class="wizard-erro" style="margin-top:20px">${esc(l.falha)}</div><div class="modal-actions"><button class="btn btn-secondary" onclick="fecharLiberacaoCadastro()">Fechar</button></div>`;
     return;
   }
-  const nadaPendente = !l.precisaMotorista && !l.precisaRecurso && !l.configuracoes.length
-    && !l.pendenciasRecurso.length && !l.pendenciasMotorista.length;
+  const nadaPendente = !l.precisaMotorista && !l.precisaRecurso && !l.configuracoes.length;
   const configuracoes = (l.configuracoes || []).map((cfg, ci) => `
     <div class="cad-provisorio" style="margin-top:12px">
       <div class="cp-titulo">Compartimentos da placa ${esc(cfg.placa)}</div>
@@ -4147,21 +4066,8 @@ function renderLiberacaoCadastro() {
     <div class="modal-title">Liberar autoatendimento</div>
     <div class="modal-sub">${esc(l.a.protocolo)} · ${esc(l.a.placaCavalo)} · ${esc(l.a.motorista)}</div>
     ${l.checkinIniciado ? `<div class="wizard-erro" style="margin-top:18px">O check-in deste agendamento já foi iniciado. Qualquer ajuste agora deve ser feito no guichê.</div>` : nadaPendente
-      ? l.pendenciasRecursoJaLiberadas.length || l.pendenciasMotoristaJaLiberadas.length
-        ? `<div class="aviso-revisar" style="margin-top:18px"><div class="cp-titulo">Pendências já liberadas</div><div class="form-hint">A equipe Nexta já confirmou a resolução destas pendências para este agendamento: ${esc([
-            ...l.pendenciasRecursoJaLiberadas.map((p) => `Veículo: ${p.texto}`),
-            ...l.pendenciasMotoristaJaLiberadas.map((p) => `Motorista: ${p.texto}`),
-          ].join('; '))}.</div></div>`
-        : `<div class="aviso-revisar" style="margin-top:18px"><div class="cp-titulo">Cadastros já sincronizados</div><div class="form-hint">O recurso, os compartimentos, as qualificações e o BP do motorista estão disponíveis. O autoatendimento não está bloqueado por cadastro.</div></div>`
+      ? `<div class="aviso-revisar" style="margin-top:18px"><div class="cp-titulo">Cadastros já sincronizados</div><div class="form-hint">O recurso, os compartimentos e o BP do motorista já estão disponíveis. O autoatendimento não está bloqueado por cadastro.</div></div>`
       : `<div class="form-hint" style="margin-top:14px">Use esta exceção somente depois de confirmar que o cadastro foi concluído no SAP. O dado oficial terá prioridade assim que chegar pelo datalake.</div>
-        ${l.pendenciasRecurso.length ? `<div class="aviso-revisar" style="margin-top:18px"><div class="cp-titulo">Pendências do veículo que bloqueiam o autoatendimento</div>
-          <ul>${l.pendenciasRecurso.map((p) => `<li>${esc(p.texto)}</li>`).join('')}</ul>
-          <label style="display:flex;gap:9px;align-items:flex-start;margin-top:12px"><input type="checkbox" style="margin-top:3px" onchange="atualizarCampoLiberacao('confirmouPendenciasRecurso',this.checked)">
-            <span>Confirmo que estas pendências foram resolvidas no SAP e que o veículo pode seguir para o faturamento.</span></label></div>` : ''}
-        ${l.pendenciasMotorista.length ? `<div class="aviso-revisar" style="margin-top:18px"><div class="cp-titulo">Pendências do motorista que bloqueiam o autoatendimento</div>
-          <ul>${l.pendenciasMotorista.map((p) => `<li>${esc(p.texto)}</li>`).join('')}</ul>
-          <label style="display:flex;gap:9px;align-items:flex-start;margin-top:12px"><input type="checkbox" style="margin-top:3px" onchange="atualizarCampoLiberacao('confirmouPendenciasMotorista',this.checked)">
-            <span>Confirmo que estas pendências foram resolvidas no SAP e que o motorista pode seguir para o faturamento.</span></label></div>` : ''}
         ${l.precisaMotorista ? `<div class="card-title" style="margin-top:22px">Motorista</div>
           <div class="form-row"><div class="form-field"><label>Motorista</label><input value="${esc(l.a.motorista)}" disabled></div>
           <div class="form-field"><label>CPF</label><input value="${esc(formatCpf(l.a.motoristaCpf))}" disabled></div>
@@ -4195,8 +4101,6 @@ function removerCompartimentoLiberacao(config, item) {
   if (itens?.length > 1) { itens.splice(item, 1); renderLiberacaoCadastro(); }
 }
 function erroDaLiberacao(l) {
-  if (l.pendenciasRecurso.length && !l.confirmouPendenciasRecurso) return 'Confirme que as pendências do veículo foram resolvidas no SAP.';
-  if (l.pendenciasMotorista.length && !l.confirmouPendenciasMotorista) return 'Confirme que as pendências do motorista foram resolvidas no SAP.';
   if (l.precisaMotorista && !/^\d{1,10}$/.test(String(l.bp || ''))) return 'Informe o BP do motorista usando de 1 a 10 dígitos.';
   if (l.precisaRecurso && !/^[A-Z0-9._+\/-]{1,60}$/.test(String(l.recursoId || '').trim())) return 'Informe o código do recurso no SAP.';
   if (!l.configuracoes.length) return '';
@@ -4232,34 +4136,18 @@ async function salvarLiberacaoCadastro() {
     const checkin = await window._fb.carregarCheckin(l.a.protocolo);
     if (checkin && checkin.status !== 'inconsistente') throw new Error('O check-in foi iniciado enquanto esta janela estava aberta. Faça o ajuste no guichê.');
     const agora = new Date().toISOString();
-    const pendenciasRecursoLiberadas = l.pendenciasRecurso.length ? {
-      chave: chaveDoAgendamento(l.a),
-      recursoId: l.precisaRecurso ? String(l.recursoId).trim().toUpperCase() : l.recursoIdPendencias,
-      assinatura: assinaturaPendenciasRecurso(l.pendenciasRecurso),
-      confirmado: true,
-      itens: l.pendenciasRecurso.map((p) => p.texto),
-    } : l.pendenciasRecursoJaLiberadas.length ? l.a.liberacaoCadastro?.pendenciasRecurso : null;
-    const pendenciasMotoristaLiberadas = l.pendenciasMotorista.length ? {
-      cpf: l.a.motoristaCpf,
-      motoristaBp: String(l.precisaMotorista ? l.bp : l.motoristaBpPendencias),
-      assinatura: assinaturaPendenciasRecurso(l.pendenciasMotorista),
-      confirmado: true,
-      itens: l.pendenciasMotorista.map((p) => p.texto),
-    } : l.pendenciasMotoristaJaLiberadas.length ? l.a.liberacaoCadastro?.pendenciasMotorista : null;
     const dados = {
       liberadoEm: agora,
       liberadoPor: STATE.usuario.nome || STATE.usuario.email,
       liberadoPorUid: STATE.usuario.uid,
       ...(l.precisaMotorista ? { motorista: { cpf: l.a.motoristaCpf, bp: String(l.bp) } } : {}),
-      ...(pendenciasRecursoLiberadas ? { pendenciasRecurso: pendenciasRecursoLiberadas } : {}),
-      ...(pendenciasMotoristaLiberadas ? { pendenciasMotorista: pendenciasMotoristaLiberadas } : {}),
-      ...(l.precisaRecurso || l.configuracoes.length ? { recurso: {
+      ...(l.configuracoes.length ? { recurso: {
         chave: chaveDoAgendamento(l.a), id: l.precisaRecurso ? String(l.recursoId).trim().toUpperCase() : l.recursoOficial,
-        ...(l.configuracoes.length ? { configuracoes: l.configuracoes.map((cfg) => ({
-            placa: cfg.placa,
-            capacidadesLitros: cfg.itens.map((item) => Number(item.capacidade)),
-            lacresPorCompartimento: cfg.itens.map((item) => Number(item.lacres)),
-          })) } : {}),
+        configuracoes: l.configuracoes.map((cfg) => ({
+          placa: cfg.placa,
+          capacidadesLitros: cfg.itens.map((item) => Number(item.capacidade)),
+          lacresPorCompartimento: cfg.itens.map((item) => Number(item.lacres)),
+        })),
       } } : {}),
     };
     await window._fb.salvarLiberacaoCadastro(l.id, dados);
