@@ -1002,6 +1002,61 @@ function placasDoTanque(a) {
   const carretas = [a.placaCarreta, a.placaCarreta2].map(normalizarPlaca).filter(Boolean).map(placaMercosul);
   return carretas.length ? carretas : [normalizarPlaca(a.placaCavalo)].filter(Boolean).map(placaMercosul);
 }
+// Pendências do recurso que podem fazer o SAP recusar a execução. A assinatura liga a liberação manual
+// ao retrato exato consultado: se surgir outra pendência depois, o quiosque bloqueia de novo.
+function pendenciasCadastraisRecurso(recurso) {
+  const pendencias = [];
+  if (!recurso?.proprietario) pendencias.push({ codigo: 'cadastro:proprietario', texto: 'recurso sem proprietário' });
+  if (!(Number(recurso?.volumeMax) >= CAPACIDADE_MINIMA_VALIDA)) {
+    pendencias.push({ codigo: 'cadastro:volume', texto: recurso?.volumeMax
+      ? `volume máximo inválido (${formatVolume(recurso.volumeMax)})` : 'recurso sem volume máximo' });
+  }
+  if (['TRK', 'TOC'].includes(recurso?.tipo) && !recurso?.perfil) {
+    pendencias.push({ codigo: 'cadastro:perfil', texto: 'recurso sem perfil de compartimento' });
+  }
+  return pendencias;
+}
+function componenteDaPlaca(recurso, placa) {
+  const alvo = placaMercosul(normalizarPlaca(placa));
+  return (recurso?.componentes || []).find((c) => placaMercosul(normalizarPlaca(c?.placa)) === alvo) || null;
+}
+function pendenciasDoConjunto(a, recurso) {
+  const pendencias = pendenciasCadastraisRecurso(recurso);
+  const referencia = a?.dataCarregamento || hoje();
+  for (const placa of placasDe(a || {})) {
+    for (const q of componenteDaPlaca(recurso, placa)?.qualificacoes || []) {
+      const fim = String(q?.fimValidade || '').slice(0, 10);
+      if (!fim || fim >= referencia) continue;
+      const placaNormalizada = placaMercosul(normalizarPlaca(placa));
+      const descricao = q.descricao || q.codigo || 'Qualificação';
+      pendencias.push({
+        codigo: `qualificacao:${placaNormalizada}:${q.codigo || q.descricao || ''}:${fim}`,
+        texto: `${placaNormalizada}: ${descricao} vencida em ${formatDataBR(fim)}`,
+      });
+    }
+  }
+  return pendencias.sort((a, b) => a.codigo.localeCompare(b.codigo));
+}
+function assinaturaPendenciasRecurso(pendencias) {
+  return JSON.stringify((pendencias || []).map((p) => p.codigo).sort());
+}
+function liberacaoPendenciasRecursoValida(a, recursoId, pendencias) {
+  const liberacao = a?.liberacaoCadastro?.pendenciasRecurso;
+  return !!liberacao && liberacao.confirmado === true
+    && liberacao.chave === chaveRecursoDoAgendamento(a)
+    && String(liberacao.recursoId || '') === String(recursoId || '')
+    && liberacao.assinatura === assinaturaPendenciasRecurso(pendencias);
+}
+function bloqueioPendenciasRecurso(a, recurso, recursoId) {
+  if (!recurso) return null;
+  const pendencias = pendenciasDoConjunto(a, recurso);
+  if (!pendencias.length || liberacaoPendenciasRecursoValida(a, recursoId, pendencias)) return null;
+  return {
+    pendencias,
+    titulo: 'Veículo com pendência no SAP',
+    texto: `O veículo possui pendência: ${pendencias.map((p) => p.texto).join('; ')}. Procure o guichê para a equipe Nexta confirmar a correção e liberar o autoatendimento.`,
+  };
+}
 // Configuração salva só vale se estiver inteira. Cadastros antigos, sem a
 // quantidade de lacres do perfil, continuam usando três por compartimento.
 function configValida(cfg) {
@@ -1918,10 +1973,11 @@ async function prepararAtendimento(id, a) {
 
   // Consulta sempre o recurso atual: além de validar provisórios, ele traz o perfil de cada placa do datalake.
   const placasTanque = placasDoTanque(a);
+  const recursoChave = chaveRecursoDoAgendamento(a);
   const [checkin, cadMotorista, recurso] = await Promise.all([
     window._fb.carregarCheckin(a.protocolo),
     a.motoristaBp ? null : window._fb.carregarMotorista(a.motoristaCpf).catch(() => null),
-    !a.recursoChave ? null : window._fb.carregarRecurso(a.recursoChave).catch(() => null),
+    recursoChave ? window._fb.carregarRecurso(recursoChave).catch(() => null) : null,
   ]);
   const perfisPlacas = placasTanque.map((placa) => perfilDaPlaca(recurso, placa, placasTanque.length));
   const configsPerfis = await Promise.all(perfisPlacas.map((perfil) =>
@@ -1951,8 +2007,14 @@ async function prepararAtendimento(id, a) {
   // Provisório (sem recursoSap): o recurso do SAP só vale com as placas do agendamento na ordem dele. As mesmas placas
   // em outra ordem não são esse recurso: até o SAP ter o conjunto nesta ordem (ou a equipe liberar), vai ao guichê
   const recursoNaOrdem = recurso ? idRecursoNaOrdem(recurso, placasDe(a)) : null;
-  const recursoSap = String(a.recursoSap || recursoNaOrdem || liberacaoRecursoValida(a)?.id || '');
+  const recursoManual = liberacaoRecursoValida(a);
+  if (!recurso && !recursoManual) {
+    return guiche('Cadastro do veículo em validação', 'O cadastro atual deste veículo não está disponível no sistema. Procure o guichê para a equipe Nexta conferir e liberar o autoatendimento.');
+  }
+  const recursoSap = String(recursoNaOrdem || recursoManual?.id || '');
   if (!recursoSap) return guiche('Cadastro do veículo em validação', 'O cadastro deste veículo ainda não foi liberado no sistema. Procure o guichê.');
+  const bloqueioRecurso = bloqueioPendenciasRecurso(a, recurso, recursoSap);
+  if (bloqueioRecurso) return guiche(bloqueioRecurso.titulo, bloqueioRecurso.texto);
 
   // Uma linha por pedido + produto: é a "Ordem original" + "Produto" que o cockpit aloca nos compartimentos.
   // Cidade e CNPJ do cliente vêm do agendamento (agendamentos de antes de nov/2026 não têm o CNPJ)
@@ -2201,6 +2263,14 @@ async function conferirMotoristaVeiculo() {
       mostrarAlerta('alerta-novo-veiculo', esc(msgRecursoOutraOrdem(recurso, placas)));
       return;
     }
+    const bloqueioRecurso = bloqueioPendenciasRecurso({
+      placaCavalo: cavalo, placaCarreta: carreta1, placaCarreta2: carreta2,
+      recursoChave: chave, dataCarregamento: hoje(),
+    }, recurso, recursoId || recurso.id);
+    if (bloqueioRecurso) {
+      mostrarAlerta('alerta-novo-veiculo', esc(bloqueioRecurso.texto));
+      return;
+    }
     const capacidade = recurso.volumeMax >= CAPACIDADE_MINIMA_VALIDA ? recurso.volumeMax : null;
     const total = somar(novo.pedidos.map(volumeDoPedido));
     if (capacidade && total > capacidade) {
@@ -2301,14 +2371,27 @@ async function criarNovoAgendamento() {
   mostrarAlerta('alerta-novo-confirmar', '');
   try {
     // O robô pode ter tirado o pedido do portal, e outro agendamento pode ter levado o pedido, desde que ele entrou aqui
-    const [pedidos, protocolos] = await Promise.all([
+    const [pedidos, protocolos, recurso] = await Promise.all([
       Promise.all(novo.pedidos.map((p) => window._fb.carregarPedido(p.nrPedido))),
       protocolosPorPedido(),
+      window._fb.carregarRecurso(novo.veiculo.chave),
     ]);
     if (novo !== atual) return;
     const problema = novo.pedidos.map((p, i) => erroDoPedido(p.nrPedido, pedidos[i], protocolos)).find(Boolean);
     if (problema) { mostrarAlerta('alerta-novo-confirmar', esc(problema)); return; }
+    const recursoId = recurso ? idRecursoNaOrdem(recurso, novo.veiculo.placas) : null;
+    if (!recurso?.id || recursoId === null) {
+      mostrarAlerta('alerta-novo-confirmar', 'O cadastro do veículo mudou durante a conferência. Volte e confira as placas novamente.');
+      return;
+    }
+    const [placaCavalo, placaCarreta, placaCarreta2] = novo.veiculo.placas;
+    const bloqueioRecurso = bloqueioPendenciasRecurso({
+      placaCavalo, placaCarreta, placaCarreta2,
+      recursoChave: novo.veiculo.chave, dataCarregamento: hoje(),
+    }, recurso, recursoId || recurso.id);
+    if (bloqueioRecurso) { mostrarAlerta('alerta-novo-confirmar', esc(bloqueioRecurso.texto)); return; }
     novo.pedidos = pedidos;
+    novo.veiculo.id = recursoId || recurso.id;
     // Se a gravação falhar depois daqui, esse número de protocolo fica pulado (sem problema)
     const dados = montarNovoAgendamento(await window._fb.gerarProtocolo());
     await window._fb.criarAgendamento(dados);
@@ -3370,6 +3453,21 @@ async function processarFaturamento() {
   const atendimento = atd;
   btn.disabled = true; btn.textContent = 'Enviando solicitação…';
   try {
+    // O check-in pode levar alguns minutos. Reconsulta imediatamente antes de entrar na fila para não mandar ao
+    // cockpit uma pendência que apareceu depois da abertura do protocolo.
+    const recurso = await window._fb.carregarRecurso(chaveRecursoDoAgendamento(atendimento.a));
+    if (!recurso && !liberacaoRecursoValida(atendimento.a)) {
+      atd = null;
+      mostrarAviso({ titulo: 'Cadastro do veículo em validação', texto: 'O cadastro atual deste veículo não está disponível. Procure o guichê para a equipe Nexta conferir e liberar o autoatendimento.', tipo: 'atencao' });
+      return;
+    }
+    const recursoId = recurso ? idRecursoNaOrdem(recurso, placasDe(atendimento.a)) : null;
+    const bloqueioRecurso = bloqueioPendenciasRecurso(atendimento.a, recurso, recursoId || atendimento.recursoSap);
+    if (bloqueioRecurso) {
+      atd = null;
+      mostrarAviso({ titulo: bloqueioRecurso.titulo, texto: bloqueioRecurso.texto, tipo: 'atencao' });
+      return;
+    }
     const registro = montarCheckin();
     const protocolo = registro.protocolo;
     await window._fb.salvarCheckin(protocolo, registro);
