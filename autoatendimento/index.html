@@ -1047,6 +1047,44 @@ function liberacaoPendenciasRecursoValida(a, recursoId, pendencias) {
     && String(liberacao.recursoId || '') === String(recursoId || '')
     && liberacao.assinatura === assinaturaPendenciasRecurso(pendencias);
 }
+function pendenciasDoMotorista(a, motorista) {
+  const pendencias = [];
+  const referencia = a?.dataCarregamento || hoje();
+  const validadeCnh = String(motorista?.validadeCnh || '').slice(0, 10);
+  if (validadeCnh && validadeCnh < referencia) {
+    pendencias.push({
+      codigo: `cnh:${validadeCnh}`,
+      texto: `CNH vencida em ${formatDataBR(validadeCnh)}`,
+    });
+  }
+  for (const q of motorista?.qualificacoes || []) {
+    const fim = String(q?.fimValidade || '').slice(0, 10);
+    if (!fim || fim >= referencia) continue;
+    const descricao = q.descricao || q.codigo || 'Qualificação';
+    pendencias.push({
+      codigo: `qualificacao:${q.codigo || q.descricao || ''}:${fim}`,
+      texto: `${descricao} vencida em ${formatDataBR(fim)}`,
+    });
+  }
+  return pendencias.sort((a, b) => a.codigo.localeCompare(b.codigo));
+}
+function liberacaoPendenciasMotoristaValida(a, motoristaBp, pendencias) {
+  const liberacao = a?.liberacaoCadastro?.pendenciasMotorista;
+  return !!liberacao && liberacao.confirmado === true
+    && liberacao.cpf === a.motoristaCpf
+    && String(liberacao.motoristaBp || '') === String(motoristaBp || '')
+    && liberacao.assinatura === assinaturaPendenciasRecurso(pendencias);
+}
+function bloqueioPendenciasMotorista(a, motorista, motoristaBp) {
+  if (!motorista) return null;
+  const pendencias = pendenciasDoMotorista(a, motorista);
+  if (!pendencias.length || liberacaoPendenciasMotoristaValida(a, motoristaBp, pendencias)) return null;
+  return {
+    pendencias,
+    titulo: 'Motorista com pendência no SAP',
+    texto: `O motorista possui pendência: ${pendencias.map((p) => p.texto).join('; ')}. Procure o guichê para a equipe Nexta confirmar a correção e liberar o autoatendimento.`,
+  };
+}
 function bloqueioPendenciasRecurso(a, recurso, recursoId) {
   if (!recurso) return null;
   const pendencias = pendenciasDoConjunto(a, recurso);
@@ -1976,7 +2014,7 @@ async function prepararAtendimento(id, a) {
   const recursoChave = chaveRecursoDoAgendamento(a);
   const [checkin, cadMotorista, recurso] = await Promise.all([
     window._fb.carregarCheckin(a.protocolo),
-    a.motoristaBp ? null : window._fb.carregarMotorista(a.motoristaCpf).catch(() => null),
+    window._fb.carregarMotorista(a.motoristaCpf).catch(() => null),
     recursoChave ? window._fb.carregarRecurso(recursoChave).catch(() => null) : null,
   ]);
   const perfisPlacas = placasTanque.map((placa) => perfilDaPlaca(recurso, placa, placasTanque.length));
@@ -2004,6 +2042,11 @@ async function prepararAtendimento(id, a) {
   if (!new RegExp(`^\\d{1,${LIMITES.motorista}}$`).test(motoristaBp)) {
     return guiche('Cadastro do motorista em validação', 'Seu cadastro de motorista ainda não foi liberado no sistema. Procure o guichê.');
   }
+  if (!cadMotorista && !liberacaoMotoristaValida(a)) {
+    return guiche('Cadastro do motorista em validação', 'O cadastro atual do motorista não está disponível no sistema. Procure o guichê para a equipe Nexta conferir e liberar o autoatendimento.');
+  }
+  const bloqueioMotorista = bloqueioPendenciasMotorista(a, cadMotorista, motoristaBp);
+  if (bloqueioMotorista) return guiche(bloqueioMotorista.titulo, bloqueioMotorista.texto);
   // Provisório (sem recursoSap): o recurso do SAP só vale com as placas do agendamento na ordem dele. As mesmas placas
   // em outra ordem não são esse recurso: até o SAP ter o conjunto nesta ordem (ou a equipe liberar), vai ao guichê
   const recursoNaOrdem = recurso ? idRecursoNaOrdem(recurso, placasDe(a)) : null;
@@ -2253,6 +2296,12 @@ async function conferirMotoristaVeiculo() {
     if (novo !== atual) return;
     // Sem BP ou sem recurso o check-in não fatura
     if (!motorista?.bp) { marcarErro('c-novo-cpf', 'Motorista sem cadastro liberado no sistema. Confira o CPF; se estiver certo, procure o guichê.'); return; }
+    const agendamentoHoje = { motoristaCpf: cpf, dataCarregamento: hoje() };
+    const bloqueioMotorista = bloqueioPendenciasMotorista(agendamentoHoje, motorista, motorista.bp);
+    if (bloqueioMotorista) {
+      mostrarAlerta('alerta-novo-veiculo', esc(bloqueioMotorista.texto));
+      return;
+    }
     if (!recurso?.id) {
       mostrarAlerta('alerta-novo-veiculo', `Não há veículo liberado no sistema com as placas ${placas.filter(Boolean).join(' + ')}. Confira todas as placas do conjunto; se estiverem certas, procure o guichê.`);
       return;
@@ -2371,10 +2420,11 @@ async function criarNovoAgendamento() {
   mostrarAlerta('alerta-novo-confirmar', '');
   try {
     // O robô pode ter tirado o pedido do portal, e outro agendamento pode ter levado o pedido, desde que ele entrou aqui
-    const [pedidos, protocolos, recurso] = await Promise.all([
+    const [pedidos, protocolos, recurso, motorista] = await Promise.all([
       Promise.all(novo.pedidos.map((p) => window._fb.carregarPedido(p.nrPedido))),
       protocolosPorPedido(),
       window._fb.carregarRecurso(novo.veiculo.chave),
+      window._fb.carregarMotorista(novo.motorista.cpf),
     ]);
     if (novo !== atual) return;
     const problema = novo.pedidos.map((p, i) => erroDoPedido(p.nrPedido, pedidos[i], protocolos)).find(Boolean);
@@ -2385,6 +2435,14 @@ async function criarNovoAgendamento() {
       return;
     }
     const [placaCavalo, placaCarreta, placaCarreta2] = novo.veiculo.placas;
+    if (!motorista?.bp || String(motorista.bp) !== String(novo.motorista.bp)) {
+      mostrarAlerta('alerta-novo-confirmar', 'O cadastro do motorista mudou durante a conferência. Volte e confira o CPF novamente.');
+      return;
+    }
+    const bloqueioMotorista = bloqueioPendenciasMotorista({
+      motoristaCpf: novo.motorista.cpf, dataCarregamento: hoje(),
+    }, motorista, motorista.bp);
+    if (bloqueioMotorista) { mostrarAlerta('alerta-novo-confirmar', esc(bloqueioMotorista.texto)); return; }
     const bloqueioRecurso = bloqueioPendenciasRecurso({
       placaCavalo, placaCarreta, placaCarreta2,
       recursoChave: novo.veiculo.chave, dataCarregamento: hoje(),
@@ -3455,7 +3513,21 @@ async function processarFaturamento() {
   try {
     // O check-in pode levar alguns minutos. Reconsulta imediatamente antes de entrar na fila para não mandar ao
     // cockpit uma pendência que apareceu depois da abertura do protocolo.
-    const recurso = await window._fb.carregarRecurso(chaveRecursoDoAgendamento(atendimento.a));
+    const [recurso, motorista] = await Promise.all([
+      window._fb.carregarRecurso(chaveRecursoDoAgendamento(atendimento.a)),
+      window._fb.carregarMotorista(atendimento.a.motoristaCpf).catch(() => null),
+    ]);
+    if (!motorista && !liberacaoMotoristaValida(atendimento.a)) {
+      atd = null;
+      mostrarAviso({ titulo: 'Cadastro do motorista em validação', texto: 'O cadastro atual do motorista não está disponível. Procure o guichê para a equipe Nexta conferir e liberar o autoatendimento.', tipo: 'atencao' });
+      return;
+    }
+    const bloqueioMotorista = bloqueioPendenciasMotorista(atendimento.a, motorista, atendimento.motoristaBp);
+    if (bloqueioMotorista) {
+      atd = null;
+      mostrarAviso({ titulo: bloqueioMotorista.titulo, texto: bloqueioMotorista.texto, tipo: 'atencao' });
+      return;
+    }
     if (!recurso && !liberacaoRecursoValida(atendimento.a)) {
       atd = null;
       mostrarAviso({ titulo: 'Cadastro do veículo em validação', texto: 'O cadastro atual deste veículo não está disponível. Procure o guichê para a equipe Nexta conferir e liberar o autoatendimento.', tipo: 'atencao' });
