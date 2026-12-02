@@ -210,13 +210,16 @@ async function uploadPedidosOverlay(input) {
   if (!file) return;
   if (typeof XLSX === 'undefined') { _setStatus('upload-ped-status', 'erro', '✕ SheetJS não carregado.'); return; }
   _setStatus('upload-ped-status', 'carregando', 'Carregando...');
+  const conferencia = _ordensJaRoteirizadas(); // já no clique: a permissão da pasta exige gesto da pessoa
   try {
     const buf  = await file.arrayBuffer();
     const wb   = XLSX.read(buf, { type: 'array', cellDates: true });
     _capturarOrigemPedidos(wb, file.name);
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
     if (!rows.length) { _setStatus('upload-ped-status', 'erro', '✕ Planilha vazia ou sem dados reconhecidos.'); return; }
-    const novos = xlsxMapPedidosLiberadosRows(rows);
+    const livres = await _travaFiltrarPlanilha(rows, conferencia);
+    if (!livres) { _setStatus('upload-ped-status', 'erro', '✕ Nada importado (pedidos já roteirizados ou importação cancelada).'); return; }
+    const novos = xlsxMapPedidosLiberadosRows(livres);
     if (!novos.length) { _setStatus('upload-ped-status', 'erro', '✕ Nenhum pedido reconhecido. Verifique o modelo.'); return; }
     pedidos = novos;
     renderPedidos();
@@ -5238,7 +5241,7 @@ function _renderPedidosPernoiteBar() {
     </div>`;
 }
 function renderPedidos() {
-  if (typeof atualizarBotaoPedidosSap === 'function') atualizarBotaoPedidosSap(); // 📥 SAP: só Amanda/Eric
+  if (typeof atualizarBotaoPedidosSap === 'function') atualizarBotaoPedidosSap(); // 📥 SAP: admin e internos
   const el = document.getElementById('pedidos-list');
   if (!pedidos.length) { el.innerHTML = ''; _renderPedidosResumo([]); return; }
   const filtroCliente = valId('f-ped-cliente');
@@ -6508,6 +6511,77 @@ function _capturarOrigemPedidos(wb, nomeArquivo) {
   } catch (e) { console.warn('[pedidos] origem da planilha', e); }
 }
 // ─── Pedidos Liberados (Excel) ───────────────────────────────────────────────
+// ─── Trava: pedido já roteirizado e SALVO não é importado de novo ────────────
+// Amanda, 02/12/2026. Lê a pasta do Histórico (só leitura) e guarda, por nº de Ordem SAP, em qual programação vigente o
+// pedido está. Revisão substituída não conta; excluir a viagem/programação no Histórico libera o pedido.
+// Só arquivos alterados nos últimos TRAVA_DIAS dias (a pasta tem o histórico todo). Sem nº de ordem não dá p/ conferir.
+const TRAVA_DIAS = 45;
+const _travaCache = new Map(); // arquivo → { lastModified, size, ordens: [[ordem, info]] }
+const _travaNorm = o => String(o ?? '').trim().replace(/^0+(?=.)/, '');
+const _travaOrdemDaLinha = r => _travaNorm(r['No. Ordem SAP'] ?? r['No Ordem SAP'] ?? r['Ordem SAP'] ?? '');
+function _travaOrdensDoArquivo(data) {
+  if (!data || data.substituidoPor || !data.resultado) return [];
+  const veic = new Map((data.veiculos || []).map(v => [String(v.id), v]));
+  const out = [];
+  Object.entries(data.resultado).forEach(([id, viagens]) => (Array.isArray(viagens) ? viagens : []).forEach(vi => {
+    if (!vi || vi._vazio) return;
+    (vi.paradas || []).forEach(pa => _herrItensDaParada(pa).forEach(it => {
+      const o = _travaNorm(it.ordem);
+      if (o) out.push([o, { petId: vi.petId || '', placa: veic.get(id)?.placa || '', salvoPor: data.salvoPor || '', datas: (data.datasEntrega || []).join(', ') }]);
+    }));
+  }));
+  return out;
+}
+// { ok: conferiu tudo?, motivo, ordens: Map(ordem → info) }
+async function _ordensJaRoteirizadas({ pedir = true } = {}) {
+  const ordens = new Map();
+  const dir = typeof dirHandleHistorico !== 'undefined' ? dirHandleHistorico : null;
+  if (!dir) return { ok: false, motivo: 'a pasta do Histórico não está selecionada (aba Histórico)', ordens };
+  try {
+    let perm = await dir.queryPermission({ mode: 'read' });
+    if (perm !== 'granted' && pedir) perm = await dir.requestPermission({ mode: 'read' });
+    if (perm !== 'granted') return { ok: false, motivo: 'a pasta do Histórico não está autorizada (aba Histórico)', ordens };
+    const limite = Date.now() - TRAVA_DIAS * 86400000;
+    let falhas = 0;
+    for await (const [nome, handle] of dir.entries()) {
+      if (handle.kind !== 'file' || !nome.endsWith('.json')) continue;
+      try {
+        const file = await handle.getFile();
+        if (file.lastModified < limite) continue;
+        let c = _travaCache.get(nome);
+        if (!c || c.lastModified !== file.lastModified || c.size !== file.size) {
+          c = { lastModified: file.lastModified, size: file.size, ordens: _travaOrdensDoArquivo(JSON.parse(await file.text())) };
+          _travaCache.set(nome, c);
+        }
+        c.ordens.forEach(([o, info]) => ordens.set(o, info));
+      } catch (e) { falhas++; console.warn('[trava pedidos]', nome, e); }
+    }
+    return falhas ? { ok: false, motivo: `${falhas} arquivo(s) do Histórico não puderam ser lidos`, ordens } : { ok: true, motivo: '', ordens };
+  } catch (e) {
+    console.warn('[trava pedidos]', e);
+    return { ok: false, motivo: 'não consegui ler a pasta do Histórico', ordens };
+  }
+}
+const _travaInfoTxt = i => [i.petId, i.placa, i.datas && `entrega ${i.datas}`].filter(Boolean).join(' · ');
+// Importação por planilha: tira as linhas já roteirizadas e avisa. null = a pessoa cancelou ou não sobrou nada.
+async function _travaFiltrarPlanilha(rows, conferencia, { silencioso = false } = {}) {
+  const c = await conferencia;
+  const barradas = new Map();
+  const livres = rows.filter(r => {
+    const o = _travaOrdemDaLinha(r);
+    if (!o || !c.ordens.has(o)) return true;
+    barradas.set(o, c.ordens.get(o));
+    return false;
+  });
+  if (silencioso) return livres;
+  if (barradas.size) {
+    const lista = [...barradas].slice(0, 15).map(([o, i]) => `• ${o} — ${_travaInfoTxt(i)}`).join('\n');
+    alert(`🚫 ${barradas.size} pedido(s) já roteirizado(s) e salvo(s) — NÃO foram importados:\n\n${lista}${barradas.size > 15 ? `\n… e mais ${barradas.size - 15}` : ''}\n\nPara importar de novo, exclua a viagem no Histórico.`);
+    if (!livres.length) return null;
+  }
+  if (!c.ok && !confirm(`⚠️ Não deu para conferir se os pedidos já foram roteirizados: ${c.motivo}.\n\nImportar mesmo assim?`)) return null;
+  return livres;
+}
 function xlsxMapPedidosLiberadosRows(rows) {
   const groups = {};
   const order  = [];
@@ -6627,7 +6701,7 @@ async function carregarPedidosLiberados() {
       const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
       if (!rows.length) continue;
       _capturarOrigemPedidos(wb, arquivo);
-      const novos = xlsxMapPedidosLiberadosRows(rows);
+      const novos = xlsxMapPedidosLiberadosRows(await _travaFiltrarPlanilha(rows, _ordensJaRoteirizadas({ pedir: false }), { silencioso: true }));
       if (!novos.length) continue;
       pedidos = novos;
       arquivoHistoricoAberto = null;
@@ -6649,15 +6723,19 @@ async function carregarPedidosLiberados() {
 function uploadPedidosLiberados(input) {
   if (!input.files || !input.files[0]) return;
   if (typeof XLSX === 'undefined') { alert('SheetJS não carregado.'); return; }
+  const conferencia = _ordensJaRoteirizadas(); // já no clique: a permissão da pasta exige gesto da pessoa
   const reader = new FileReader();
-  reader.onload = function(e) {
+  reader.onload = async function(e) {
     try {
       const wb   = XLSX.read(e.target.result, { type: 'array', cellDates: true });
-      _capturarOrigemPedidos(wb, input.files[0]?.name);
+      const nomeArquivo = input.files[0]?.name;
       const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
       if (!rows.length) { alert('Planilha vazia ou sem dados reconhecidos.'); return; }
-      const novos = xlsxMapPedidosLiberadosRows(rows);
+      const livres = await _travaFiltrarPlanilha(rows, conferencia);
+      if (!livres) return; // nada mudou na lista carregada
+      const novos = xlsxMapPedidosLiberadosRows(livres);
       if (!novos.length) { alert('Nenhum pedido reconhecido. Verifique se o arquivo segue o modelo correto.'); return; }
+      _capturarOrigemPedidos(wb, nomeArquivo);
       pedidos = novos;
       _visaoConsolidada = null;
   arquivoHistoricoAberto = null; // planilha nova = trabalho novo, não continuação do que estava aberto
@@ -6771,11 +6849,9 @@ function baixarModeloPedidos() {
   XLSX.writeFile(wb, 'modelo_pedidos_liberados.xlsx');
 }
 // ─── Pedidos do SAP (datalake) — botão "📥 Puxar pedidos do SAP" ──────────────
-// Amanda, 01/12/2026: no lugar da planilha manual, os pedidos CIF vêm do datalake do SAP, consultado NA HORA do
-// clique (sem robô sincronizando, nada gravado no banco). Regra = PBI "Nexta - Status Pedidos" (CIF, APROVADO/EM_PROCESSAMENTO;
-// BLOQUEADO só aparece à parte; volume > 0, m³ = qt_volume/1000, Terminal pelo de-para fixo) — ver
-// nexta_extractors/extractors/datalake_argenta/outbound_pedidos.py. Liberado para administradores e internos.
-// Localhost: quem consulta é o ajudante local (python outbound_pedidos.py --servir 8765). No site: função do Firebase.
+// No lugar da planilha manual: pedidos CIF que o robô do Agendamento já publica (nexta-agendamento/pedidosSap), lidos
+// no clique pela função pedidosSap do portal central (regra em testes/portal_hub/functions/pedidos_sap.py). Sem HANA
+// (Amanda, 02/12/2026), sem robô novo e nada gravado. Localhost: tenta antes um ajudante de teste na porta 8765.
 // Liberado para administradores e internos (Amanda, 01/12/2026: "para todos os internos"); transportador não.
 const PEDIDOS_SAP_PAPEIS = ['admin', 'operacional'];
 const PEDIDOS_SAP_LOCAL = 'http://127.0.0.1:8765/pedidos';
@@ -6786,14 +6862,17 @@ function _pedidosSapLiberado() {
   const u = window.S && window.S.user && window.USERS_DB ? window.USERS_DB[window.S.user] : null;
   return !!(u && PEDIDOS_SAP_PAPEIS.includes(u.role));
 }
+// false = esconde o botão no link (continua no localhost).
+const PEDIDOS_SAP_NO_SITE = true;
 function atualizarBotaoPedidosSap() {
   const b = document.getElementById('btn-pedidos-sap');
   if (!b) return;
+  if (!PEDIDOS_SAP_NO_SITE && !['localhost', '127.0.0.1'].includes(location.hostname)) { b.style.display = 'none'; return; }
   const ok = _pedidosSapLiberado();
   b.disabled = !ok;
   b.style.opacity = ok ? '' : '.45';
   b.style.cursor = ok ? '' : 'not-allowed';
-  b.title = ok ? 'Puxar os pedidos CIF direto do SAP (datalake), na hora' : 'Liberado só para administradores e internos';
+  b.title = ok ? 'Puxar os pedidos CIF do SAP (atualizados pelo robô do Agendamento)' : 'Liberado só para administradores e internos';
 }
 function _isoLocalSap(d) { const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
 function _diaSeguinteSap() {
@@ -6840,7 +6919,8 @@ async function _buscarPedidosSap(dia) {
 async function consultarPedidosSap() {
   const body = document.getElementById('pedsap-body');
   const dia = document.getElementById('pedsap-dia').value || _diaSeguinteSap();
-  body.innerHTML = '<div class="empty">⏳ Consultando o SAP (datalake)...</div>';
+  body.innerHTML = '<div class="empty">⏳ Lendo os pedidos do SAP...</div>';
+  const conferencia = _ordensJaRoteirizadas(); // já no clique: a permissão da pasta exige gesto da pessoa
   try {
     _pedidosSapDados = await _buscarPedidosSap(dia);
   } catch (e) {
@@ -6848,7 +6928,10 @@ async function consultarPedidosSap() {
     body.innerHTML = `<div class="empty" style="color:var(--red-text)">⚠️ ${_escSap(e.message)}</div>`;
     return;
   }
-  const d = _pedidosSapDados, r = d.resumo;
+  _pedidosSapTrava = await conferencia;
+  const d = _pedidosSapDados;
+  if (!d) return; // outra consulta falhou enquanto conferia
+  const r = d.resumo;
   const outros = Object.entries(d.datas || {}).filter(([k]) => k !== d.dia)
     .map(([k, n]) => `<a href="#" style="color:var(--accent)" onclick="document.getElementById('pedsap-dia').value='${k}';consultarPedidosSap();return false;">${_fmtDiaSap(k)} (${n})</a>`).join(' · ');
   const situ = Object.entries(r.por_situacao || {}).map(([k, n]) => `${_escSap(k)}: ${n}`).join(' · ');
@@ -6859,10 +6942,17 @@ async function consultarPedidosSap() {
     `<tr><td style="padding:5px 8px">${_escSap(t)}</td><td style="padding:5px 8px;text-align:right">${v.pedidos}</td><td style="padding:5px 8px;text-align:right">${_numSap(v.volume_m3)}</td><td style="padding:5px 8px;text-align:right">${v.clientes}</td></tr>`).join('');
   // Caixinha por pedido (Amanda, 01/12/2026): APROVADO/EM_PROCESSAMENTO vêm marcados; BLOQUEADO vem desmarcado e o
   // analista decide se sobe mesmo assim. Só os marcados vão para o Roteirizador (e para a planilha baixada).
-  _pedidosSapMarcados = new Set((d.linhas || []).map(l => String(l['No. Ordem SAP'])));
-  const bloq = d.bloqueados || [];
+  const livre = l => !_pedidosSapTrava.ordens.has(_travaOrdemDaLinha(l));
+  _pedidosSapMarcados = new Set((d.linhas || []).filter(livre).map(l => String(l['No. Ordem SAP'])));
+  const bloq = (d.bloqueados || []).filter(livre);
   const bloqOutros = Object.entries(d.bloqueadosDatas || {}).filter(([k]) => k !== d.dia).map(([k, n]) => `${_fmtDiaSap(k)} (${n})`).join(' · ');
-  const listaLib = _agruparPedidosSap(d.linhas || []);
+  const listaLib = _agruparPedidosSap((d.linhas || []).filter(livre));
+  const jaRot = _agruparPedidosSap([...(d.linhas || []), ...(d.bloqueados || [])].filter(l => !livre(l)));
+  const travaHtml = (_pedidosSapTrava.ok ? '' : `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--amber-bg);color:var(--amber-text);font-size:12px;">⚠️ Não deu para conferir se os pedidos já foram roteirizados: ${_escSap(_pedidosSapTrava.motivo)}.</div>`)
+    + (jaRot.length ? `<details style="margin-top:14px;padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
+      <summary style="cursor:pointer;font-weight:700;font-size:13px;">🚫 Já roteirizados e salvos — não podem ser importados de novo (${jaRot.length})</summary>
+      ${jaRot.map(p => `<div style="font-size:12px;padding:4px 0;border-top:1px solid var(--border);margin-top:4px;"><b>${_escSap(p.ordem)}</b> · ${_escSap(p.cliente)} · ${_numSap(p.m3)} m³ <span style="color:var(--text-3)">— ${_escSap(_travaInfoTxt(_pedidosSapTrava.ordens.get(_travaNorm(p.ordem)) || {}))}</span></div>`).join('')}
+    </details>` : '');
   const listaBloq = _agruparPedidosSap(bloq);
   const libHtml = listaLib.length ? `
     <div style="margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -6881,7 +6971,7 @@ async function consultarPedidosSap() {
   const kpi = (v, l) => `<div style="padding:10px;text-align:center;border:1px solid var(--border);border-radius:10px;background:var(--bg-2)"><div style="font-size:22px;font-weight:700">${v}</div><div style="font-size:11px;color:var(--text-3)">${l}</div></div>`;
   body.innerHTML = `
     <div style="font-size:12px;color:var(--text-3);margin-bottom:10px;">
-      🕒 <b style="color:var(--text)">Dados do SAP atualizados em ${_fmtDataHoraSap(d.atualizadoEm)}</b>
+      🕒 <b style="color:var(--text)">Último pedido sincronizado em ${_fmtDataHoraSap(d.atualizadoEm)}</b>
       <span style="margin-left:6px">(consultado ${_fmtDataHoraSap(d.consultadoEm)})</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;">
@@ -6894,6 +6984,7 @@ async function consultarPedidosSap() {
     ${semTerm}
     ${libHtml}
     ${bloqHtml}
+    ${travaHtml}
     <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:14px;flex-wrap:wrap;">
       <span id="pedsap-selecao" style="font-size:12px;color:var(--text-3);margin-right:auto;"></span>
       <button class="btn btn-sm" id="pedsap-btn-excel" onclick="baixarPedidosSapExcel()">⬇ Baixar planilha</button>
@@ -6902,6 +6993,7 @@ async function consultarPedidosSap() {
   _atualizarSelecaoPedidosSap();
 }
 let _pedidosSapMarcados = new Set();
+let _pedidosSapTrava = { ok: true, motivo: '', ordens: new Map() };
 // Itens (uma linha por produto) → um registro por pedido, para a lista com caixinha
 function _agruparPedidosSap(linhas) {
   const por = new Map();
@@ -6935,7 +7027,7 @@ function marcarPedidoSap(cb) {
 }
 function marcarTodosPedidosSap(marcar) {
   // Só os aprovados/em processamento; bloqueado continua decisão um a um
-  (_pedidosSapDados?.linhas || []).forEach(l => { const k = String(l['No. Ordem SAP']); if (marcar) _pedidosSapMarcados.add(k); else _pedidosSapMarcados.delete(k); });
+  (_pedidosSapDados?.linhas || []).forEach(l => { const k = String(l['No. Ordem SAP']); if (marcar && !_pedidosSapTrava.ordens.has(_travaNorm(k))) _pedidosSapMarcados.add(k); else _pedidosSapMarcados.delete(k); });
   document.querySelectorAll('#pedsap-body input[type=checkbox][data-ordem]').forEach(cb => { cb.checked = _pedidosSapMarcados.has(cb.dataset.ordem); });
   _atualizarSelecaoPedidosSap();
 }
@@ -6967,9 +7059,10 @@ function baixarPedidosSapExcel() {
   XLSX.utils.book_append_sheet(wb, ws, 'Pedidos');
   XLSX.writeFile(wb, `pedidos_sap_${_pedidosSapDados.dia}.xlsx`, { cellDates: true });
 }
-function carregarPedidosSapNoRoteirizador() {
-  const linhas = _linhasPedidosSapParaPlanilha();
-  if (!linhas.length) return;
+async function carregarPedidosSapNoRoteirizador() {
+  // Confere de novo na hora de carregar: outra pessoa pode ter salvo enquanto a janela estava aberta
+  const linhas = await _travaFiltrarPlanilha(_linhasPedidosSapParaPlanilha(), _ordensJaRoteirizadas());
+  if (!linhas || !linhas.length) return;
   const nSel = new Set(linhas.map(l => String(l['No. Ordem SAP']))).size;
   if (pedidos.length && !confirm(`Substituir os ${pedidos.length} pedido(s) carregados pelos ${nSel} selecionado(s) do SAP (entrega ${_fmtDiaSap(_pedidosSapDados.dia)})?`)) return;
   const novos = xlsxMapPedidosLiberadosRows(linhas); // mesmo caminho da planilha importada
@@ -6987,7 +7080,7 @@ function carregarPedidosSapNoRoteirizador() {
   showTab('pedidos');
   conferirProdutosPedidos(pedidos).catch(e => console.warn('[conferência produtos]', e));
   if (typeof window.showToast === 'function')
-    window.showToast(`📥 ${novos.length} pedido(s) do SAP carregados (entrega ${_fmtDiaSap(_pedidosSapDados.dia)}, dados de ${_fmtDataHoraSap(_pedidosSapDados.atualizadoEm)}).`, true);
+    window.showToast(`📥 ${novos.length} pedido(s) do SAP carregados (entrega ${_fmtDiaSap(_pedidosSapDados.dia)}, última sincronização ${_fmtDataHoraSap(_pedidosSapDados.atualizadoEm)}).`, true);
 }
 window.abrirPedidosSap = abrirPedidosSap;
 window.fecharPedidosSap = fecharPedidosSap;
