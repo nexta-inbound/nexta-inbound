@@ -930,6 +930,8 @@
   .perf-meta-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(141,200,48,0.12); }
   .perf-meta-delta { display: inline-block; min-width: 44px; font-weight: 700; border-radius: 4px; padding: 2px 5px; }
   .perf-meta-total-cell { color: var(--text); font-weight: 600; }
+  /* Raio e Últ. Carga do Share por Regional (02/12/2026): padding menor pra caber a 3ª subcoluna sem alargar a tabela */
+  .perf-meta-table .perf-meta-compacto { padding: 6px 5px; }
   .perf-meta-total-grupo { border-left: 2px solid var(--accent) !important; background: rgba(141,200,48,0.06); }
 
   /* ── ALERT ── */
@@ -3439,7 +3441,7 @@
       <div class="stat-card c-success clickable" id="kpi-mon-noprazo-prog" onclick="filtrarPorIndicadorMon('noprazo-prog')" title="Clique para filtrar a tabela por estas viagens">
         <div class="stat-label">✅ No Prazo</div>
         <div class="stat-val" id="sv-mon-noprazo-prog">0</div>
-        <div class="stat-sub" id="sub-mon-noprazo-prog">Até 2h após programação (chegadas desde 08/09/2026); antes, por dia</div>
+        <div class="stat-sub" id="sub-mon-noprazo-prog">ETA Real no mesmo dia da Data Programação</div>
       </div>
       <div class="stat-card c-accent clickable" id="kpi-mon-adiantado-prog" onclick="filtrarPorIndicadorMon('adiantado-prog')" title="Clique para filtrar a tabela por estas viagens">
         <div class="stat-label">🔵 Adiantado</div>
@@ -3449,7 +3451,7 @@
       <div class="stat-card c-danger clickable" id="kpi-mon-atraso-prog" onclick="filtrarPorIndicadorMon('atraso-prog')" title="Clique para filtrar a tabela por estas viagens">
         <div class="stat-label">🔴 Atraso</div>
         <div class="stat-val" id="sv-mon-atraso-prog">0</div>
-        <div class="stat-sub" id="sub-mon-atraso-prog">Mais de 2h após programação (chegadas desde 08/09/2026); antes, por dia</div>
+        <div class="stat-sub" id="sub-mon-atraso-prog">ETA Real depois da Data Programação</div>
       </div>
       <div class="stat-card c-success clickable" id="kpi-mon-aderencia-prog" onclick="filtrarPorIndicadorMon('aderencia-prog')" title="Clique para filtrar a tabela por estas viagens">
         <div class="stat-label">✅ Aderência à Programação</div>
@@ -3955,9 +3957,12 @@
       <div class="filter-row">
         <div id="ms-perfRegional"></div>
         <div id="ms-perfUf" class="ms-narrow"></div>
+        <div id="ms-perfUfDestino" class="ms-narrow"></div>
+        <div id="ms-perfBaseDestino"></div>
         <div id="ms-perfProduto"></div>
         <div id="ms-perfModal" class="ms-narrow"></div>
         <div id="ms-perfTipoOp" class="ms-narrow"></div>
+        <div id="ms-perfContrato" class="ms-narrow"></div>
         <input type="text" class="filter-input" id="fPerfTransp"
           placeholder="🚚 Transportador..." style="width:170px"
           oninput="renderPerformance()">
@@ -3965,7 +3970,7 @@
       </div>
     </div>
 
-    <div class="stats-row" style="grid-template-columns:repeat(6, 1fr)">
+    <div class="stats-row" style="grid-template-columns:repeat(7, 1fr)">
       <div class="stat-card">
         <div class="stat-label">📦 Viagens</div>
         <div class="stat-val" id="sv-perf-viagens">0</div>
@@ -3975,6 +3980,11 @@
         <div class="stat-label">🛢️ Volume</div>
         <div class="stat-val" id="sv-perf-volume">0</div>
         <div class="stat-sub">m³ transportados</div>
+      </div>
+      <div class="stat-card" id="card-perf-raio">
+        <div class="stat-label">📏 Raio Médio</div>
+        <div class="stat-val" id="sv-perf-raio">—</div>
+        <div class="stat-sub">Km Rota Herrlog</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">🚚 Transportadoras</div>
@@ -3989,7 +3999,7 @@
       <div class="stat-card c-success">
         <div class="stat-label">🎯 No Prazo</div>
         <div class="stat-val" id="sv-perf-noprazo">—</div>
-        <div class="stat-sub">vs. Data Desejada</div>
+        <div class="stat-sub">vs. Data Programação</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">⏱️ Resposta Média</div>
@@ -4018,6 +4028,7 @@
                   <th data-col="destino">Destino (UF)<span class="sort-arrow"></span><span class="perf-th-filtro-btn" data-col="destino" onclick="abrirFiltroColunaRotas(event, 'destino')" title="Ordenar/filtrar">▾</span></th>
                   <th class="th-sortable" data-col="viagens" onclick="ordenarColunaRotas('viagens')">Viagens<span class="sort-arrow"></span></th>
                   <th class="th-sortable" data-col="volume" onclick="ordenarColunaRotas('volume')">Volume (m³)<span class="sort-arrow"></span></th>
+                  <th class="th-sortable" data-col="raio" onclick="ordenarColunaRotas('raio')" title="Km previsto do Herrlog ponderado pelo volume das viagens da rota">Raio Médio (km)<span class="sort-arrow"></span></th>
                   <th data-col="transportadoras" style="white-space:normal">Transportadoras<span class="sort-arrow"></span><span class="perf-th-filtro-btn" data-col="transportadoras" onclick="abrirFiltroColunaRotas(event, 'transportadoras')" title="Ordenar/filtrar">▾</span></th>
                 </tr>
               </thead>
@@ -6390,7 +6401,7 @@ let msVProduto, msVUf, msVOrigem, msVDestino, msVRegional, msVProgramador, msEPr
 let msMonProduto, msMonUf, msMonOrigem, msMonDestino, msMonRegional;
 let msCProduto, msCModal, msCUf, msCOrigem, msCDestino, msCRegional;
 let msCadArea, msCadDestino, msCadProduto;
-let msPerfRegional, msPerfUf, msPerfProduto, msPerfModal, msPerfTipoOp;
+let msPerfRegional, msPerfUf, msPerfUfDestino, msPerfBaseDestino, msPerfProduto, msPerfModal, msPerfTipoOp, msPerfContrato;
 let msFrotaTransportador, msFrotaPlaca;
 
 // ── MODAL GRUPO ──
@@ -6911,7 +6922,7 @@ function adiarRender() {
 function _semanasCarregadas() {
   return [...new Set(viagensMultiSemana.map(v => v._semanaOrigem))];
 }
-let monitoramentoHerrlog = {}; // { [idViagem]: { statusHerrlog, etaDestino, chegadaReal, chegadaOrigem, kmRestante, placaHerrlog, atualizadoEm } }
+let monitoramentoHerrlog = {}; // { [idViagem]: { statusHerrlog, etaDestino, chegadaReal, chegadaOrigem, kmRestante, kmPrevisto, placaHerrlog, atualizadoEm } } — kmPrevisto: distância origem→destino (Raio Médio da Performance)
 // Viagens Finalizadas ha mais de HERRLOG_RETENCAO_CONCLUIDA_DIAS saem de monitoramentoHerrlog
 // (arquivadas pelo monitoramento_tempo_real_herrlog.py em monitoramentoHerrlogHistorico, nao
 // apagadas) — ver garantirHistoricoHerrlog. Cache local, nunca sincronizado como listener: um
@@ -7279,9 +7290,9 @@ function aplicarRotulosMonitoramento() {
   const set = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
   set('tag-mon-prog', tag);
   set('tag-mon-des', tag);
-  set('sub-mon-noprazo-prog',   'Até 2h após programação (chegadas desde 08/09/2026); antes, por dia');
+  set('sub-mon-noprazo-prog',   `${termoEta} no mesmo dia da Data Programação`);
   set('sub-mon-adiantado-prog', `${termoEta} antes da Data Programação`);
-  set('sub-mon-atraso-prog',    'Mais de 2h após programação (chegadas desde 08/09/2026); antes, por dia');
+  set('sub-mon-atraso-prog',    `${termoEta} depois da Data Programação`);
   set('sub-mon-noprazo-des',    `${termoEta} no mesmo dia da Data Desejada`);
   set('sub-mon-adiantado-des',  `${termoEta} antes da Data Desejada`);
   set('sub-mon-atraso-des',     `${termoEta} depois da Data Desejada`);
@@ -17050,24 +17061,6 @@ function classificarAderencia(dataRefDMY, isoEta) {
   return 'no-prazo';
 }
 
-// Corte fixo pela data da chegada/ETA, no mesmo horário local usado pelo portal.
-// O histórico anterior mantém a classificação por dia; Data Desejada não muda.
-function classificarAderenciaProgramacao(dataRefDMY, horaRef, isoEta) {
-  if (!isoEta) return null;
-  const eta = new Date(isoEta);
-  if (isNaN(eta.getTime())) return null;
-  const inicioRegra = new Date(2026, 8, 8);
-  if (eta < inicioRegra) return classificarAderencia(dataRefDMY, isoEta);
-
-  // Mesmo padrão de 12:00 usado na exibição da programação e em parseDataHora.
-  const ref = parseDataHora(dataRefDMY, horaRef);
-  if (!ref || isNaN(ref.getTime())) return null;
-  const diferencaMs = eta.getTime() - ref.getTime();
-  if (diferencaMs < 0) return 'adiantado';
-  if (diferencaMs <= 2 * 60 * 60 * 1000) return 'no-prazo';
-  return 'atraso';
-}
-
 function badgeAderencia(status) {
   if (status === 'atraso')    return `<span class="badge" style="color:var(--danger);background:var(--danger-dim)">🔴 Atraso</span>`;
   if (status === 'adiantado') return `<span class="badge" style="color:var(--pet-blue);background:var(--pet-blue-bg)">🔵 Adiantado</span>`;
@@ -17119,9 +17112,11 @@ function calcularLinhaMonitoramento(v) {
   return {
     v, mon, etaIso, etaIsoCarreg,
     manual: !!etaManualIso,
-    vsProgramacao: classificarAderenciaProgramacao(v.dtDescProg || v.dtDesc, v.horaDescProg, etaIso),
+    // Data Programação também é por dia (02/12/2026: saiu a regra de hora programada + 2h de
+    // tolerância que valia para chegadas desde 08/09/2026) — mesmo critério da Data Desejada.
+    vsProgramacao: classificarAderencia(v.dtDescProg || v.dtDesc, etaIso),
     vsDesejada:    classificarAderencia(v.dtDesc, etaIso),
-    vsProgramacaoCarreg: classificarAderenciaProgramacao(v.dtCarregProg || v.dtCarreg, v.horaCarregProg, etaIsoCarreg),
+    vsProgramacaoCarreg: classificarAderencia(v.dtCarregProg || v.dtCarreg, etaIsoCarreg),
     vsDesejadaCarreg:    classificarAderencia(v.dtCarreg, etaIsoCarreg),
   };
 }
@@ -20532,13 +20527,32 @@ function tipoOperacaoViagem(v) {
   return nomeOrigemEhTransferencia(buscarFornecedorDaViagem(v)?.origem || v.origem) ? 'Transferência' : 'Compra';
 }
 
+// Destino (UF e Base) sai do cadastro de Bases via buscarBaseDaViagem — a mesma UF de
+// destino que a Malha Logística usa nas rotas, pra o filtro bater com a tabela/mapa. Base
+// fora do cadastro cai no texto da viagem (sem UF, então some do filtro de UF Destino).
+function valorUfDestinoPerf(v) {
+  return buscarBaseDaViagem(v)?.estado || '';
+}
+function valorBaseDestinoPerf(v) {
+  return buscarBaseDaViagem(v)?.nomeMis || v.destino || '';
+}
+
+// Contrato: Frota Dedicada quando a viagem tem veículo dedicado (veiculoDedicadoId — o mesmo
+// critério do filtro de Frota do Monitoramento e do badgeFrotaDedicada), senão Spot.
+function contratoViagemPerf(v) {
+  return v.veiculoDedicadoId ? 'Frota Dedicada' : 'Spot';
+}
+
 function estadoFiltrosPerf() {
   return {
     regionais: new Set(msPerfRegional?.getSelected() || []),
     ufs: new Set(msPerfUf?.getSelected() || []),
+    ufsDestino: new Set(msPerfUfDestino?.getSelected() || []),
+    basesDestino: new Set(msPerfBaseDestino?.getSelected() || []),
     produtos: new Set(msPerfProduto?.getSelected() || []),
     modais: new Set(msPerfModal?.getSelected() || []),
     tiposOperacao: new Set(msPerfTipoOp?.getSelected() || []),
+    contratos: new Set(msPerfContrato?.getSelected() || []),
     transp: (document.getElementById('fPerfTransp')?.value || '').toLowerCase().trim(),
   };
 }
@@ -20546,9 +20560,12 @@ function estadoFiltrosPerf() {
 function passaFiltrosPerf(v, f, ignorar = '') {
   if (ignorar !== 'regional' && f.regionais.size && !f.regionais.has(valorRegionalFiltro(v))) return false;
   if (ignorar !== 'uf' && f.ufs.size && !f.ufs.has(valorUfOrigemFiltro(v))) return false;
+  if (ignorar !== 'ufDestino' && f.ufsDestino.size && !f.ufsDestino.has(valorUfDestinoPerf(v))) return false;
+  if (ignorar !== 'baseDestino' && f.basesDestino.size && !f.basesDestino.has(valorBaseDestinoPerf(v))) return false;
   if (ignorar !== 'produto' && f.produtos.size && !f.produtos.has(v.produto)) return false;
   if (ignorar !== 'modal' && f.modais.size && !f.modais.has(v.modal)) return false;
   if (ignorar !== 'tipoOperacao' && f.tiposOperacao.size && !f.tiposOperacao.has(tipoOperacaoViagem(v))) return false;
+  if (ignorar !== 'contrato' && f.contratos.size && !f.contratos.has(contratoViagemPerf(v))) return false;
   if (ignorar !== 'transp' && f.transp && !(v.transportador || '').toLowerCase().includes(f.transp)) return false;
   return true;
 }
@@ -20556,9 +20573,12 @@ function passaFiltrosPerf(v, f, ignorar = '') {
 function atualizarOpcoesFiltrosPerf(base, f) {
   msPerfRegional?.setOptions(valoresUnicosOrdenados(base.filter(v => passaFiltrosPerf(v, f, 'regional')), valorRegionalFiltro));
   msPerfUf?.setOptions(valoresUnicosOrdenados(base.filter(v => passaFiltrosPerf(v, f, 'uf')), valorUfOrigemFiltro));
+  msPerfUfDestino?.setOptions(valoresUnicosOrdenados(base.filter(v => passaFiltrosPerf(v, f, 'ufDestino')), valorUfDestinoPerf));
+  msPerfBaseDestino?.setOptions(valoresUnicosOrdenados(base.filter(v => passaFiltrosPerf(v, f, 'baseDestino')), valorBaseDestinoPerf));
   msPerfProduto?.setOptions(valoresUnicosOrdenados(base.filter(v => passaFiltrosPerf(v, f, 'produto')), v => v.produto));
   msPerfModal?.setOptions(valoresUnicosOrdenados(base.filter(v => passaFiltrosPerf(v, f, 'modal')), v => v.modal));
   msPerfTipoOp?.setOptions(valoresUnicosOrdenados(base.filter(v => passaFiltrosPerf(v, f, 'tipoOperacao')), tipoOperacaoViagem));
+  msPerfContrato?.setOptions(valoresUnicosOrdenados(base.filter(v => passaFiltrosPerf(v, f, 'contrato')), contratoViagemPerf));
 }
 
 // Modal (Tipo de Frete) volta pro default "FOB" em vez de limpar pra "sem filtro" — é o
@@ -20566,7 +20586,8 @@ function atualizarOpcoesFiltrosPerf(base, f) {
 // mostrar tudo, sem restrição, como sempre.
 function limparFiltrosPerf() {
   document.getElementById('fPerfTransp').value = '';
-  msPerfRegional?.clear(); msPerfUf?.clear(); msPerfProduto?.clear(); msPerfTipoOp?.clear();
+  msPerfRegional?.clear(); msPerfUf?.clear(); msPerfUfDestino?.clear(); msPerfBaseDestino?.clear();
+  msPerfProduto?.clear(); msPerfTipoOp?.clear(); msPerfContrato?.clear();
   msPerfModal?.setSelected(['FOB']);
   perfCancelFiltro = { motivo: null, regional: null, usuario: null };
   renderPerformance();
@@ -20683,10 +20704,14 @@ function agregarMalhaLogistica(lista) {
     const ufDestino = buscarBaseDaViagem(v)?.estado || '';
     if (!ufOrigem || !ufDestino || !UF_CENTROIDES[ufOrigem] || !UF_CENTROIDES[ufDestino]) return;
     const key = ufOrigem + '→' + ufDestino;
-    if (!rotas.has(key)) rotas.set(key, { ufOrigem, ufDestino, volume: 0, count: 0, transportadores: new Map() });
+    if (!rotas.has(key)) rotas.set(key, { ufOrigem, ufDestino, volume: 0, count: 0, transportadores: new Map(), kmVol: 0, volComKm: 0, comKm: 0, raio: null });
     const r = rotas.get(key);
     r.volume += v.volume || 0;
     r.count += 1;
+    // Raio Médio da rota: mesma conta do card (ver calcularRaioMedio) — Σ(km × m³) ÷ Σ(m³) das
+    // viagens da rota com km previsto e volume.
+    const km = kmPrevistoViagem(v), vol = Number(v.volume) || 0;
+    if (km !== null && vol > 0) { r.kmVol += km * vol; r.volComKm += vol; r.comKm += 1; r.raio = r.kmVol / r.volComKm; }
     // Sem transportador ainda entra como "Não alocado" (não é descartado) — senão o volume
     // real da rota fica invisível na coluna Transportadoras (mostrava "—" mesmo com viagens).
     const nomeTransp = v.transportador || PERF_NAO_ALOCADO;
@@ -20717,6 +20742,7 @@ function valorOrdenacaoRotas(r, coluna) {
     case 'destino':         return r.ufDestino;
     case 'viagens':         return r.count;
     case 'volume':          return r.volume;
+    case 'raio':            return r.raio ?? -1; // rota sem km fica no fim (▼) / começo (▲)
     case 'transportadoras': return r.transportadores.size;
     default: return '';
   }
@@ -20940,7 +20966,8 @@ function renderMalhaLogistica(lista) {
       const p1 = pontos[r.ufOrigem], p2 = pontos[r.ufDestino];
       if (!p1 || !p2) return '';
       const topTransp = [...r.transportadores.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n]) => n).join(', ') || '—';
-      const titulo = `${r.ufOrigem} → ${r.ufDestino} · ${r.count} viagem(ns) · ${formatarM3(r.volume)} m³ · Transportadoras: ${topTransp}`;
+      const titulo = `${r.ufOrigem} → ${r.ufDestino} · ${r.count} viagem(ns) · ${formatarM3(r.volume)} m³`
+        + (r.raio === null ? '' : ` · raio médio ${Math.round(r.raio).toLocaleString('pt-BR')} km`) + ` · Transportadoras: ${topTransp}`;
       if (r.ufOrigem === r.ufDestino) {
         const raio = 22 + (r.volume / maxVolRota) * 14;
         return `<circle cx="${p1.x}" cy="${p1.y - raio}" r="${raio}" fill="none" stroke="var(--pet-green-mid)" stroke-width="${(1.5 + (r.volume / maxVolRota) * 5).toFixed(1)}" stroke-opacity="0.55"><title>${esc(titulo)}</title></circle>`;
@@ -21008,6 +21035,7 @@ function renderMalhaLogistica(lista) {
       <td>${esc(r.ufDestino)}</td>
       <td>${r.count}</td>
       <td>${formatarM3(r.volume)}</td>
+      <td title="${r.raio === null ? 'Nenhuma viagem da rota com km previsto no Herrlog' : `${r.comKm} de ${r.count} viagem(ns) com km previsto no Herrlog`}">${r.raio === null ? '—' : Math.round(r.raio).toLocaleString('pt-BR')}</td>
       <td style="white-space:normal;font-size:12px;color:var(--text-dim)">${transpTexto}</td>
     </tr>`;
   }).join('');
@@ -21036,12 +21064,28 @@ function renderShareRegional(lista) {
   const porRegional = new Map(); // regional (ou "Transferências") -> Map(transportador -> volume)
   const ultimaCargaPorRegional = new Map(); // regional -> Map(transportador -> Date da carga mais recente)
   const ultimaCargaGlobal = new Map();      // transportador -> Date da carga mais recente (todas regionais)
+  // Raio Médio (02/12/2026): mesma conta do card (ver calcularRaioMedio), por transportador ×
+  // regional e no Total — { kmVol: Σ km × m³, vol: Σ m³ das viagens com km, n }.
+  const raioPorRegional = new Map(); // regional -> Map(transportador -> acumulador)
+  const raioGlobal = new Map();      // transportador -> acumulador (todas regionais)
+  const acumularRaio = (m, nome, km, vol) => {
+    const a = m.get(nome) || { kmVol: 0, vol: 0, n: 0 };
+    a.kmVol += km * vol; a.vol += vol; a.n += 1;
+    m.set(nome, a);
+  };
   base.forEach(v => {
     if (!v.transportador) return;
     const chave = baldeShareViagem(v); // mesmo balde do Share Real no modal da viagem
     if (!porRegional.has(chave)) porRegional.set(chave, new Map());
     const m = porRegional.get(chave);
     m.set(v.transportador, (m.get(v.transportador) || 0) + (v.volume || 0));
+
+    const km = kmPrevistoViagem(v), volKm = Number(v.volume) || 0;
+    if (km !== null && volKm > 0) {
+      if (!raioPorRegional.has(chave)) raioPorRegional.set(chave, new Map());
+      acumularRaio(raioPorRegional.get(chave), v.transportador, km, volKm);
+      acumularRaio(raioGlobal, v.transportador, km, volKm);
+    }
 
     // Chegada real em T2 (Herrlog) quando disponível — chegadaOrigem é gravado sempre pelo
     // herrlog_datalake.py, ao contrário de cicloDesde (só enquanto o ciclo atual é T2). Sem
@@ -21106,12 +21150,17 @@ function renderShareRegional(lista) {
   const totalPorRegional = new Map();
   porRegional.forEach((m, reg) => totalPorRegional.set(reg, [...m.values()].reduce((s, v) => s + v, 0)));
 
-  const theadGrupos = regionais.map(reg => `<th colspan="2" class="perf-meta-grupo">${esc(labelColuna(reg))}</th>`).join('')
-    + `<th colspan="2" class="perf-meta-total-grupo">Total</th>`;
-  const theadSub = regionais.map(() => `<th class="perf-meta-grupo">Real</th><th>Última Carga</th>`).join('')
-    + `<th class="perf-meta-total-grupo">Real</th><th>Última Carga</th>`;
+  const theadGrupos = regionais.map(reg => `<th colspan="3" class="perf-meta-grupo">${esc(labelColuna(reg))}</th>`).join('')
+    + `<th colspan="3" class="perf-meta-total-grupo">Total</th>`;
+  const thRaio = `<th class="perf-meta-compacto" title="Raio Médio: km da rota no Herrlog ponderado pelo volume das viagens">Raio (km)</th>`;
+  const thUltima = `<th class="perf-meta-compacto" title="Última Carga">Últ. Carga</th>`;
+  const theadSub = regionais.map(() => `<th class="perf-meta-grupo">Real</th>${thRaio}${thUltima}`).join('')
+    + `<th class="perf-meta-total-grupo">Real</th>${thRaio}${thUltima}`;
 
   const fmtUltimaCarga = d => d ? `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}` : '—';
+  const celulaRaio = (a, extraClasse = '') => a?.vol
+    ? `<td class="perf-meta-compacto perf-meta-raio${extraClasse}" title="${a.n} viagem(ns) com km previsto no Herrlog">${Math.round(a.kmVol / a.vol).toLocaleString('pt-BR')}</td>`
+    : `<td class="perf-meta-compacto perf-meta-raio${extraClasse}">—</td>`;
 
   // Mapa de calor do % Real, calibrado POR COLUNA (não 0-100% fixo): cada regional tem uma
   // escala de disputa diferente (Coletas SP concentrada em poucos % vs. Coletas Sul dominada
@@ -21164,7 +21213,7 @@ function renderShareRegional(lista) {
       const realTxt = temReal ? realPct + '%' : '—';
       const realStyle = temReal ? ` style="${corCalorShare(realPct, maxPorRegional.get(reg))}"` : '';
       const ultimaCarga = fmtUltimaCarga(ultimaCargaPorRegional.get(reg)?.get(nome));
-      return `<td class="perf-meta-grupo"${realStyle}>${realTxt}</td><td>${ultimaCarga}</td>`;
+      return `<td class="perf-meta-grupo"${realStyle}>${realTxt}</td>${celulaRaio(raioPorRegional.get(reg)?.get(nome))}<td class="perf-meta-compacto">${ultimaCarga}</td>`;
     }).join('');
 
     // Total: Real ponderado pelo volume total de cada regional; Última Carga é a mais
@@ -21174,7 +21223,8 @@ function renderShareRegional(lista) {
     const totalStyle = temRealTotal ? ` style="${corCalorShare(realTotalPct, maxTotal)}"` : '';
     const totalHtml = `
       <td class="perf-meta-total-grupo perf-meta-total-cell"${totalStyle}>${temRealTotal ? realTotalPct + '%' : '—'}</td>
-      <td class="perf-meta-total-cell">${fmtUltimaCarga(ultimaCargaGlobal.get(nome))}</td>`;
+      ${celulaRaio(raioGlobal.get(nome), ' perf-meta-total-cell')}
+      <td class="perf-meta-compacto perf-meta-total-cell">${fmtUltimaCarga(ultimaCargaGlobal.get(nome))}</td>`;
 
     return `<tr><td class="perf-meta-th-transp">${esc(nome)}</td>${celulas}${totalHtml}</tr>`;
   }).join('');
@@ -21226,18 +21276,20 @@ function renderTaxaAceite(lista) {
 
 // ── SEÇÃO 4: ADERÊNCIA AO PRAZO POR TRANSPORTADORA ──
 // Reaproveita calcularLinhaMonitoramento() (mesma conta da aba Monitoramento) vs. Data
-// Desejada — o compromisso real com o cliente, não só a programação interna.
+// Programação (vsProgramacao, por dia — ver classificarAderencia). Até 02/12/2026 era vs.
+// Data Desejada; o usuário pediu a troca pra medir a transportadora contra o que foi
+// programado com ela.
 function renderAderenciaPrazo(lista) {
   const porTransp = new Map();
   lista.forEach(v => {
     if (!v.transportador) return;
     const linha = calcularLinhaMonitoramento(v);
-    if (!linha.vsDesejada) return;
+    if (!linha.vsProgramacao) return;
     if (!porTransp.has(v.transportador)) porTransp.set(v.transportador, { atraso: 0, adiantado: 0, noPrazo: 0, volume: 0 });
     const d = porTransp.get(v.transportador);
     d.volume += v.volume || 0;
-    if (linha.vsDesejada === 'atraso') d.atraso++;
-    else if (linha.vsDesejada === 'adiantado') d.adiantado++;
+    if (linha.vsProgramacao === 'atraso') d.atraso++;
+    else if (linha.vsProgramacao === 'adiantado') d.adiantado++;
     else d.noPrazo++;
   });
   const linhas = [...porTransp.entries()].map(([nome, d]) => {
@@ -21528,12 +21580,54 @@ function renderCancelamentosPorUsuario(listaCancelada) {
   });
 }
 
+// ── RAIO MÉDIO (02/12/2026) ──
+// Distância origem → destino de cada viagem (kmPrevisto do Herrlog, gravado pelo
+// monitoramento_tempo_real_herrlog.py desde 02/12/2026: soma do KmPrevisto dos eventos ativos),
+// ponderada pelo volume: Σ(km × m³) ÷ Σ(m³). As já arquivadas em monitoramentoHerrlogHistorico
+// ganharam o kmPrevisto por carga em massa no mesmo dia. Só entram as viagens com km e volume —
+// sem registro no Herrlog (Backlog/Ofertado/Aceito, ainda não enviada) fica de fora e o card mostra
+// quantas entraram. Finalizada antiga sem registro ao vivo busca o arquivo (garantirHistoricoHerrlog),
+// que re-renderiza a aba quando chega.
+function kmPrevistoViagem(v) {
+  const mon = monitoramentoComHistorico(v.idViagem);
+  if (!mon && v.status === 'Viagem Finalizada') garantirHistoricoHerrlog(v.idViagem);
+  const km = Number(mon?.kmPrevisto);
+  return km > 0 ? km : null;
+}
+
+function calcularRaioMedio(lista) {
+  let somaKmVol = 0, somaVol = 0, comKm = 0, comVolume = 0;
+  lista.forEach(v => {
+    const vol = Number(v.volume) || 0;
+    if (vol <= 0) return;
+    comVolume++;
+    const km = kmPrevistoViagem(v);
+    if (km === null) return;
+    comKm++;
+    somaKmVol += km * vol;
+    somaVol += vol;
+  });
+  return { raio: somaVol ? somaKmVol / somaVol : null, comKm, comVolume, volumeComKm: somaVol };
+}
+
+function renderRaioMedio(lista) {
+  const r = calcularRaioMedio(lista);
+  const fmt = n => Math.round(n).toLocaleString('pt-BR');
+  document.getElementById('sv-perf-raio').textContent = r.raio === null ? '—' : `${fmt(r.raio)} km`;
+  // Subtítulo fixo "Km Rota Herrlog" (pedido do usuário, 02/12/2026): a cobertura fica só no tooltip do card
+  document.getElementById('card-perf-raio').title = r.raio === null
+    ? 'Nenhuma viagem do filtro tem km previsto no Herrlog ainda.'
+    : `Σ(km previsto × volume) ÷ Σ(volume) — ${r.comKm} viagem(ns), ${formatarM3(r.volumeComKm)} m³ com km previsto no Herrlog.`
+      + (r.comKm < r.comVolume ? ` ${r.comVolume - r.comKm} viagem(ns) sem km previsto (em geral ainda não enviadas ao Herrlog) ficaram de fora.` : '');
+}
+
 // ── KPIs + ORQUESTRADOR ──
 function renderPerformanceKpis(lista) {
   const volume = lista.reduce((s, v) => s + (v.volume || 0), 0);
   const transportadoras = new Set(lista.map(v => v.transportador).filter(Boolean));
   document.getElementById('sv-perf-viagens').textContent = lista.length;
   document.getElementById('sv-perf-volume').textContent = formatarM3(volume);
+  renderRaioMedio(lista);
   document.getElementById('sv-perf-transportadoras').textContent = transportadoras.size;
 
   const porTransp = agregarHistoricoPorTransportador(lista);
@@ -21542,13 +21636,15 @@ function renderPerformanceKpis(lista) {
   const baseAceite = aceites + recusas;
   document.getElementById('sv-perf-aceite').textContent = baseAceite ? Math.round(aceites / baseAceite * 100) + '%' : '—';
 
+  // Mesma base do gráfico "Entregas no Prazo por Transportadora" (renderAderenciaPrazo):
+  // vs. Data Programação; adiantado conta como no prazo.
   let noPrazo = 0, totalPrazo = 0;
   lista.forEach(v => {
     if (!v.transportador) return;
     const linha = calcularLinhaMonitoramento(v);
-    if (!linha.vsDesejada) return;
+    if (!linha.vsProgramacao) return;
     totalPrazo++;
-    if (linha.vsDesejada !== 'atraso') noPrazo++;
+    if (linha.vsProgramacao !== 'atraso') noPrazo++;
   });
   document.getElementById('sv-perf-noprazo').textContent = totalPrazo ? Math.round(noPrazo / totalPrazo * 100) + '%' : '—';
   document.getElementById('sv-perf-resposta').textContent = todosTempos.length
@@ -21973,10 +22069,13 @@ window.addEventListener('DOMContentLoaded', () => {
 
   msPerfRegional = new MultiSelect('ms-perfRegional', 'Regional', renderPerformance, null, true);
   msPerfUf       = new MultiSelect('ms-perfUf',       'UF Origem', renderPerformance, null, true);
+  msPerfUfDestino   = new MultiSelect('ms-perfUfDestino',   'UF Destino', renderPerformance, null, true);
+  msPerfBaseDestino = new MultiSelect('ms-perfBaseDestino', 'Base Destino', renderPerformance, null, true);
   msPerfProduto  = new MultiSelect('ms-perfProduto',  'Produto', renderPerformance, null, true);
   msPerfModal    = new MultiSelect('ms-perfModal',    'Tipo de Frete', renderPerformance, null, true);
   msPerfModal.setSelected(['FOB']); // padrão da aba: só FOB — usuário troca pra Todos/CIF quando quiser
   msPerfTipoOp   = new MultiSelect('ms-perfTipoOp',   'Compra/Transferência', renderPerformance, null, true);
+  msPerfContrato = new MultiSelect('ms-perfContrato', 'Contrato', renderPerformance, null, true);
 
   msFrotaTransportador = new MultiSelect('ms-frotaTransportador', 'Transportador', renderStatusFrota, null, true);
   msFrotaPlaca          = new MultiSelect('ms-frotaPlaca',          'Placa',          renderStatusFrota, null, true);
