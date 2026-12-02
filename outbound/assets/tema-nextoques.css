@@ -222,3 +222,39 @@ body, .modal-card {
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 /* Campos travados (ex.: nome/perfil/transportadora na janela ✏️, que agora sao da tela Usuarios do portal) */
 input:disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ── Pente fino 02/12/2026 (Amanda: "texto claro com fundo claro, nao pode existir") ──
+   Baloes/dicas do Leaflet nasciam brancos e o tema clareava os textos de dentro; o fundo #FEFCE8 do Fechar Carga
+   ("Ja rodou — jornada OK") e mais alguns tons escapavam das trocas acima. O desenho das ruas do mapa segue claro. */
+:is(#roteirizador-shell, .modal-card, body) :is(.leaflet-popup-content-wrapper, .leaflet-popup-tip) {
+  background: #1A2A20 !important; color: #F4F8EE !important; border: 1px solid #3E5C3F; box-shadow: 0 4px 16px rgba(0, 0, 0, .5);
+}
+:is(#roteirizador-shell, .modal-card, body) .leaflet-container a.leaflet-popup-close-button { color: #BFD4A8 !important; }
+:is(#roteirizador-shell, .modal-card, body) .leaflet-tooltip {
+  background: #1A2A20 !important; color: #F4F8EE !important; border-color: #3E5C3F !important;
+}
+:is(#roteirizador-shell, .modal-card, body) .leaflet-tooltip-top::before { border-top-color: #3E5C3F !important; }
+:is(#roteirizador-shell, .modal-card, body) .leaflet-tooltip-bottom::before { border-bottom-color: #3E5C3F !important; }
+:is(#roteirizador-shell, .modal-card, body) .leaflet-tooltip-left::before { border-left-color: #3E5C3F !important; }
+:is(#roteirizador-shell, .modal-card, body) .leaflet-tooltip-right::before { border-right-color: #3E5C3F !important; }
+:is(#roteirizador-shell, .modal-card, body) .leaflet-bar a { background: #1A2A20 !important; color: #F4F8EE !important; border-color: #3E5C3F !important; }
+:is(#roteirizador-shell, .modal-card, body) .leaflet-bar a:hover { background: #223528 !important; }
+:is(#roteirizador-shell, .modal-card, body) .leaflet-bar a.leaflet-disabled { color: #7FA069 !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="background:#fefce8" i], [style*="background: #fefce8" i], [style*="background: rgb(254, 252, 232)" i]) { background: var(--amber-bg) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="background:#ede9fe" i], [style*="background: rgb(237, 233, 254)" i]) { background: rgba(196, 181, 253, .14) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="background:#cffafe" i], [style*="background: rgb(207, 250, 254)" i]) { background: var(--blue-bg) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#5b21b6" i] { color: #DDD6FE !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#155e63" i] { color: var(--blue-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="background:#e5e7eb" i], [style*="background: rgb(229, 231, 235)" i]) { background: var(--border) !important; }
+#roteirizador-shell .mapa-geral { background: #223528; }
+#roteirizador-shell .btn-danger:hover { background: var(--red-bg) !important; border-color: var(--red) !important; color: var(--red-text) !important; }
+/* "border-color:#4F46E5/#DC2626" tambem casava com as regras de TEXTO "color:#..." acima: o Pernoite ficava limao no
+   limao e o "Entendi" vermelho claro no vermelho. O fundo cheio manda no texto. */
+:is(#roteirizador-shell, .modal-card, body) :is([style*="background:#4f46e5" i], [style*="background: #4f46e5" i]) { color: #111A0A !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="background:#dc2626" i] { color: #fff !important; }
+/* Textos escuros que sobravam em fundo escuro (alertas, Street View, PNG, etiquetas do cliente, lista do Sob demanda) */
+:is(#roteirizador-shell, .modal-card, body) :is([style*="color:#991b1b" i], [style*="color: rgb(153, 27, 27)" i]) { color: var(--red-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) :is([style*="color:#4338ca" i], [style*="color: rgb(67, 56, 202)" i]) { color: var(--blue-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#6d28d9" i] { color: #DDD6FE !important; }
+:is(#roteirizador-shell, .modal-card, body) [style*="color:#0e7490" i] { color: var(--blue-text) !important; }
+:is(#roteirizador-shell, .modal-card, body) select option { background: #17251B !important; color: #F4F8EE !important; }
