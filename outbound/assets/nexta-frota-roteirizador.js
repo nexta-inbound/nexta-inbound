@@ -12396,6 +12396,24 @@ async function _histGarantirPermissao() {
   return perm === 'granted';
 }
 async function recuperarHandleHistorico() {
+  // Histórico no banco (03/12/2026): quando o adaptador oferece a "pasta" do Firebase (historico-banco.mjs),
+  // ela substitui a pasta do SharePoint — mesma API, sem escolher pasta nem dar permissão. null = segue a pasta.
+  if (window.__pastaBancoPromise) {
+    let pb = null;
+    try { pb = await window.__pastaBancoPromise; } catch (e) { pb = null; }
+    if (pb) {
+      dirHandleHistorico = pb;
+      _histMetaCache = {};
+      _histMostrarPasta(pb.name, false);
+      _histModoBancoNaTela();
+      let espera = null; // índice mudou (outro PC salvou/excluiu): atualiza a lista em alguns segundos
+      pb.aoMudar(() => { clearTimeout(espera); espera = setTimeout(() => { carregarListaHistorico().catch(() => {}); popularDropdownRoteirizacoes(); }, 2500); });
+      popularDropdownRoteirizacoes();
+      popularSeletorResumoDia().catch(()=>{});
+      carregarListaHistorico().catch(() => {});
+      return;
+    }
+  }
   try {
     const handle = await _histLerHandle();
     if (!handle) return;
@@ -12445,7 +12463,75 @@ async function reautorizarPastaHistorico() {
   if (await _histGarantirPermissao()) { try { await carregarListaHistorico(); } catch (e) {} }
 }
 window.reautorizarPastaHistorico = reautorizarPastaHistorico;
+// ── Histórico no banco: troca "Selecionar pasta" pela Lixeira ──────────────
+function _histModoBancoNaTela() {
+  document.querySelectorAll('button[onclick="selecionarPastaHistorico()"]').forEach(b => { b.style.display = 'none'; });
+  const barra = document.getElementById('hist-pasta-path')?.parentElement;
+  if (barra && !document.getElementById('hist-btn-lixeira')) {
+    const rotulo = barra.querySelector('span');
+    if (rotulo) rotulo.textContent = 'Salvo em';
+    const b = document.createElement('button');
+    b.id = 'hist-btn-lixeira'; b.className = 'btn btn-sm'; b.textContent = '🗑️ Lixeira';
+    b.title = 'Roteirizações excluídas — dá para restaurar';
+    b.onclick = () => abrirLixeiraHistorico();
+    barra.appendChild(b);
+  }
+}
+function abrirLixeiraHistorico() {
+  const pb = dirHandleHistorico?.noBanco ? dirHandleHistorico : null;
+  if (!pb) return;
+  document.getElementById('hist-lixeira-modal')?.remove();
+  const itens = pb.lixeira();
+  const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const fmt = iso => { const d = new Date(iso); return isNaN(d) ? '—' : d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); };
+  const linhas = itens.length ? itens.map((i, n) => `
+      <tr>
+        <td style="padding:6px 8px;font-size:11.5px;word-break:break-all;">${esc(i.arquivo)}${i.teste ? ' <span class="tag" style="font-size:9px;">teste</span>' : ''}</td>
+        <td style="padding:6px 8px;font-size:11.5px;white-space:nowrap;">${fmt(i.excluidoEm)}</td>
+        <td style="padding:6px 8px;font-size:11.5px;">${esc(i.excluidoPor || '—')}</td>
+        <td style="padding:6px 8px;"><button class="btn btn-sm" data-n="${n}">↩ Restaurar</button></td>
+      </tr>`).join('')
+    : '<tr><td colspan="4" style="padding:14px;text-align:center;font-size:12px;">A lixeira está vazia.</td></tr>';
+  const m = document.createElement('div');
+  m.id = 'hist-lixeira-modal';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10050;display:flex;align-items:center;justify-content:center;';
+  m.innerHTML = `
+    <div class="modal-card" style="max-width:820px;width:94vw;max-height:80vh;overflow:auto;padding:18px 20px;border-radius:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <div style="font-weight:700;font-size:15px;">🗑️ Lixeira do Histórico</div>
+        <button class="btn btn-sm" id="hist-lixeira-fechar">Fechar</button>
+      </div>
+      <div style="font-size:11.5px;margin-bottom:10px;">Roteirizações excluídas continuam guardadas no banco. Restaurar devolve a roteirização para a lista do Histórico.</div>
+      <table style="width:100%;border-collapse:collapse;">
+        <thead><tr><th style="text-align:left;padding:6px 8px;font-size:11px;">Arquivo</th><th style="text-align:left;padding:6px 8px;font-size:11px;">Excluída em</th><th style="text-align:left;padding:6px 8px;font-size:11px;">Por</th><th></th></tr></thead>
+        <tbody>${linhas}</tbody>
+      </table>
+    </div>`;
+  m.addEventListener('click', async e => {
+    if (e.target === m || e.target.id === 'hist-lixeira-fechar') { m.remove(); return; }
+    const n = e.target?.dataset?.n;
+    if (n === undefined) return;
+    const item = itens[+n];
+    e.target.disabled = true; e.target.textContent = '⏳';
+    try {
+      await pb.restaurar(item.arquivo);
+      if (typeof window.showToast === 'function') window.showToast(`↩ ${item.arquivo} restaurada`, true);
+      m.remove();
+      await carregarListaHistorico();
+      popularDropdownRoteirizacoes();
+    } catch (erro) {
+      alert('Não foi possível restaurar: ' + erro.message);
+      e.target.disabled = false; e.target.textContent = '↩ Restaurar';
+    }
+  });
+  document.body.appendChild(m);
+}
+window.abrirLixeiraHistorico = abrirLixeiraHistorico;
 async function selecionarPastaHistorico() {
+  if (dirHandleHistorico?.noBanco) {
+    alert('O Histórico agora fica salvo no banco do Outbound.\nNão é preciso escolher pasta.');
+    return;
+  }
   if (!window.showDirectoryPicker) {
     alert('Seu navegador não suporta File System Access API.\nUse Chrome ou Edge via HTTPS.');
     return;
@@ -15606,7 +15692,7 @@ async function desvincularEntradaHistorico(filename, btn) {
 async function excluirEntradaHistorico(filename, btn) {
   // Invalida cache do arquivo excluído
   delete _histMetaCache[filename];
-  if (!confirm(`Excluir "${filename}" do histórico?`)) return;
+  if (!confirm(`Excluir "${filename}" do histórico?${dirHandleHistorico?.noBanco ? '\n\nEla vai para a 🗑️ Lixeira e pode ser restaurada.' : ''}`)) return;
   if (!await _histGarantirPermissao()) return;
   let datasDoArquivo = [];
   let _sobVersaoVolta = null; // versão anterior que volta a valer (ciclos sob demanda seguem ela)

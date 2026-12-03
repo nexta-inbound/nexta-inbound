@@ -1,5 +1,6 @@
-import { getDatabase, ref, get, onValue, runTransaction, push, set, remove, query as consultaRealtime, orderByChild, equalTo } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
+import { getDatabase, ref, get, onValue, runTransaction, push, set, remove, update, query as consultaRealtime, orderByChild, equalTo } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
 import { getAuth } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import { criarPastaBanco } from './historico-banco.mjs';
 import { COLLECTION_PATHS } from './realtime-codec.mjs';
 import { createRealtimeReader } from './realtime-reader.mjs';
 import { createRealtimeWriter } from './realtime-writer.mjs';
@@ -16,6 +17,10 @@ const PASTA_HISTORICO_LIBERADA = false;
 // testarem tudo. Só internos têm o Outbound marcado; o que for gravado é apagado na virada pela cópia final
 // (copia_final_outbound.py --nova-foto --aplicar --espelhar). Para voltar a só leitura: false.
 const GRAVACAO_SEMANA_TESTES = true;
+// Histórico de Roteirizações NO BANCO (03/12/2026, pedido da Amanda): salvar/abrir/excluir vão para o nó
+// "roteirizacoes" do nexta-outbound (historico-banco.mjs) e ninguém escolhe pasta. Só admin/interno. Se o banco
+// recusar (regras ainda sem o nó) ou der erro, o sistema volta sozinho para a pasta, como antes. Para desligar: false.
+const HISTORICO_NO_BANCO = true;
 // Faixa fixa no topo enquanto durar a semana de testes (pedido da Amanda 24/11/2026): evita lançar algo real aqui.
 function mostrarFaixaTestes() {
   const pôr = () => {
@@ -93,6 +98,24 @@ export function getFirestore(app) {
   const testeLocal = ['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('gravar');
   const writer = createRealtimeWriter({sdk, database, authorize, writesEnabled: homologacao || testeLocal || GRAVACAO_SEMANA_TESTES});
   if (!PASTA_HISTORICO_LIBERADA) travarPastaHistoricoSoLeitura();
+  // Lida pelo roteirizador (recuperarHandleHistorico) e pelo dashboard; null = segue com a pasta.
+  if (HISTORICO_NO_BANCO && !window.__pastaBancoPromise) {
+    window.__pastaBancoPromise = (async () => {
+      try {
+        // O login (token do central) acontece nesta mesma página, depois daqui: espera o usuário entrar.
+        await new Promise(res => { const parar = auth.onAuthStateChanged(u => { if (u) { parar(); res(); } }); });
+        const perfil = await authorize();
+        if (!['administrador', 'interno'].includes(perfil?.perfil)) return null;
+        return await criarPastaBanco({
+          sdk: {ref, get, onValue, update}, database, marcarTeste: GRAVACAO_SEMANA_TESTES,
+          usuario: () => auth.currentUser?.email || perfil.nome || perfil.idLegado || auth.currentUser?.uid,
+        });
+      } catch (erro) {
+        console.warn('[Histórico no banco] indisponível, usando a pasta:', erro);
+        return null;
+      }
+    })();
+  }
   if (GRAVACAO_SEMANA_TESTES && !homologacao) mostrarFaixaTestes();
   contexts.set(context, createCompatibilityApi({reader, writer,
     makeId: collection => push(ref(database, COLLECTION_PATHS[collection])).key}));
