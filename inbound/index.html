@@ -19549,11 +19549,23 @@ const JANELA_FINALIZADAS_DIAS = 15;
 // 1.701 viagens do Padrão, 1.403 eram canceladas/finalizadas/CIF). Viagem com data futura
 // também entra. Sem data conhecida (vazia ou ano implausível, ver dmyParaIso) vale o
 // atualizadoEm, como antes.
+//
+// Data a mais de DIAS_FUTURO_SUSPEITO dias à frente numa viagem finalizada/cancelada é tratada
+// como ano digitado errado (03/12/2026: 12 canceladas de out–nov com Data Programação em 2027/2028
+// ficavam no Padrão como "futuras" — dmyParaIso aceita até ano atual+2). No lugar dela vale o fim
+// da semana de origem (chave "AAAA-MM-DD_AAAA-MM-DD"); sem semana legível, o atualizadoEm.
+const DIAS_FUTURO_SUSPEITO = 30;
 function predicadoAtivas(entrada) {
   if (!STATUS_FINALIZADOS_JANELA.includes(entrada.status)) return true;
   const limite = new Date();
   limite.setDate(limite.getDate() - JANELA_FINALIZADAS_DIAS);
-  const dataViagem = entrada.dataFim || entrada.dataInicio;
+  const teto = new Date();
+  teto.setDate(teto.getDate() + DIAS_FUTURO_SUSPEITO);
+  let dataViagem = entrada.dataFim || entrada.dataInicio;
+  if (dataViagem && dataViagem > isoLocal(teto)) {
+    const fimSemana = String(entrada.semana || '').split('_')[1] || '';
+    dataViagem = /^\d{4}-\d{2}-\d{2}$/.test(fimSemana) ? fimSemana : null;
+  }
   if (dataViagem) return dataViagem >= isoLocal(limite);
   const t = Date.parse(entrada.atualizadoEm || '');
   return Number.isFinite(t) && t >= limite.getTime();
