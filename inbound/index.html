@@ -11364,7 +11364,12 @@ function filtrarStatusFretesPendentes(status) {
 // Trecho da viagem pela cidade/UF real do Fornecedor (origem) e da Base (destino) — null
 // quando algum dos dois não está casado/cadastrado com cidade e UF. Usado pela lista de rotas
 // sem frete e pela trava de oferta (viagensBloqueadasPorFrete), pra as duas seguirem a mesma regra.
+// Viagem com o alerta "⚠ Fornecedor/Base sem cadastro" (problemaCadastroFornecedor) também fica
+// sem trecho: buscarFornecedorDaViagem cairia em OUTRA unidade do fornecedor e a viagem pegaria o
+// frete dela (caso NXT-008720, 02/12/2026: BE8 Alto Araguaia ofertada com o frete de Nova
+// Marilândia). Só vincula tabela depois que o usuário cadastra a unidade (pedido do usuário 03/12/2026).
 function trechoFreteDaViagem(v) {
+  if (problemaCadastroFornecedor(v)) return null;
   const fornecedor = buscarFornecedorDaViagem(v);
   const base = buscarBaseDaViagem(v);
   if (!fornecedor?.cidade || !fornecedor?.uf || !base?.cidade || !base?.estado) return null;
@@ -11373,6 +11378,14 @@ function trechoFreteDaViagem(v) {
     origemCidade: cidadeUf(fornecedor.cidade), origemUf: cidadeUf(fornecedor.uf),
     destinoCidade: cidadeUf(base.cidade), destinoUf: cidadeUf(base.estado),
   };
+}
+
+// Por que trechoFreteDaViagem deu null — texto curto pra dica do modal e avisos.
+function motivoSemTrechoFrete(v) {
+  const p = v ? problemaCadastroFornecedor(v) : null;
+  return p
+    ? `${p.rotulo} (alerta ⚠ da viagem): cadastre a unidade na aba Fornecedores para vincular a tabela de frete`
+    : 'Fornecedor ou Base sem cidade/UF cadastrada';
 }
 
 // trechosPorChave: Map chaveTrechoFrete → trecho (de listaTrechosFrete). dia: 'AAAA-MM-DD'
@@ -11394,8 +11407,8 @@ function calcularFretesPendentes(statusFiltro = null) {
     const status = v.status || 'Backlog';
     const passaFiltro = !statusFiltro?.size || statusFiltro.has(status);
     const dados = trechoFreteDaViagem(v);
-    // Sem Fornecedor/Base casado não há cidade/UF pra montar o trecho — o problema ali é o
-    // cadastro de Fornecedores/Bases; só entra na contagem do rodapé da seção.
+    // Sem Fornecedor/Base casado (ou com o alerta de cadastro, ver trechoFreteDaViagem) não há
+    // trecho — o problema ali é o cadastro de Fornecedores/Bases; só entra na contagem do rodapé.
     if (!dados) { if (passaFiltro) semCadastro++; return; }
     const chaveTrecho = chaveTrechoFrete(dados);
     const transportador = String(v.transportador || '').trim();
@@ -11449,7 +11462,7 @@ function renderFretesPendentes() {
   document.getElementById('badge-frete-pendentes-viagens').textContent = qtdViagens(totalViagens);
   const avisoSemCadastro = document.getElementById('fretePendentesSemCadastro');
   avisoSemCadastro.style.display = semCadastro ? '' : 'none';
-  avisoSemCadastro.textContent = `ℹ️ ${qtdViagens(semCadastro)} fora da lista: Fornecedor ou Base da viagem sem cidade/UF cadastrada (abas Fornecedores/Bases).`;
+  avisoSemCadastro.textContent = `ℹ️ ${qtdViagens(semCadastro)} fora da lista: Fornecedor ou Base da viagem sem cadastro (alerta ⚠ em Gerir Viagens) ou sem cidade/UF cadastrada (abas Fornecedores/Bases).`;
 
   document.getElementById('fretePendentesBody').innerHTML = lista.length
     ? lista.map((p, i) => {
@@ -11522,7 +11535,7 @@ async function viagensBloqueadasPorFrete(itens) {
   const trechosPorChave = new Map(listaTrechosFrete(trechos).map(t => [chaveTrechoFrete(t), t]));
   return alvo.map(({ v, transportador }) => {
     const dados = trechoFreteDaViagem(v);
-    if (!dados) return { v, transportador, motivo: 'sem-trecho' };
+    if (!dados) return { v, transportador, motivo: problemaCadastroFornecedor(v) ? 'cadastro' : 'sem-trecho' };
     if (temFreteDoTransportador(trechosPorChave, dados, transportador, diaFreteDaViagem(v))) return null;
     return { v, transportador, motivo: 'sem-frete', rotulo: rotuloTrechoFrete(dados) };
   }).filter(Boolean);
@@ -11532,8 +11545,16 @@ function mensagemBloqueioOferta(bloqueadas) {
   const ids = (lista) => lista.slice(0, 5).join(', ') + (lista.length > 5 ? ` e mais ${lista.length - 5}` : '');
   const semFrete = new Map(); // "rota — transportador" → ids
   const semTrecho = [];
+  const semCadastro = new Map(); // "⚠ Base sem cadastro: origem / base" → ids
   bloqueadas.forEach(b => {
     if (b.motivo === 'sem-trecho') { semTrecho.push(b.v.idViagem); return; }
+    if (b.motivo === 'cadastro') {
+      const p = problemaCadastroFornecedor(b.v);
+      const chave = `⚠ ${p?.rotulo || 'Cadastro pendente'}: ${b.v.origem || '?'}${b.v.base ? ` / base de atendimento "${b.v.base}"` : ''}`;
+      if (!semCadastro.has(chave)) semCadastro.set(chave, []);
+      semCadastro.get(chave).push(b.v.idViagem);
+      return;
+    }
     const chave = `${b.rotulo} — ${b.transportador}`;
     if (!semFrete.has(chave)) semFrete.set(chave, []);
     semFrete.get(chave).push(b.v.idViagem);
@@ -11543,6 +11564,12 @@ function mensagemBloqueioOferta(bloqueadas) {
     linhas.push('🔒 Oferta bloqueada: rota sem frete cadastrado para o transportador (tabela temporária só vale para carregamento dentro do período dela).', '');
     semFrete.forEach((lista, chave) => linhas.push(`• ${chave} (${ids(lista)})`));
     linhas.push('', 'Realize a cotação do frete com a transportadora e cadastre o valor na aba "⑪ Tabela de Frete" antes de ofertar ou alocar a viagem.');
+  }
+  if (semCadastro.size) {
+    if (linhas.length) linhas.push('');
+    linhas.push('🔒 Oferta bloqueada: unidade do fornecedor sem cadastro — o portal não vincula tabela de frete de outra unidade do mesmo fornecedor.', '');
+    semCadastro.forEach((lista, chave) => linhas.push(`• ${chave} (${ids(lista)})`));
+    linhas.push('', 'Cadastre a unidade (Origem + Base de atendimento, com cidade/UF) na aba Fornecedores e depois oferte a viagem.');
   }
   if (semTrecho.length) {
     if (linhas.length) linhas.push('');
@@ -11792,13 +11819,14 @@ function montarSelectTransportadorFrete(sel, viagensAlvo, dados, { current, topo
   return { dias, baldes, share };
 }
 
-function textoAjudaSelectTransportador(dados, { dias, baldes, share }, retornoVazio = false) {
+// v: a viagem do modal, pra explicar por que não há trecho (o lote só chega aqui com trecho).
+function textoAjudaSelectTransportador(dados, { dias, baldes, share }, retornoVazio = false, v = null) {
   const datas = [...new Set(dias)].sort();
   const quando = datas.length === 1
     ? `em ${fmtDataFrete(datas[0])}`
     : `de ${fmtDataFrete(datas[0])} a ${fmtDataFrete(datas[datas.length - 1])}`;
   const textoFrete = retornoVazio ? 'Retorno vazio: sem frete por m³'
-    : !dados ? 'Frete não identificado: Fornecedor ou Base sem cidade/UF cadastrada'
+    : !dados ? `Frete não identificado: ${motivoSemTrechoFrete(v)}`
     : _tabelaFreteErro ? 'Tabela de frete indisponível'
     : !_tabelaFreteCarregada ? 'Carregando tabela de frete...'
     : `Frete ${rotuloTrechoFrete(dados)} ${quando}`;
@@ -11831,7 +11859,7 @@ function popularSelectTransportadorModal(valorAtual) {
     // O já gravado/selecionado não some da tela (a trava do salvar continua valendo)
     exceto: new Set([current, v.transportador].filter(Boolean)),
   });
-  hint.textContent = textoAjudaSelectTransportador(dados, info, retornoVazio);
+  hint.textContent = textoAjudaSelectTransportador(dados, info, retornoVazio, v);
   atualizarFreteInfoModal();
 }
 
@@ -12029,7 +12057,7 @@ function aplicarFreteOfertasAbertas() {
   const semTabela = viagensAtivo().filter(v => STATUS_OFERTA_EXIGE_FRETE.includes(v.status) && v.transportador
     && v.produto !== PRODUTO_RETORNO_VAZIO && !vinculoFreteParaViagem(v, v.transportador, trechosFrete)).length;
   const nota = semTabela
-    ? `ℹ️ ${semTabela} ${pluralViagem(semTabela)} em oferta sem frete na tabela para a rota × transportador (ou com Fornecedor/Base sem cidade/UF) — ficam como estão; veja "Rotas com viagens sem frete cadastrado" no topo desta aba.`
+    ? `ℹ️ ${semTabela} ${pluralViagem(semTabela)} em oferta sem frete na tabela para a rota × transportador (ou com Fornecedor/Base sem cadastro ou sem cidade/UF) — ficam como estão; veja "Rotas com viagens sem frete cadastrado" no topo desta aba.`
     : '';
   if (!revisarFretesOfertados(null, nota)) {
     alert('Nenhuma viagem em oferta para atualizar — as que têm frete na tabela já estão com o valor certo.' + (nota ? `\n\n${nota}` : ''));
@@ -12086,6 +12114,12 @@ function atualizarFreteInfoModal() {
   if (v.produto === PRODUTO_RETORNO_VAZIO) { el.innerHTML = muted('retorno vazio'); return; }
   if (!_tabelaFreteCarregada || _tabelaFreteErro) { el.innerHTML = muted(_tabelaFreteErro ? 'indisponível' : '...'); return; }
   const vinculo = vinculoFreteParaViagem(v, selecionado, trechosFrete);
+  const cadastro = !vinculo ? problemaCadastroFornecedor(v) : null;
+  if (cadastro) {
+    el.innerHTML = muted(`⚠ ${esc(cadastro.rotulo.toLowerCase())}`);
+    el.title = cadastro.msg;
+    return;
+  }
   if (!vinculo) { el.innerHTML = muted('sem tabela'); return; }
   el.innerHTML = `${esc(formatarValorFrete(vinculo.valor))}/m³ ${muted('(tabela)')}`;
   el.title = 'Frete atual da tabela para o transportador selecionado — é gravado na viagem quando ela for ofertada'
@@ -17990,20 +18024,22 @@ function buscarFornecedorDaViagem(v) {
     || null;
 }
 
-// Origem da viagem/cadência fora do cadastro de Fornecedores — só aviso, não trava nada. Mesmo
-// critério exato de buscarFornecedorDaViagem: sem Origem+Base cadastrada ele cai na primeira
-// unidade com o mesmo nome (outra cidade/UF, leadtime, janela e tabela de frete). A correção é
+// Origem da viagem/cadência fora do cadastro de Fornecedores. Mesmo critério exato de
+// buscarFornecedorDaViagem: sem Origem+Base cadastrada ele cai na primeira unidade com o mesmo
+// nome (outra cidade/UF, leadtime e janela). Desde 03/12/2026 o alerta corta o vínculo com a
+// Tabela de Frete (trechoFreteDaViagem → null), e com a trava ligada a viagem não é ofertada até
+// o cadastro ser corrigido; leadtime e janela continuam usando a outra unidade. A correção é
 // cadastrar a unidade na aba Fornecedores — não há de-para no código. Retorno Vazio fica de fora
 // (lá v.origem é a Base de saída). Lista vazia = cadastro ainda não carregou: não acusa nada.
 function problemaCadastroFornecedor(v) {
   if (!v?.origem || v.produto === PRODUTO_RETORNO_VAZIO || !fornecedores.length) return null;
   if (!fornecedores.some(f => f.origem === v.origem)) {
     return { rotulo: 'Fornecedor sem cadastro',
-      msg: `Fornecedor "${v.origem}" não está cadastrado na aba Fornecedores — sem ele não há cidade/UF da origem, leadtime nem tabela de frete para esta viagem.` };
+      msg: `Fornecedor "${v.origem}" não está cadastrado na aba Fornecedores — sem ele não há cidade/UF da origem, leadtime nem tabela de frete para esta viagem (não pode ser ofertada).` };
   }
   if (v.base && !fornecedores.some(f => f.origem === v.origem && f.baseAtendimento === v.base)) {
     return { rotulo: 'Base sem cadastro',
-      msg: `"${v.origem}" está cadastrado, mas sem a base de atendimento "${v.base}" — o portal está usando outra unidade desse fornecedor (cidade/UF, leadtime e tabela de frete podem estar errados). Cadastre a unidade na aba Fornecedores.` };
+      msg: `"${v.origem}" está cadastrado, mas sem a base de atendimento "${v.base}" — o portal está usando outra unidade desse fornecedor (cidade/UF e leadtime podem estar errados) e a viagem fica sem tabela de frete — não pode ser ofertada. Cadastre a unidade na aba Fornecedores.` };
   }
   return null;
 }
