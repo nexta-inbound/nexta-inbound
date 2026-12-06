@@ -1900,7 +1900,7 @@
 <!-- ── FIREBASE ── -->
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import { getDatabase, ref, set, get, update, push, onValue, onChildAdded, onChildChanged, onChildRemoved, remove, runTransaction, query, orderByChild, equalTo, startAt }
+  import { getDatabase, ref, set, get, update, push, onValue, onChildAdded, onChildChanged, onChildRemoved, remove, runTransaction, query, orderByChild, orderByValue, equalTo, startAt, endAt, limitToFirst }
     from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
   import { getAuth, onAuthStateChanged }
     from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
@@ -1998,6 +1998,76 @@
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     })).catch(() => {});
+  }
+
+  // Leitura com ETag pelo REST (06/12/2026, passo 4 do consumo de download do Firebase): o nó só
+  // desce inteiro quando mudou desde a última leitura deste navegador; sem mudança o servidor
+  // responde 304, sem corpo. O SDK não tem leitura condicional (todo get() ou listener novo baixa o
+  // nó inteiro), por isso o REST, como em listarIdsViagensDaSemana. O servidor confere as regras
+  // antes do 304. O cache fica num banco IndexedDB próprio (abrir com outra versão o banco do índice
+  // travaria enquanto houvesse aba antiga aberta), com o uid na chave. Qualquer falha do REST (rede,
+  // token, CORS, IndexedDB) cai no get() do SDK: nunca devolve "vazio" por causa de um erro.
+  // `transformar` (opcional): guarda e devolve só o resultado dele (ex.: a contagem de cadências).
+  const CACHE_REST_DB_NOME = 'nextaInboundCacheRest';
+  let _cacheRestDbPromise = null;
+  function abrirCacheRestDb() {
+    if (_cacheRestDbPromise) return _cacheRestDbPromise;
+    _cacheRestDbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(CACHE_REST_DB_NOME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('nos')) req.result.createObjectStore('nos');
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+      req.onblocked = () => reject(new Error('IndexedDB bloqueado'));
+    });
+    _cacheRestDbPromise.catch(() => { _cacheRestDbPromise = null; });
+    return _cacheRestDbPromise;
+  }
+  // Uma operação no store 'nos', com teto de 3 s (IndexedDB que não responde não segura a abertura).
+  // Estourou o teto uma vez: a aba segue sem esse cache (leituras inteiras, como antes) em vez de
+  // esperar 3 s em cada leitura e gravação — a abertura lê seis cadastros em sequência.
+  let _cacheRestIndisponivel = false;
+  function cacheRestOperar(modo, operacao) {
+    if (_cacheRestIndisponivel) return Promise.reject(new Error('IndexedDB sem resposta'));
+    let teto;
+    return Promise.race([
+      abrirCacheRestDb().then(bancoCache => new Promise((resolve, reject) => {
+        const tx = bancoCache.transaction('nos', modo);
+        const req = operacao(tx.objectStore('nos'));
+        tx.oncomplete = () => resolve(req ? req.result : undefined);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      })),
+      new Promise((_, reject) => {
+        teto = setTimeout(() => { _cacheRestIndisponivel = true; reject(new Error('IndexedDB sem resposta')); }, 3000);
+      }),
+    ]).finally(() => clearTimeout(teto));
+  }
+  const cacheRestLer = (chave) => cacheRestOperar('readonly', store => store.get(chave)).catch(() => undefined);
+  const cacheRestGravar = (chave, valor) => cacheRestOperar('readwrite', store => store.put(valor, chave)).catch(() => {});
+  const cacheRestLimpar = () => cacheRestOperar('readwrite', store => store.clear()).catch(() => {});
+
+  async function lerComEtag(caminho, transformar = (valor) => valor) {
+    const chave = (auth.currentUser?.uid || '') + '|' + caminho;
+    try {
+      const cacheado = await cacheRestLer(chave);
+      const token = await auth.currentUser.getIdToken();
+      const cabecalhos = { 'X-Firebase-ETag': 'true' };
+      if (cacheado?.etag) cabecalhos['If-None-Match'] = cacheado.etag;
+      const resp = await fetch(`${firebaseConfig.databaseURL}/${caminho}.json?auth=${encodeURIComponent(token)}`,
+        { headers: cabecalhos, cache: 'no-store' });
+      if (resp.status === 304 && cacheado) return cacheado.valor;
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const valor = transformar(await resp.json());
+      const etag = resp.headers.get('ETag');
+      if (etag) await cacheRestGravar(chave, { etag, valor });
+      return valor;
+    } catch (err) {
+      console.warn('Leitura com ETag de ' + caminho + ' falhou, usando get() do SDK:', err);
+      const snap = await get(ref(db, caminho));
+      return transformar(snap.exists() ? snap.val() : null);
+    }
   }
 
   // 'DD/MM/AAAA' -> 'AAAA-MM-DD'. null se vazio/malformado (ex.: '-') OU ano implausível
@@ -2176,6 +2246,41 @@
         : ref(db, 'viagensIndice');
       return ouvirFilhosComCarga(r, handlers);
     },
+    // Staff com cache local (06/12/2026, passo 4 do consumo de download): só as entradas com
+    // atualizadoEm >= desdeISO, ao vivo — o servidor filtra pela query indexada, então o índice
+    // inteiro não desce mais a cada abertura (1,5 MB). Toda gravação de viagem carimba atualizadoEm
+    // (invariante do CLAUDE.md), então mudança nova sempre entra na janela. onRemoved = a entrada
+    // saiu da janela: apagada OU carimbo que voltou no tempo (quem chama confere com obterEntradaIndice).
+    ouvirIndiceViagensDesde: (desdeISO, handlers) => {
+      const q = query(ref(db, 'viagensIndice'), orderByChild('atualizadoEm'), startAt(desdeISO));
+      return ouvirFilhosComCarga(q, handlers);
+    },
+    // Registro das exclusões do índice (viagensIndiceRemovidas/<id> = quando, gravado por
+    // salvarComViagensUnicas): é por ele que quem abre pelo cache descobre a viagem apagada sem
+    // baixar o índice inteiro. Leitura recusada = regra do nó ainda não publicada (quem chama volta
+    // a conferir o índice inteiro ao vivo, como antes).
+    ouvirRemocoesIndiceDesde: (desdeISO, handlers) => {
+      const q = query(ref(db, 'viagensIndiceRemovidas'), orderByValue(), startAt(desdeISO));
+      return ouvirFilhosComCarga(q, handlers);
+    },
+    obterEntradaIndice: async (idViagem) => {
+      const snap = await get(ref(db, 'viagensIndice/' + idViagem));
+      return snap.exists() ? snap.val() : null;
+    },
+    // Índice inteiro numa leitura só (sem cache válido e conferência diária — ver ativarCarregamentoPorIndice).
+    carregarIndiceCompleto: async () => {
+      const snap = await get(ref(db, 'viagensIndice'));
+      return snap.exists() ? snap.val() : {};
+    },
+    // Retenção do registro de exclusões: quem abre pelo cache só precisa das últimas 24 h (cursor,
+    // ver _cursorValido). Apaga até 500 registros anteriores a `antesDeISO`; devolve quantos.
+    podarRemocoesIndice: async (antesDeISO) => {
+      const snap = await get(query(ref(db, 'viagensIndiceRemovidas'), orderByValue(), endAt(antesDeISO), limitToFirst(500)));
+      if (!snap.exists()) return 0;
+      const ids = Object.keys(snap.val());
+      await update(ref(db), Object.fromEntries(ids.map(id => ['viagensIndiceRemovidas/' + id, null])));
+      return ids.length;
+    },
     // Leitura pontual (não listener permanente) do registro completo de UMA viagem —
     // usado por ativarCarregamentoPorIndice só quando o cache local não tem essa viagem
     // ou o atualizadoEm dela mudou (ver cache IndexedDB acima). Um onValue permanente por
@@ -2235,6 +2340,14 @@
     },
     ouvirConfig: (key, callback, aoFalhar) => {
       return onValue(ref(db, 'sessoes/' + key + '/config'), (snap) => callback(snap.exists() ? snap.val() : {}), aoFalhar);
+    },
+    // KPI "Cadências" do topo (ver _garantirCadenciaDaSemana): só a quantidade, com ETag — semana
+    // que não mudou não desce de novo (antes eram as cadências inteiras de ~8 semanas, ~660 KB).
+    contarCadencias: (key) => lerComEtag('sessoes/' + key + '/cadencias', (valor) => normalizarViagensArray(valor).length),
+    // Carimbo gravado junto com as cadências (salvarCadenciasEConfig, salvarComViagensUnicas): é o
+    // que dispara a recontagem acima, sem assinar as cadências inteiras.
+    ouvirSavedAtSemana: (key, callback, aoFalhar) => {
+      return onValue(ref(db, 'sessoes/' + key + '/savedAt'), (snap) => callback(snap.exists() ? snap.val() : null), aoFalhar);
     },
     // Grava só os registros (idViagem) alterados, via update multi-path — nunca a
     // sessão inteira: transportador não tem mais permissão de escrita em
@@ -2455,16 +2568,11 @@
       });
       return itemHistorico;
     },
-    ouvirCadastroHerrlogPlacas: (callback) => {
-      return onValue(ref(db, 'cadastroHerrlogPlacas'), (snap) => {
-        callback(snap.exists() ? snap.val() : {});
-      });
-    },
-    ouvirCadastroHerrlogClientes: (callback) => {
-      return onValue(ref(db, 'cadastroHerrlogClientes'), (snap) => {
-        callback(snap.exists() ? snap.val() : {});
-      });
-    },
+    // Cadastros Herrlog (gravados pelo extracao_herrlog.py): leitura com ETag na abertura e na
+    // revalidação periódica (ver conferirCadastrosLeves) — eram listeners que reenviavam o nó
+    // inteiro na abertura e a cada mudança.
+    lerCadastroHerrlogPlacas: () => lerComEtag('cadastroHerrlogPlacas', (valor) => valor || {}),
+    lerCadastroHerrlogClientes: () => lerComEtag('cadastroHerrlogClientes', (valor) => valor || {}),
     carregarUsuarios: async () => {
       const snap = await get(ref(db, 'usuarios'));
       return snap.exists() ? snap.val() : null;
@@ -2547,40 +2655,40 @@
         if (semanasNoIndice[i] === key || semanasNoIndice[i] === null) updates['viagensIndice/' + id] = null;
       });
       await update(ref(db), updates);
+      // Registro da exclusão (viagensIndiceRemovidas/<id> = quando): quem abre o portal pelo cache
+      // descobre por ele a viagem que sumiu, sem baixar o índice inteiro (ver ativarCarregamentoPorIndice
+      // e o invariante no CLAUDE.md). Fora do update acima de propósito: se a regra do nó ainda não foi
+      // publicada, a exclusão em si não pode falhar — sem o registro, cada portal volta a conferir o
+      // índice inteiro.
+      const removidasDoIndice = idsRemovidos.filter(id => updates['viagensIndice/' + id] === null);
+      if (removidasDoIndice.length) {
+        const quando = new Date().toISOString();
+        try {
+          await update(ref(db), Object.fromEntries(removidasDoIndice.map(id => ['viagensIndiceRemovidas/' + id, quando])));
+        } catch (err) {
+          console.warn('Registro em viagensIndiceRemovidas não gravado (regra publicada?):', err);
+        }
+      }
       return sessaoSalva;
     },
-    carregarTransportadores: async () => {
-      const snap = await get(ref(db, 'transportadores'));
-      return snap.exists() ? snap.val() : null;
-    },
+    // Cadastros lidos na abertura: com ETag (ver lerComEtag) — sem mudança desde a última abertura, não descem.
+    carregarTransportadores: () => lerComEtag('transportadores'),
     salvarTransportadores: async (lista) => {
       await set(ref(db, 'transportadores'), lista);
     },
-    carregarBases: async () => {
-      const snap = await get(ref(db, 'bases'));
-      return snap.exists() ? snap.val() : null;
-    },
+    carregarBases: () => lerComEtag('bases'),
     salvarBases: async (lista) => {
       await set(ref(db, 'bases'), lista);
     },
-    carregarFornecedores: async () => {
-      const snap = await get(ref(db, 'fornecedores'));
-      return snap.exists() ? snap.val() : null;
-    },
+    carregarFornecedores: () => lerComEtag('fornecedores'),
     salvarFornecedores: async (lista) => {
       await set(ref(db, 'fornecedores'), lista);
     },
-    carregarLeadtimes: async () => {
-      const snap = await get(ref(db, 'leadtimes'));
-      return snap.exists() ? snap.val() : null;
-    },
+    carregarLeadtimes: () => lerComEtag('leadtimes'),
     salvarLeadtimes: async (lista) => {
       await set(ref(db, 'leadtimes'), lista);
     },
-    carregarVeiculosDedicados: async () => {
-      const snap = await get(ref(db, 'veiculosDedicados'));
-      return snap.exists() ? snap.val() : null;
-    },
+    carregarVeiculosDedicados: () => lerComEtag('veiculosDedicados'),
     salvarVeiculosDedicados: async (lista) => {
       await set(ref(db, 'veiculosDedicados'), lista);
     },
@@ -2603,10 +2711,7 @@
     // Metas de share (BID) por transportadora × regional — aba Performance. Lista (não
     // mapa chaveado), mesmo motivo de leadtimes/veiculosDedicados: nome de transportadora
     // pode ter caractere inválido como chave do RTDB.
-    carregarMetasShareRegional: async () => {
-      const snap = await get(ref(db, 'metasShareRegional'));
-      return snap.exists() ? snap.val() : null;
-    },
+    carregarMetasShareRegional: () => lerComEtag('metasShareRegional'),
     salvarMetasShareRegional: async (lista) => {
       await set(ref(db, 'metasShareRegional'), lista);
     },
@@ -2671,10 +2776,7 @@
     atualizarPerfil: async (uid, campos) => {
       await update(ref(db, 'perfis/' + uid), campos);
     },
-    listarPerfis: async () => {
-      const snap = await get(ref(db, 'perfis'));
-      return snap.exists() ? snap.val() : {};
-    },
+    listarPerfis: () => lerComEtag('perfis', (valor) => valor || {}),
     // Assinaturas dos programadores num node próprio, separado de `perfis` (que tem dado
     // sensível - admin, tipo - e o transportador não pode ler). Uma imagem de carimbo pra
     // PDF não é dado sensível, então aqui a leitura é liberada pra qualquer autenticado
@@ -2683,11 +2785,9 @@
     // programador e inchava toda ressincronização completa - F5, troca de semana etc.).
     // Lista, não mapa chaveado por nome, pelo mesmo motivo de cadastroHerrlogPlacas/Clientes:
     // nome pode ter caractere inválido como chave do RTDB.
-    ouvirAssinaturasProgramadores: (callback) => {
-      return onValue(ref(db, 'assinaturasProgramadores'), (snap) => {
-        callback(snap.exists() ? snap.val() : []);
-      });
-    },
+    // Com ETag, na abertura e na revalidação periódica (ver conferirCadastrosLeves) — mesmo
+    // motivo dos cadastros Herrlog acima (~127 KB, muda só quando alguém sobe uma assinatura).
+    lerAssinaturasProgramadores: () => lerComEtag('assinaturasProgramadores', (valor) => valor || []),
     // Chave do prazo de aceite das ofertas (ver configPrazoAceite) — node pequeno em `meta`,
     // que qualquer perfil lê (inclusive transportador) e só a equipe grava (ver regras).
     ouvirConfigPrazoAceite: (callback) => {
@@ -2716,7 +2816,7 @@
     substituirIndice: (mapa) => cacheLimparStore('indice').then(() => cacheGravarTudo('indice', mapa)),
     removerIndice: (ids) => cacheRemover('indice', ids),
     removerViagens: (ids) => cacheRemover('viagens', ids),
-    limpar: cacheLimparTudo,
+    limpar: () => Promise.all([cacheLimparTudo(), cacheRestLimpar()]),
   };
 
   // Entra pelo login central; com a sessão deste projeto pronta, entrarComPerfil (script principal) carrega o perfil
@@ -6248,6 +6348,10 @@ async function adminProcessarAssinatura(file) {
     // qualquer autenticado) - é dali que gerarOrdemRetirada() busca, não mais de uma
     // cópia embutida em cada viagem (ver comentário em window._fb.salvarAssinaturaProgramador).
     await window._fb.salvarAssinaturaProgramador(u.nome, base64);
+    // A lista local não é mais listener (ver conferirCadastrosLeves): o PDF já sai com a assinatura nova
+    const idxAssinatura = assinaturasProgramadores.findIndex(a => a?.nome === u.nome);
+    if (idxAssinatura >= 0) assinaturasProgramadores[idxAssinatura] = { nome: u.nome, assinatura: base64 };
+    else assinaturasProgramadores.push({ nome: u.nome, assinatura: base64 });
     u.assinatura = base64;
     renderAdminUsuarios();
     if (info) info.textContent = `Assinatura de "${u.nome}" salva.`;
@@ -6917,6 +7021,8 @@ async function enviarOfertaPorEmail() {
 let cadencias = [];
 let viagens = [];
 let semanaAtiva = null;
+let _semanaCarregada = null; // chave da semana cuja carga está em cadencias/viagens (ver garantirSemanaCarregada)
+let _cargaSemana = null;     // { key, promessa } da carga da semana ativa feita ou em andamento
 
 // ── CARREGAMENTO POR VIAGEM (visão combinada e editável — ver ativarCarregamentoPorIndice) ──
 let modoMultiSemana = false;
@@ -7116,7 +7222,9 @@ let cadastroHerrlogPlacas = {}; // { [placa]: true } — placas com cadastro ati
 let cadastroHerrlogCarregado = false; // evita acusar "sem cadastro" antes do primeiro retorno do Firebase
 let cadastroHerrlogClientes = {}; // { [codigoExterno]: true } — fornecedores/bases com cadastro ativo na Herrlog (tabela Cliente do datalake)
 let cadastroHerrlogClientesCarregado = false; // evita acusar "sem cadastro" antes do primeiro retorno do Firebase
-let assinaturasProgramadores = []; // [{ nome, assinatura }] — ver window._fb.ouvirAssinaturasProgramadores
+let assinaturasProgramadores = []; // [{ nome, assinatura }] — ver conferirCadastrosLeves
+let _cadastrosLevesConferidosEm = 0; // última conferência dos cadastros Herrlog + assinaturas (ver conferirCadastrosLeves)
+let _conferindoCadastrosLeves = null;
 let activeFilterMonStatus = new Set(); // filtro de estado (Status Herrlog) na aba Monitoramento — vazio = Todos
 let _monEstadosAtual = []; // estados distintos presentes no último render (para o filtro por índice)
 let activeIndicadorMon = null; // card de KPI clicado na aba Monitoramento (vsProgramacao/vsDesejada)
@@ -7269,6 +7377,9 @@ function salvarSessao(silencioso = false) {
     return;
   }
   if (!semanaAtiva) return;
+  // Semana ativa ainda não carregada (ou trocada e carregando): cadencias/viagens na memória não
+  // são as dela, e gravar agora apagaria as cadências do banco (ver garantirSemanaCarregada).
+  if (_semanaCarregada !== semanaAtiva) return;
 
   if (isTransportador()) {
     if (!viagensAlteradas.size) return;
@@ -7397,9 +7508,13 @@ function switchTab(i) {
   // mudarSubViewVeiculos) — recalcula aqui só porque activeTab mudou (entrar/sair da aba 7
   // também precisa ligar/desligar o "painel de report" se o sub-modo já estava em 'frota').
   aplicarClasseFrotaAtiva();
-  if (i === 0) renderPainelCadenciado();
+  if (i === 0) { garantirSemanaCarregada(); renderPainelCadenciado(); }
   if (i === 1) renderViagensTable();
-  if (i === 2) renderExport();
+  if (i === 2) {
+    // Badges de cadastro Herrlog: confere de novo ao abrir a aba (304 sem mudança — ver conferirCadastrosLeves)
+    if (Date.now() - _cadastrosLevesConferidosEm > 60000) conferirCadastrosLeves();
+    renderExport();
+  }
   if (i === 3) renderMonitoramento();
   if (i === 4) renderTransportadoresTable();
   if (i === 5) renderBasesTable();
@@ -7471,6 +7586,7 @@ function mudarSubViewVeiculos(view) {
 
 // ── SAMPLE DATA ──
 function loadSampleData() {
+  if (!semanaProntaParaEditar()) return;
   cadencias = [
     { id:'45.175444.10', dtCarreg:'13/06/2026', dtDesc:'15/06/2026', produto:'Diesel A S10', origem:'SIM DISTRIBUIDORA', destino:'PAULINIA - NEXTA TORRAO', volume:300 },
     { id:'45.174773.20', dtCarreg:'20/06/2026', dtDesc:'22/06/2026', produto:'Anidro', origem:'BP', destino:'BETIM - NEXTA RBZ', volume:120 },
@@ -8122,6 +8238,7 @@ function fecharModalNovaCad() {
 }
 
 function salvarNovaCadencia() {
+  if (!semanaProntaParaEditar()) return; // a cadência entraria na memória e a carga da semana a apagaria
   const id      = document.getElementById('nc-id').value.trim();
   const produto = document.getElementById('nc-produto').value.trim();
   const origem  = document.getElementById('nc-origem').value.trim();
@@ -8510,6 +8627,8 @@ function revisarQuebraViagens(plano) {
 }
 
 async function gerarViagens() {
+  // As cadências vêm da cópia da semana ativa, que só desce sob demanda (ver garantirSemanaCarregada)
+  if (!(await esperarSemanaCarregada())) return alert('A semana ativa não carregou. Confira a conexão e tente de novo.');
   if (!cadencias.length) return alert('Importe uma cadência antes de gerar viagens.');
   const cap = parseInt(document.getElementById('capCaminhao').value) || 60;
   const grupos = agruparCadencias(cadencias);
@@ -14722,6 +14841,7 @@ async function salvarTransportador() {
 
   const nomeAntigo = !isNovo ? transportadores[editingTranspIdx].nomeFantasia : '';
   if (nomeAntigo && nomeFantasia !== nomeAntigo) {
+    await esperarSemanaCarregada(); // a contagem abaixo é da semana ativa, que só desce sob demanda
     const viagensAfetadas = viagens.filter(v => v.transportador === nomeAntigo).length;
     const perfisAfetados = _usuariosAtivos.filter(u => u.tipo === 'transportador' && u.transportadorNome === nomeAntigo);
     const veiculosAfetados = veiculosDedicados.filter(vd => vd.transportador === nomeAntigo).length;
@@ -15202,6 +15322,12 @@ async function criarViagemFreteRetorno() {
     mostrarStatus('saving', 'Criando Frete Retorno...');
     let salvo;
     if (semanaAlvo === semanaAtiva) {
+      // Regrava a semana ativa a partir da cópia em memória: sem ela carregada (ver
+      // garantirSemanaCarregada), apagaria as viagens e cadências da semana no banco.
+      if (!(await esperarSemanaCarregada()) || semanaAlvo !== semanaAtiva) {
+        alert('A semana ativa não carregou. Confira a conexão e tente de novo — nada foi gravado.');
+        return;
+      }
       const payload = { cadencias, config: { capCaminhao: document.getElementById('capCaminhao').value } };
       salvo = await window._fb.salvarComViagensUnicas(semanaAtiva, payload, [...viagens, novaViagem], PREFIXO_VIAGEM_RETORNO_VAZIO);
       aplicarPayload(salvo);
@@ -16708,7 +16834,7 @@ function gerarOrdemRetirada(idx) {
   // Assinatura do programador alocado na viagem — cadastrada pelo admin em
   // "Gerenciar Usuários" (upload único, reaproveitado em todas as ordens dele).
   // Busca em assinaturasProgramadores (node próprio, liberado pra qualquer autenticado
-  // — ver window._fb.ouvirAssinaturasProgramadores), não mais numa cópia embutida na
+  // — ver conferirCadastrosLeves), não mais numa cópia embutida na
   // viagem: era essa cópia (repetida em toda viagem do mesmo programador) que inchava
   // toda ressincronização completa do app. v.assinaturaProgramador (campo antigo) só
   // sobrevive em viagens gravadas antes desta mudança e ainda não migradas.
@@ -16864,14 +16990,17 @@ body{font-family:Arial,Helvetica,sans-serif;font-size:11px;background:#fff;color
 
 // ── PIPELINE UPDATE ──
 function updatePipeline(list) {
-  list = list || viagens;
-  const isFiltered = list.length < viagens.length;
+  // Sem lista: as viagens em tela (viagensAtivo) — não a cópia da semana ativa, que desde 06/12/2026
+  // só é carregada quando alguém usa Importar Cadência (ver garantirSemanaCarregada).
+  list = list || viagensAtivo();
+  const isFiltered = list.length < viagensAtivo().length;
 
   // Cadências e Viagens: sempre totais globais. Em modo multi-semana, cadências somam
   // cadenciasMultiSemanaCount (calculado em _garantirCadenciaDaSemana a partir das
   // semanas de origem das viagens carregadas pelo filtro padrão/período) — não são
   // editáveis combinadas, só contadas.
-  document.getElementById('cnt-cadencias').textContent = modoMultiSemana ? cadenciasMultiSemanaCount : cadencias.length;
+  const totalCadencias = modoMultiSemana ? cadenciasMultiSemanaCount : cadencias.length;
+  document.getElementById('cnt-cadencias').textContent = totalCadencias;
   document.getElementById('cnt-viagens').textContent   = modoMultiSemana ? viagensMultiSemana.length : viagens.length;
 
   // Status: refletem a lista recebida (filtrada ou total)
@@ -16910,7 +17039,7 @@ function updatePipeline(list) {
     document.getElementById(s).classList.remove('active','done')
   );
 
-  if (cadencias.length > 0)
+  if (totalCadencias > 0)
     document.getElementById('pipe-1').classList.add(viagensAtivo().length > 0 ? 'done' : 'active');
   if (viagensAtivo().length > 0)
     document.getElementById('pipe-2').classList.add('done');
@@ -18654,6 +18783,11 @@ function aplicarFormatoData(ws, colIdx0based, numLinhas) {
 // ── FILE UPLOAD via SheetJS ──
 function processarArquivo(file) {
   if (!file) return;
+  if (!semanaProntaParaEditar()) { // "Somar às já importadas" precisa das cadências da semana na memória
+    const entrada = document.getElementById('fileInput');
+    if (entrada) entrada.value = '';
+    return;
+  }
   const reader = new FileReader();
   reader.onload = function(e) {
     try {
@@ -19354,6 +19488,7 @@ function fecharPopupModoImportacaoCadencia() {
 }
 
 function aplicarImportacaoCadencias(linhasArquivo, file, substituirTudo) {
+  if (!semanaProntaParaEditar()) return;
   let novas = 0, atualizadas = 0;
   if (substituirTudo) {
     cadencias = linhasArquivo;
@@ -19563,11 +19698,62 @@ function aplicarCargaSemana(payload) {
   renderViagensTable();
 }
 
+// A semana ativa só desce quando alguém precisa dela (06/12/2026, passo 4 do consumo de download do
+// Firebase): antes vinha inteira em toda abertura (0,5–1,2 MB), mas só usam as cópias `cadencias`/
+// `viagens` dela a aba Importar Cadência, o "⚡ Quebrar em Viagens", o Frete Retorno da semana ativa
+// e a renomeação de transportador — Gerir Viagens e as demais abas leem viagensMultiSemana.
+// _semanaCarregada = chave da semana cuja carga está na memória; enquanto for outra, salvarSessao
+// não grava (gravaria cadências vazias, ou de outra semana, por cima das do banco).
+// Estado: _semanaCarregada/_cargaSemana, declarados junto de semanaAtiva.
+
+function carregarSemanaAtiva(depoisDeAplicar) {
+  const key = semanaAtiva;
+  const promessa = configurarListenerSemana(key, payload => {
+    aplicarCargaSemana(payload);
+    _semanaCarregada = key;
+    if (depoisDeAplicar) depoisDeAplicar();
+  });
+  _cargaSemana = { key, promessa };
+  promessa.catch(err => {
+    console.error('Erro ao carregar a semana ' + key + ':', err);
+    if (_cargaSemana?.promessa === promessa) _cargaSemana = null; // a próxima chamada tenta de novo
+  });
+  return promessa;
+}
+
+function garantirSemanaCarregada() {
+  if (!window._fb || !semanaAtiva) return Promise.resolve();
+  if (_cargaSemana?.key === semanaAtiva) return _cargaSemana.promessa;
+  mostrarStatus('saving', 'Carregando a semana...');
+  return carregarSemanaAtiva(() => mostrarStatus('saved', 'Semana: ' + formatarKeyParaLabel(semanaAtiva)));
+}
+
+// Espera a carga da semana ativa (no máximo `tetoMs`, sem lançar erro); true se ela está na memória.
+async function esperarSemanaCarregada(tetoMs = 30000) {
+  let teto;
+  try {
+    await Promise.race([garantirSemanaCarregada(), new Promise(resolve => { teto = setTimeout(resolve, tetoMs); })]);
+  } catch (err) {
+    console.error('Semana ativa não carregou:', err);
+  } finally {
+    clearTimeout(teto);
+  }
+  return !!semanaAtiva && _semanaCarregada === semanaAtiva;
+}
+
+// Para ações síncronas da aba Importar Cadência (importar arquivo, incluir cadência): com a semana
+// ainda descendo, a ação seria apagada pela carga logo em seguida — pede para tentar de novo.
+function semanaProntaParaEditar() {
+  if (!semanaAtiva || _semanaCarregada === semanaAtiva) return true;
+  garantirSemanaCarregada();
+  alert('A semana ' + formatarKeyParaLabel(semanaAtiva) + ' ainda está carregando. Aguarde um instante e tente de novo.');
+  return false;
+}
+
 function trocarSemana(key) {
   if (!key || key === semanaAtiva) return Promise.resolve();
   semanaAtiva = key;
-  const carregamento = configurarListenerSemana(key, payload => {
-    aplicarCargaSemana(payload);
+  const carregamento = carregarSemanaAtiva(() => {
     if (viagens.length > 0) switchTab(1); else switchTab(0);
   });
   mostrarStatus('saved', 'Semana: '+formatarKeyParaLabel(key));
@@ -19818,19 +20004,24 @@ async function _cacheCarregarInicial() {
 }
 
 // null força sync completo do índice (sem cursor válido) — usado no primeiro carregamento,
-// numa troca de versão de cache, quando o último sync completo passou de 24h (rede de
-// segurança contra eventos ao vivo perdidos e exclusões feitas com o usuário offline), ou
-// quando o usuário força pelo 🔄.
+// numa troca de versão de cache, quando a última abertura passou de 24h, quando o índice local
+// está vazio (navegador apagou o IndexedDB e deixou o localStorage) ou quando o usuário força
+// pelo 🔄. Desde 06/12/2026 o último sync completo não invalida mais o cursor: a conferência
+// diária do índice inteiro roda em segundo plano (ver _conferirIndiceUmaVez), sem segurar a tela.
 function _cursorValido(forcarCompleto) {
   if (forcarCompleto) return null;
-  const ultimoCompletoMs = Date.parse(localStorage.getItem(CACHE_ULTIMO_COMPLETO_KEY) || '');
-  if (!Number.isFinite(ultimoCompletoMs) || Date.now() - ultimoCompletoMs > CACHE_IDADE_MAXIMA_MS) return null;
+  if (!Object.keys(_indiceCacheCompleto).length) return null;
   const cursor = localStorage.getItem(CACHE_CURSOR_KEY);
   if (!cursor) return null;
   const cursorMs = Date.parse(cursor);
   if (!Number.isFinite(cursorMs) || Date.now() - cursorMs > CACHE_IDADE_MAXIMA_MS) return null;
   return new Date(cursorMs - CACHE_MARGEM_RELOGIO_MS).toISOString();
 }
+
+// Registro de exclusões (viagensIndiceRemovidas) mais velho que isso sai na conferência diária
+// (ver _conferirIndiceUmaVez) — quem abre pelo cache só precisa das últimas 24 h (cursor).
+const RETENCAO_REMOCOES_INDICE_MS = 7 * 24 * 60 * 60 * 1000;
+let _idsTocadosNaConferencia = null; // Set enquanto a conferência diária está no ar (ver _conferirIndiceUmaVez)
 
 let _unsubIndiceViagens = null;
 let _idsCarregados = new Set(); // idViagem atualmente refletido em viagensMultiSemana
@@ -19857,16 +20048,38 @@ function _agendarRefreshCarregamento(idViagem) {
 // Cadências continuam por semana (aba Importar Cadência) — aqui só contamos quantas tem
 // nas semanas de origem das viagens atualmente carregadas, pro KPI "Cadências" do topo.
 // Transportador não lê cadencias (sem permissão — ver regras do Firebase).
+// Desde 06/12/2026 (passo 4 do consumo de download) não assina mais as cadências inteiras de cada
+// semana (~660 KB por abertura só pra contar): escuta o carimbo savedAt da semana (gravado junto
+// com as cadências) e, a cada mudança dele, reconta com ETag (window._fb.contarCadencias) — semana
+// que não mudou desde a última abertura não desce de novo.
 function _garantirCadenciaDaSemana(semana) {
   if (isTransportador() || _unsubsCadenciasPorSemana.has(semana)) return;
-  let primeira = true;
-  const unsub = window._fb.ouvirCadencias(semana, (novasCadencias) => {
-    _cadenciasCountPorSemana.set(semana, novasCadencias.length);
+  let parado = false;
+  let geracao = 0;
+  const recontar = async () => {
+    const minha = ++geracao;
+    let quantidade;
+    try {
+      quantidade = await window._fb.contarCadencias(semana);
+    } catch (err) {
+      console.warn('Cadências da semana ' + semana + ' não contadas:', err);
+      return;
+    }
+    if (parado || minha !== geracao) return; // semana saiu da lista ou veio contagem mais nova
+    const antes = _cadenciasCountPorSemana.get(semana);
+    _cadenciasCountPorSemana.set(semana, quantidade);
     cadenciasMultiSemanaCount = [..._cadenciasCountPorSemana.values()].reduce((a, b) => a + b, 0);
-    if (primeira) { primeira = false; return; }
-    _agendarRefreshCarregamento();
-  });
-  _unsubsCadenciasPorSemana.set(semana, unsub);
+    if (antes === undefined) {
+      // 1ª contagem: só o número (a carga já desenha o resto), mesmo se chegar depois do fim dela
+      const el = document.getElementById('cnt-cadencias');
+      if (el && modoMultiSemana) el.textContent = cadenciasMultiSemanaCount;
+    } else if (antes !== quantidade) {
+      _agendarRefreshCarregamento();
+    }
+  };
+  const pararSavedAt = window._fb.ouvirSavedAtSemana(semana, () => { recontar(); },
+    (err) => console.warn('savedAt da semana ' + semana + ' não lido:', err));
+  _unsubsCadenciasPorSemana.set(semana, () => { parado = true; pararSavedAt(); });
 }
 
 function _pararCadenciaSeSemanaVazia(semana) {
@@ -19975,24 +20188,88 @@ function desativarCarregamentoPorIndice() {
 // Motor único por trás de "Padrão" e "Período personalizado" (ver ativarSelecaoPadrao/
 // ativarPeriodoPersonalizado abaixo). Avalia o índice inteiro de uma vez (sem o onChildAdded
 // reconstruí-lo evento a evento na largada) e assina o índice ao vivo pra buscar (ou remover
-// de viagensMultiSemana) conforme uma viagem passa a qualificar (ou deixa de). O índice desce
-// UMA vez por abertura (24/11/2026: era get + reentrega do onChildAdded, 1,2 MB cada):
-//   - com cache local válido (staff): a tela abre com o cache + o que mudou desde o cursor
-//     (carregarIndiceViagensDesde, poucos KB); o índice inteiro chega depois pelo listener e
-//     é conferido contra o local — pega mudança que escapou do cursor e exclusão feita com o
-//     portal fechado (sync completo a cada abertura, não só a cada 24h);
-//   - sem cache (1º acesso, cache vencido, 🔄, transportador): o próprio listener traz o
-//     índice inteiro e a tela abre com ele.
+// de viagensMultiSemana) conforme uma viagem passa a qualificar (ou deixa de).
+//
+// Staff, desde 06/12/2026 (passo 4 do consumo de download do Firebase — antes o índice inteiro,
+// 1,5 MB, descia em TODA abertura só pra enxergar exclusões):
+//   - com cache local válido: a tela abre com o cache + as entradas com atualizadoEm desde o
+//     cursor (ouvirIndiceViagensDesde) + as exclusões registradas desde o cursor
+//     (ouvirRemocoesIndiceDesde, viagensIndiceRemovidas) — poucos KB. As duas queries ficam ao
+//     vivo e trazem as mudanças e exclusões de outros usuários. O índice inteiro é conferido uma
+//     vez por dia por navegador, em segundo plano (_conferirIndiceUmaVez);
+//   - sem cache (1º acesso, última abertura há mais de 24 h, 🔄): o índice inteiro numa leitura
+//     só, e a tela espera por ele; depois as mesmas duas queries, a partir de agora;
+//   - registro de exclusões ilegível (regra ainda não publicada): como era antes — o índice
+//     inteiro ao vivo, conferido a cada abertura (_assinarIndiceSemRegistroDeExclusoes).
+// Transportador: a própria fatia inteira ao vivo (pequena; o RTDB não combina dois orderByChild).
 //
 // Não mantém mais um onValue permanente por viagem: o RTDB sempre reenvia o valor inteiro
 // no primeiro attach de um listener, então um listener por viagem pagaria o custo de rede
 // de novo a cada F5/login, mesmo sem nada ter mudado — é exatamente esse gasto que o cache
 // local (IndexedDB, comparando atualizadoEm) existe pra evitar. Isso só é seguro porque todo
-// write em `sessoes/*/viagens/<id>` também atualiza `viagensIndice/<id>/atualizadoEm` (ver
-// tabela de invariantes do CLAUDE.md) — se algum caminho de escrita futuro esquecer disso, o
-// pior caso é a viagem ficar visivelmente desatualizada até o cursor expirar (24h) ou o
-// usuário forçar 🔄 (que ignora cache e cursor por completo).
+// write em `sessoes/*/viagens/<id>` também atualiza `viagensIndice/<id>/atualizadoEm`, e toda
+// exclusão grava viagensIndiceRemovidas/<id> (ver tabela de invariantes do CLAUDE.md) — se algum
+// caminho de escrita futuro esquecer disso, o pior caso é a viagem ficar desatualizada (ou
+// "fantasma") até a conferência diária ou o usuário forçar 🔄 (que ignora cache e cursor).
 let _execucaoCarregamento = 0; // a ativação mais recente vence (Padrão ↔ período ↔ 🔄 em sequência)
+
+// Troca o índice local inteiro pelo do banco (sync completo, não mescla): o que sumiu de lá sai
+// daqui também, junto com o registro completo em cache, senão vira "fantasma" servido do
+// IndexedDB sem nenhuma chamada de rede (ver _carregarQualificadas).
+function _substituirIndiceLocal(completo) {
+  const idsSumidos = Object.keys(_indiceCacheCompleto).filter(id => !(id in completo));
+  idsSumidos.forEach(id => delete _viagensCacheMemoria[id]);
+  window._fb.cache.removerViagens(idsSumidos);
+  _indiceCacheCompleto = { ...completo };
+  window._fb.cache.substituirIndice(completo);
+}
+
+// Como cada evento do índice mexe no cache local e em viagensMultiSemana (depois da carga inicial
+// — ver ouvirFilhosComCarga). `vigente`: false quando outra carga já começou.
+function _tratadoresIndice(predicado, vigente) {
+  const aplicarEntrada = (id, entrada) => {
+    _idsTocadosNaConferencia?.add(id);
+    _indiceCacheCompleto[id] = entrada;
+    window._fb.cache.gravarIndice({ [id]: entrada });
+    if (entrada && predicado(entrada)) _garantirViagemCarregada(id, entrada);
+    else _removerViagemCarregada(id);
+  };
+  const esquecerEntrada = (id) => {
+    _idsTocadosNaConferencia?.add(id);
+    delete _indiceCacheCompleto[id];
+    delete _viagensCacheMemoria[id];
+    window._fb.cache.removerIndice([id]);
+    window._fb.cache.removerViagens([id]);
+    _removerViagemCarregada(id);
+  };
+  // Exclusão registrada: vale, a não ser que a entrada local seja mais nova que o registro (mesmo
+  // id gravado de novo depois de apagado — a entrada que está no índice é a verdade).
+  const aplicarRemocao = (id, quando) => {
+    const local = _indiceCacheCompleto[id];
+    if (local && typeof quando === 'string' && String(local.atualizadoEm || '') > quando) return;
+    esquecerEntrada(id);
+  };
+  return {
+    aplicarEntrada, esquecerEntrada, aplicarRemocao,
+    // índice inteiro (ou a fatia do transportador) ao vivo
+    inteiro: { onAdded: aplicarEntrada, onChanged: aplicarEntrada, onRemoved: esquecerEntrada },
+    // janela por atualizadoEm: sair dela = apagada OU carimbo que voltou no tempo — confere no banco
+    janela: {
+      onAdded: aplicarEntrada,
+      onChanged: aplicarEntrada,
+      onRemoved: (id) => {
+        _idsTocadosNaConferencia?.add(id);
+        window._fb.obterEntradaIndice(id)
+          .then(entrada => {
+            if (!vigente()) return;
+            if (entrada) aplicarEntrada(id, entrada); else esquecerEntrada(id);
+          })
+          .catch(err => console.warn('Conferência de ' + id + ' no viagensIndice falhou:', err));
+      },
+    },
+    remocoes: { onAdded: aplicarRemocao, onChanged: aplicarRemocao, onRemoved: () => {} }, // onRemoved = poda do registro
+  };
+}
 
 async function ativarCarregamentoPorIndice(predicado, modo, { forcarCompleto = false } = {}) {
   const execucao = ++_execucaoCarregamento;
@@ -20001,28 +20278,8 @@ async function ativarCarregamentoPorIndice(predicado, modo, { forcarCompleto = f
   // vazia/pela metade enquanto carrega.
   suspenderRenders();
   const nomeTransportador = isTransportador() ? nomeTransportadorLogado() : undefined;
-  // Eventos ao vivo do índice (depois da carga inicial — ver ouvirFilhosComCarga).
-  const handlers = {
-    onAdded: (id, entrada) => {
-      _indiceCacheCompleto[id] = entrada;
-      window._fb.cache.gravarIndice({ [id]: entrada });
-      if (entrada && predicado(entrada)) _garantirViagemCarregada(id, entrada);
-    },
-    onChanged: (id, entrada) => {
-      _indiceCacheCompleto[id] = entrada;
-      window._fb.cache.gravarIndice({ [id]: entrada });
-      if (entrada && predicado(entrada)) _garantirViagemCarregada(id, entrada);
-      else _removerViagemCarregada(id);
-    },
-    onRemoved: (id) => {
-      delete _indiceCacheCompleto[id];
-      delete _viagensCacheMemoria[id];
-      window._fb.cache.removerIndice([id]);
-      window._fb.cache.removerViagens([id]);
-      _removerViagemCarregada(id);
-    },
-  };
-  let assinatura = null;
+  const tratadores = _tratadoresIndice(predicado, vigente);
+  let assinatura = null; // { assinaturas: [...para liberar], conferencia: 'aoVivo' | 'umaVez' | null }
   let inicioSync = '';
   try {
   desativarCarregamentoPorIndice();
@@ -20043,30 +20300,14 @@ async function ativarCarregamentoPorIndice(predicado, modo, { forcarCompleto = f
   }
   if (!vigente()) return;
 
-  // Transportador sempre carrega a própria fatia inteira (já é pequena, e RTDB não combina
-  // duas orderByChild na mesma query) — a busca incremental por atualizadoEm só vale a pena
-  // pra staff, que vê o índice inteiro.
-  const desdeISO = nomeTransportador ? null : _cursorValido(forcarCompleto);
   inicioSync = new Date().toISOString();
-  const delta = desdeISO ? await window._fb.carregarIndiceViagensDesde(desdeISO) : null;
-  if (!vigente()) return;
-  if (delta) {
-    Object.assign(_indiceCacheCompleto, delta);
-    window._fb.cache.gravarIndice(delta);
+  if (nomeTransportador) {
+    const inteiro = await _assinarIndiceInteiro(nomeTransportador, tratadores.inteiro, vigente);
+    if (!inteiro) return;
+    assinatura = { assinaturas: [inteiro], conferencia: null };
   } else {
-    // Sem cache válido: o próprio listener traz o índice inteiro (carga inicial numa leitura só).
-    assinatura = window._fb.ouvirIndiceViagens(nomeTransportador, handlers);
-    _unsubIndiceViagens = assinatura.parar;
-    const completo = await assinatura.inicial;
-    if (completo === null || !vigente()) return;
-    // Sync completo: substitui (não mescla) — entradas que sumiram do Firebase têm que
-    // sumir daqui também, junto com o registro completo em cache, senão viram "fantasma"
-    // servido do IndexedDB sem nenhuma chamada de rede (ver _carregarQualificadas).
-    const idsSumidos = Object.keys(_indiceCacheCompleto).filter(id => !(id in completo));
-    idsSumidos.forEach(id => delete _viagensCacheMemoria[id]);
-    window._fb.cache.removerViagens(idsSumidos);
-    _indiceCacheCompleto = { ...completo };
-    window._fb.cache.substituirIndice(completo);
+    assinatura = await _assinarIndiceStaff(forcarCompleto, inicioSync, tratadores, vigente);
+    if (!assinatura) return;
   }
 
   // O predicado sempre avalia sobre o índice FUNDIDO (cache + delta), nunca só o que acabou
@@ -20075,10 +20316,7 @@ async function ativarCarregamentoPorIndice(predicado, modo, { forcarCompleto = f
   await _carregarQualificadas(Object.entries(_indiceCacheCompleto), predicado, vigente);
   if (!vigente()) return;
 
-  if (!nomeTransportador) {
-    localStorage.setItem(CACHE_CURSOR_KEY, inicioSync);
-    if (assinatura) localStorage.setItem(CACHE_ULTIMO_COMPLETO_KEY, inicioSync);
-  }
+  if (!nomeTransportador) localStorage.setItem(CACHE_CURSOR_KEY, inicioSync);
 
   sincronizarStatusHerrlog();
   mostrarStatus('saved', `${viagensMultiSemana.length} viagem(ns) carregada(s)`);
@@ -20089,16 +20327,102 @@ async function ativarCarregamentoPorIndice(predicado, modo, { forcarCompleto = f
   }
   if (!vigente()) return;
 
-  if (assinatura) { assinatura.liberar(); return; } // eventos que chegaram durante a carga
+  assinatura.assinaturas.forEach(a => a.liberar()); // eventos que chegaram durante a carga
+  // Conferências em segundo plano — a abertura (iniciarFirebase, que espera esta função) não
+  // fica esperando o índice inteiro descer.
+  if (assinatura.conferencia === 'aoVivo') {
+    _conferirIndiceCompleto(nomeTransportador, tratadores.inteiro, predicado, vigente, inicioSync);
+  } else if (assinatura.conferencia === 'umaVez') {
+    _conferirIndiceUmaVez(tratadores, vigente, inicioSync);
+  }
+}
 
-  // Abriu pelo cache: a conferência com o índice inteiro corre em segundo plano — a abertura
-  // (iniciarFirebase, que espera esta função) não fica esperando o índice descer.
-  _conferirIndiceCompleto(nomeTransportador, handlers, predicado, vigente, inicioSync);
+// Índice inteiro (ou a fatia do transportador) ao vivo: a carga inicial substitui o local.
+// null = outra carga começou antes de terminar.
+async function _assinarIndiceInteiro(nomeTransportador, handlers, vigente) {
+  const assinatura = window._fb.ouvirIndiceViagens(nomeTransportador, handlers);
+  _unsubIndiceViagens = assinatura.parar;
+  const completo = await assinatura.inicial;
+  if (completo === null || !vigente()) return null;
+  _substituirIndiceLocal(completo);
+  return assinatura;
+}
+
+// Staff (ver o comentário de ativarCarregamentoPorIndice). Devolve { assinaturas, conferencia },
+// ou null se outra carga começou antes de terminar.
+async function _assinarIndiceStaff(forcarCompleto, inicioSync, tratadores, vigente) {
+  const desdeCursor = _cursorValido(forcarCompleto);
+  const desdeISO = desdeCursor || new Date(Date.parse(inicioSync) - CACHE_MARGEM_RELOGIO_MS).toISOString();
+
+  const remocoes = window._fb.ouvirRemocoesIndiceDesde(desdeISO, tratadores.remocoes);
+  _unsubIndiceViagens = remocoes.parar;
+  let removidas;
+  try {
+    removidas = await remocoes.inicial;
+  } catch (err) {
+    console.warn('viagensIndiceRemovidas ilegível (regra ainda não publicada?) — conferindo o índice inteiro ao vivo, como antes:', err);
+    remocoes.parar();
+    return _assinarIndiceSemRegistroDeExclusoes(desdeCursor, inicioSync, tratadores.inteiro, vigente);
+  }
+  if (removidas === null || !vigente()) return null;
+
+  if (!desdeCursor) {
+    let completo;
+    try {
+      completo = await window._fb.carregarIndiceCompleto();
+    } catch (err) {
+      remocoes.parar();
+      throw err;
+    }
+    if (!vigente()) return null;
+    _substituirIndiceLocal(completo);
+    localStorage.setItem(CACHE_ULTIMO_COMPLETO_KEY, inicioSync);
+  }
+
+  const janela = window._fb.ouvirIndiceViagensDesde(desdeISO, tratadores.janela);
+  _unsubIndiceViagens = () => { remocoes.parar(); janela.parar(); };
+  let delta;
+  try {
+    delta = await janela.inicial;
+  } catch (err) {
+    console.warn('Busca do viagensIndice por atualizadoEm falhou (indexOn?), seguindo com o índice inteiro ao vivo:', err);
+    remocoes.parar();
+    janela.parar();
+    return _assinarIndiceSemRegistroDeExclusoes(null, inicioSync, tratadores.inteiro, vigente);
+  }
+  if (delta === null || !vigente()) return null;
+  Object.assign(_indiceCacheCompleto, delta);
+  window._fb.cache.gravarIndice(delta);
+  // Depois do delta: uma entrada gravada de novo depois do registro de exclusão fica (aplicarRemocao)
+  Object.entries(removidas).forEach(([id, quando]) => tratadores.aplicarRemocao(id, quando));
+
+  const ultimoCompletoMs = Date.parse(localStorage.getItem(CACHE_ULTIMO_COMPLETO_KEY) || '');
+  const conferirHoje = !Number.isFinite(ultimoCompletoMs) || Date.now() - ultimoCompletoMs > CACHE_IDADE_MAXIMA_MS;
+  return { assinaturas: [remocoes, janela], conferencia: conferirHoje ? 'umaVez' : null };
+}
+
+// Sem o registro de exclusões (regra de viagensIndiceRemovidas ainda não publicada) ou sem a busca
+// por atualizadoEm: como era até 06/12/2026 — com cache, a tela abre com o cache + o que mudou
+// desde o cursor e o índice inteiro chega depois pelo listener (_conferirIndiceCompleto, que fica
+// ao vivo e enxerga as exclusões); sem cache, o índice inteiro ao vivo e a tela espera por ele.
+async function _assinarIndiceSemRegistroDeExclusoes(desdeCursor, inicioSync, handlers, vigente) {
+  const delta = desdeCursor ? await window._fb.carregarIndiceViagensDesde(desdeCursor) : null;
+  if (!vigente()) return null;
+  if (delta) {
+    Object.assign(_indiceCacheCompleto, delta);
+    window._fb.cache.gravarIndice(delta);
+    return { assinaturas: [], conferencia: 'aoVivo' };
+  }
+  const inteiro = await _assinarIndiceInteiro(undefined, handlers, vigente);
+  if (!inteiro) return null;
+  localStorage.setItem(CACHE_ULTIMO_COMPLETO_KEY, inicioSync);
+  return { assinaturas: [inteiro], conferencia: null };
 }
 
 // O índice inteiro chega pelo listener (uma vez) e é conferido contra o local — só o que difere
 // grava no IndexedDB e mexe na tela. Pega mudança que escapou do cursor e exclusão feita com o
 // portal fechado; depois seguem os eventos ao vivo (handlers de ativarCarregamentoPorIndice).
+// Desde 06/12/2026 só quando o registro de exclusões está ilegível (ver _assinarIndiceStaff).
 async function _conferirIndiceCompleto(nomeTransportador, handlers, predicado, vigente, inicioSync) {
   const assinatura = window._fb.ouvirIndiceViagens(nomeTransportador, handlers);
   _unsubIndiceViagens = assinatura.parar; // antes do 1º await: outra carga consegue parar este listener
@@ -20124,6 +20448,34 @@ async function _conferirIndiceCompleto(nomeTransportador, handlers, predicado, v
   }
   if (!nomeTransportador) localStorage.setItem(CACHE_ULTIMO_COMPLETO_KEY, inicioSync);
   assinatura.liberar();
+}
+
+// Conferência diária (CACHE_IDADE_MAXIMA_MS por navegador) do índice inteiro, numa leitura só e em
+// segundo plano: rede de segurança para gravação que não carimbou atualizadoEm ou exclusão sem
+// registro em viagensIndiceRemovidas. O que mudou ao vivo enquanto a leitura descia vale mais que
+// ela (_idsTocadosNaConferencia). No fim, poda o registro de exclusões mais velho que 7 dias.
+async function _conferirIndiceUmaVez(tratadores, vigente, inicioSync) {
+  const tocados = new Set();
+  _idsTocadosNaConferencia = tocados;
+  let completo;
+  try {
+    completo = await window._fb.carregarIndiceCompleto();
+  } catch (err) {
+    console.warn('Conferência diária do viagensIndice falhou (tenta de novo na próxima abertura):', err);
+    return;
+  } finally {
+    if (_idsTocadosNaConferencia === tocados) _idsTocadosNaConferencia = null;
+  }
+  if (!vigente()) return;
+  for (const [id, entrada] of Object.entries(completo)) {
+    if (!tocados.has(id) && !mesmaEntradaIndice(_indiceCacheCompleto[id], entrada)) tratadores.aplicarEntrada(id, entrada);
+  }
+  Object.keys(_indiceCacheCompleto)
+    .filter(id => !(id in completo) && !tocados.has(id))
+    .forEach(id => tratadores.esquecerEntrada(id));
+  localStorage.setItem(CACHE_ULTIMO_COMPLETO_KEY, inicioSync);
+  const limite = new Date(Date.now() - RETENCAO_REMOCOES_INDICE_MS).toISOString();
+  window._fb.podarRemocoesIndice(limite).catch(err => console.warn('Poda de viagensIndiceRemovidas falhou:', err));
 }
 
 // Padrão ao logar/recarregar: viagens não finalizadas + finalizadas há até 15 dias.
@@ -20372,9 +20724,10 @@ function processarViagensCanceladasNaHerrlog() {
   if (alterou) updatePipeline(viagensAtivo());
 }
 
-// Cadastro de placas na Herrlog (node `cadastroHerrlogPlacas`, alimentado pelo
-// extracao_herrlog.py a partir da tabela Cavalo do datalake). Mesma dinâmica
-// de listener único e independente da semana ativa.
+// Cadastros Herrlog (nodes `cadastroHerrlogPlacas`/`cadastroHerrlogClientes`, alimentados pelo
+// extracao_herrlog.py a partir das tabelas Cavalo e Cliente do datalake) e assinaturas dos
+// programadores (node `assinaturasProgramadores`, fora de `perfis` — liberado pra qualquer
+// autenticado, usado por gerarOrdemRetirada no PDF). Independentes da semana ativa.
 // O extracao_herrlog.py grava cadastroHerrlogPlacas/cadastroHerrlogClientes como
 // lista (nao como chaves de objeto - alguns codigos do datalake tem "/" ou outros
 // caracteres que o Realtime Database rejeita como chave). Aqui no portal convertemos
@@ -20386,38 +20739,37 @@ function listaParaMapa(dados) {
   return mapa;
 }
 
-function configurarListenerCadastroHerrlogPlacas() {
-  if (window._fbUnsubCadastroPlacas) { window._fbUnsubCadastroPlacas(); window._fbUnsubCadastroPlacas = null; }
-  window._fbUnsubCadastroPlacas = window._fb.ouvirCadastroHerrlogPlacas((dados) => {
-    cadastroHerrlogPlacas = listaParaMapa(dados);
-    cadastroHerrlogCarregado = true;
+// Eram listeners: os três nós (~190 KB) desciam inteiros em toda abertura e de novo a cada mudança.
+// Desde 06/12/2026 (passo 4 do consumo de download do Firebase) são lidos com ETag (lerComEtag no
+// módulo) na abertura, ao abrir a aba Exportar e a cada REVALIDAR_CADASTROS_LEVES_MS com a página
+// visível — sem mudança o servidor responde 304, sem corpo. O extrator Herrlog atualiza os cadastros
+// a cada ~30 min; assinatura nova de outra pessoa aparece em até 10 min (a de quem sobe, na hora).
+const REVALIDAR_CADASTROS_LEVES_MS = 10 * 60 * 1000;
+function conferirCadastrosLeves() {
+  if (!window._fb?.lerCadastroHerrlogPlacas) return Promise.resolve();
+  if (_conferindoCadastrosLeves) return _conferindoCadastrosLeves;
+  _cadastrosLevesConferidosEm = Date.now();
+  _conferindoCadastrosLeves = Promise.allSettled([
+    window._fb.lerCadastroHerrlogPlacas().then(dados => {
+      cadastroHerrlogPlacas = listaParaMapa(dados);
+      cadastroHerrlogCarregado = true;
+    }),
+    window._fb.lerCadastroHerrlogClientes().then(dados => {
+      cadastroHerrlogClientes = listaParaMapa(dados);
+      cadastroHerrlogClientesCarregado = true;
+    }),
+    window._fb.lerAssinaturasProgramadores().then(dados => {
+      assinaturasProgramadores = Array.isArray(dados) ? dados : Object.values(dados || {});
+    }),
+  ]).then(resultados => {
+    resultados.filter(r => r.status === 'rejected').forEach(r => console.warn('Cadastro não lido:', r.reason));
     if (activeTab === 2) renderExport();
-  });
+  }).finally(() => { _conferindoCadastrosLeves = null; });
+  return _conferindoCadastrosLeves;
 }
-
-// Cadastro de fornecedores/bases na Herrlog (node `cadastroHerrlogClientes`,
-// alimentado pelo extracao_herrlog.py a partir da tabela Cliente do datalake).
-function configurarListenerCadastroHerrlogClientes() {
-  if (window._fbUnsubCadastroClientes) { window._fbUnsubCadastroClientes(); window._fbUnsubCadastroClientes = null; }
-  window._fbUnsubCadastroClientes = window._fb.ouvirCadastroHerrlogClientes((dados) => {
-    cadastroHerrlogClientes = listaParaMapa(dados);
-    cadastroHerrlogClientesCarregado = true;
-    if (activeTab === 2) renderExport();
-  });
-}
-
-// Assinaturas dos programadores (node `assinaturasProgramadores`, fora de `perfis` -
-// liberado pra qualquer autenticado, inclusive transportador, ver window._fb). Listener
-// único e independente da semana ativa, igual ao cadastro Herrlog acima - o node é
-// pequeno (uma entrada por pessoa que assina, não por viagem), então mantê-lo sempre
-// sincronizado localmente é barato e evita gerarOrdemRetirada() precisar buscar sob
-// demanda a cada PDF.
-function configurarListenerAssinaturasProgramadores() {
-  if (window._fbUnsubAssinaturas) { window._fbUnsubAssinaturas(); window._fbUnsubAssinaturas = null; }
-  window._fbUnsubAssinaturas = window._fb.ouvirAssinaturasProgramadores((dados) => {
-    assinaturasProgramadores = Array.isArray(dados) ? dados : Object.values(dados || {});
-  });
-}
+setInterval(() => {
+  if (_authUsuarioAtual && document.visibilityState === 'visible') conferirCadastrosLeves();
+}, REVALIDAR_CADASTROS_LEVES_MS);
 
 // Chave do prazo de aceite (meta/prazoAceite, ver configPrazoAceite): só muda quando alguém
 // liga/desliga ou ajusta a regra, então redesenha a Gerir Viagens (selo na célula de status e
@@ -20489,6 +20841,9 @@ function confirmarNovaSemana() {
   }
   const key = gerarKeySemana(ini, fim);
   cadencias = []; viagens = []; semanaAtiva = key;
+  // Semana nova: vazia é o estado real dela (ver garantirSemanaCarregada) — o listener é assinado logo abaixo.
+  _semanaCarregada = key;
+  _cargaSemana = { key, promessa: Promise.resolve() };
   document.getElementById('previewSection').style.display = 'none';
   updatePipeline(); renderViagensTable(); switchTab(0);
   salvarSessao(true);
@@ -20499,7 +20854,9 @@ function confirmarNovaSemana() {
     // ver ativarCarregamentoPorIndice).
     carregarListaSemanas().then(() => {
       document.getElementById('semanaSelect').value = key;
-      configurarListenerSemana(key).catch(e => console.error('Erro ao assinar a semana nova:', e));
+      const promessa = configurarListenerSemana(key);
+      if (_cargaSemana?.key === key) _cargaSemana = { key, promessa };
+      promessa.catch(e => console.error('Erro ao assinar a semana nova:', e));
     });
   }, 600);
   document.getElementById('novaSemanaOverlay')?.remove();
@@ -20532,9 +20889,7 @@ await carregarUsuariosFirebase();
   await carregarMetasShareRegionalFirebase();
   configurarListenerMonitoramentoHerrlog();
   configurarListenerMonitoramentoPamcard();
-  configurarListenerCadastroHerrlogPlacas();
-  configurarListenerCadastroHerrlogClientes();
-  configurarListenerAssinaturasProgramadores();
+  conferirCadastrosLeves();
   configurarListenerPrazoAceite();
 
   const semanas = await window._fb.listarSemanas();
@@ -20544,14 +20899,8 @@ await carregarUsuariosFirebase();
     return;
   }
   semanaAtiva = semanas[0];
-  andamentoCarga('Carregando a semana…');
   await carregarListaSemanas();
-  // Listener e carga inicial da semana numa leitura só (ver configurarListenerSemana).
-  await configurarListenerSemana(semanaAtiva, payload => {
-    aplicarCargaSemana(payload);
-    if (viagens.length > 0) switchTab(1);
-    mostrarStatus('saved', 'Semana: '+formatarKeyParaLabel(semanaAtiva));
-  });
+  // A semana mais nova não desce aqui (só na aba Importar Cadência — ver garantirSemanaCarregada).
   // Padrão: abre já com as viagens "ativas" (não finalizadas + finalizadas nos últimos 15
   // dias — ver predicadoAtivas/ativarCarregamentoPorIndice), calculado por VIAGEM, não por
   // semana — quem quiser um período específico usa o Menu de Seleção. A aba Importar
@@ -20560,6 +20909,10 @@ await carregarUsuariosFirebase();
   // usam a query restrita por transportador.
   andamentoCarga('Carregando as viagens…');
   await ativarSelecaoPadrao();
+  // Aba de entrada, como antes: Gerir Viagens se a semana mais nova já tem viagens (agora pelo
+  // índice, sem baixar a semana); senão Importar Cadência, que carrega a semana.
+  const semanaTemViagens = Object.values(_indiceCacheCompleto).some(e => e?.semana === semanaAtiva);
+  switchTab(semanaTemViagens ? 1 : 0);
   retomar(); // desenha agora, sem esperar a tabela de frete abaixo
   if (usaTabelaFrete && !_tabelaFreteCarregada) {
     andamentoCarga('Carregando a tabela de frete…');
@@ -20569,6 +20922,8 @@ await carregarUsuariosFirebase();
   } catch(err) {
     mostrarStatus('saving', 'Erro ao carregar: ' + err.message);
     console.error('iniciarFirebase error:', err);
+    // Parou antes de escolher a aba: quem ficou na Importar Cadência precisa da semana
+    if (activeTab === 0 && semanaAtiva) garantirSemanaCarregada();
   } finally {
     retomar();
   }
