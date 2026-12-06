@@ -2107,6 +2107,19 @@
     };
   }
 
+  // Registro Pamcard arquivado pelo bot_pamcard.py (monitoramentoPamcardHistorico, ver
+  // garantirHistoricoPamcard). Leitura recusada pela regra = regra do nó ainda não publicada no
+  // Firebase; sem ela o bot também não consegue arquivar, então não há nada lá.
+  async function lerPamcardArquivado(idViagem) {
+    try {
+      const snap = await get(ref(db, 'monitoramentoPamcardHistorico/' + idViagem));
+      return snap.exists() ? snap.val() : null;
+    } catch (e) {
+      if (/permission[\s_-]*denied/i.test(`${e?.code || ''} ${e?.message || ''}`)) return null;
+      throw e;
+    }
+  }
+
   // Expõe funções ao escopo global para o resto do HTML
   window._fb = {
     salvar: async (key, payload) => {
@@ -2357,6 +2370,11 @@
     ouvirMonitoramentoPamcard: (handlers) => {
       return ouvirFilhosComCarga(ref(db, 'monitoramentoPamcard'), handlers);
     },
+    // Registros com status final parados há mais de PAMCARD_RETENCAO_MONITORAMENTO_DIAS saem de
+    // monitoramentoPamcard e ficam em monitoramentoPamcardHistorico (bot_pamcard.py). Busca sempre
+    // pontual, uma viagem por vez (garantirHistoricoPamcard): sincronizar o nó inteiro traria de volta
+    // o download que a retenção tirou da abertura do portal.
+    obterMonitoramentoPamcardHistorico: (idViagem) => lerPamcardArquivado(idViagem),
     // URL de download do comprovante em PDF gravado pelo bot_pamcard.py no Storage
     // (`comprovantes-pamcard/AAAA/MM/arquivo.pdf`, ver comprovanteStoragePath em
     // monitoramentoPamcard). getDownloadURL exige usuário autenticado (regra do
@@ -2371,6 +2389,8 @@
     //   - arquiva monitoramentoPamcard e pamcardOperacoes em pamcardEstornos/<id>/<data> (só
     //     acrescenta, ver regras) — ID Pamcard, valor e comprovante (o PDF segue no Storage);
     //   - apaga os dois nós: é o que destrava (pedagioComprado) e deixa o bot reprocessar;
+    //     compra antiga já arquivada pelo bot sai também de monitoramentoPamcardHistorico (só
+    //     quando existe lá: com a regra do arquivo ainda não publicada, o caminho nem entra);
     //   - compraPedagio=false na viagem, senão o bot compraria de novo no próximo ciclo em T2/T3;
     //   - registro em historicoProgramacao e viagensIndice/<id>/atualizadoEm (caminho, não objeto),
     //     para o cache local dos outros perceberem a mudança.
@@ -2378,12 +2398,13 @@
     liberarEdicaoPedagio: async (key, idViagem, usuario, motivo) => {
       await validarSemanaParaEscrita(key);
       const caminhoViagem = 'sessoes/' + key + '/viagens/' + idViagem;
-      const [snapMon, snapOp, snapViagem] = await Promise.all([
+      const [snapMon, arquivado, snapOp, snapViagem] = await Promise.all([
         get(ref(db, 'monitoramentoPamcard/' + idViagem)),
+        lerPamcardArquivado(idViagem),
         get(ref(db, 'pamcardOperacoes/' + idViagem)),
         get(ref(db, caminhoViagem)),
       ]);
-      const mon = snapMon.val();
+      const mon = snapMon.val() || arquivado;
       if (mon?.statusCompraPedagio !== 'COMPRADO') {
         throw new Error('o pedágio desta viagem não está mais como comprado. Atualize a página e confira.');
       }
@@ -2426,6 +2447,7 @@
       await update(ref(db), {
         ['pamcardEstornos/' + idViagem + '/' + agora.replace(/[-:.]/g, '')]: registro,
         ['monitoramentoPamcard/' + idViagem]: null,
+        ...(arquivado ? { ['monitoramentoPamcardHistorico/' + idViagem]: null } : {}),
         ['pamcardOperacoes/' + idViagem]: null,
         [caminhoViagem + '/compraPedagio']: false,
         [caminhoViagem + '/historicoProgramacao/' + proximo]: itemHistorico,
@@ -4490,6 +4512,9 @@
       🔒 Pedágio já comprado — só Programador, Motorista, CPF do Motorista e Observação podem ser alterados aqui.
       <div id="alertaPedagioEstornoInfo" style="margin-top:6px"></div>
       <button type="button" class="btn btn-secondary btn-sm" id="btnInformarEstornoPedagio" style="display:none;margin-top:8px" onclick="informarEstornoPedagio()">💳 Pedágio estornado — liberar edição</button>
+    </div>
+    <div class="alert alert-info" id="alertaPedagioConferindoBanner" style="display:none">
+      ⏳ Conferindo o pedágio desta viagem — transportador, placa e status ficam travados até a conferência voltar.
     </div>
 
     <div class="alert alert-warn" id="alertaViagemCanceladaBanner" style="display:none"></div>
@@ -6564,6 +6589,20 @@ async function aplicarEmLote() {
   const programador = removerProgramador ? '' : progRaw;
   if (!status && !agendamento && !transpRaw && !progRaw) { alert('Preencha ao menos o status, o agendamento, o transportador ou o programador para aplicar em lote.'); return; }
   if (!selectedViagens.size) return;
+  // Compra antiga arquivada (ver pedagioEmConferencia): confere as selecionadas antes de decidir quem
+  // o lote pula por pedágio comprado; sem a conferência de alguma, não aplica nada.
+  const selecionadasLote = [...selectedViagens].map(idx => viagensAtivo()[idx]).filter(Boolean);
+  if (selecionadasLote.some(pedagioEmConferencia)) {
+    await aguardarPedagioConferido(selecionadasLote);
+    const semConferencia = selecionadasLote.filter(pedagioEmConferencia).map(v => v.idViagem);
+    if (semConferencia.length) {
+      const n = semConferencia.length;
+      alert(`Não foi possível conferir agora o pedágio de ${n} ${pluralViagem(n)} (`
+        + semConferencia.slice(0, 5).join(', ') + (n > 5 ? ` e mais ${n - 5}` : '')
+        + '). Nada foi alterado — tente aplicar de novo em instantes; se continuar, atualize a página.');
+      return;
+    }
+  }
   let motivoCancelamento;
   if (status === 'Cancelado') {
     motivoCancelamento = await pedirMotivoCancelamento();
@@ -6961,6 +7000,118 @@ function garantirHistoricoHerrlog(idViagem) {
     .catch(() => { _monitoramentoHerrlogHistoricoPendentes.delete(idViagem); });
 }
 let monitoramentoPamcard = {}; // { [idViagem]: { statusCompraPedagio, descricaoStatus, valorPedagio, comprovanteStoragePath, mensagem, atualizadoEm } } — ver bot_pamcard.py
+// Registros com status final parados há mais de PAMCARD_RETENCAO_MONITORAMENTO_DIAS saem de
+// monitoramentoPamcard: o bot_pamcard.py move para monitoramentoPamcardHistorico, e o portal baixa na
+// abertura só o painel ao vivo (pequeno). Viagem sem registro ao vivo é conferida no arquivo sob
+// demanda, uma por vez (garantirHistoricoPamcard), como no Herrlog. Enquanto a conferência não volta,
+// a viagem conta como travada (pedagioComprado): pedágio comprado e arquivado nunca fica editável por
+// falta de resposta.
+let monitoramentoPamcardCarregado = false; // painel ao vivo já chegou (antes disso não dá para saber quem falta nele)
+let monitoramentoPamcardFalhou = false;
+let _resolverPamcardPronto;
+const monitoramentoPamcardPronto = new Promise(resolve => { _resolverPamcardPronto = resolve; });
+let monitoramentoPamcardHistoricoCache = {}; // { [idViagem]: registro arquivado | null (conferido: não está no arquivo) }
+const _pamcardHistoricoPendentes = new Map(); // idViagem → busca em andamento (Promise)
+const _pamcardHistoricoFalhaAte = new Map(); // idViagem → até quando (ms) não tenta de novo sozinho
+const _pamcardHistoricoGeracao = new Map(); // idViagem → muda quando o registro ao vivo some (resposta antiga é descartada)
+let _historicoPamcardRefreshTimer = null;
+
+// Só pode ter registro arquivado viagem que não é CIF e tem placa: o bot só compra viagem FOB que
+// chegou a T2/T3 (sempre com placa) e, com o pedágio comprado, a placa fica travada.
+function pamcardPodeEstarArquivado(v) {
+  return !!v?.idViagem && v.modal !== 'CIF' && String(v.placa || '').trim() !== '';
+}
+
+// Registro Pamcard da viagem: o ao vivo ou, já conferido, o arquivado. Sem registro ao vivo, dispara a
+// conferência no arquivo (uma vez por viagem) e devolve null até ela voltar.
+function registroPamcard(v) {
+  const id = v?.idViagem;
+  if (!id) return null;
+  if (monitoramentoPamcard[id]) return monitoramentoPamcard[id];
+  const arquivado = monitoramentoPamcardHistoricoCache[id];
+  if (arquivado !== undefined) return arquivado;
+  if (monitoramentoPamcardCarregado && pamcardPodeEstarArquivado(v)) garantirHistoricoPamcard(id);
+  return null;
+}
+
+// true enquanto não dá para saber se a viagem tem pedágio arquivado: painel ao vivo ainda não chegou,
+// conferência no arquivo ainda não voltou (ou falhou). Quem trava por pedágio trata como travada.
+function pedagioEmConferencia(v) {
+  const id = v?.idViagem;
+  if (!pamcardPodeEstarArquivado(v) || monitoramentoPamcard[id]) return false;
+  if (!monitoramentoPamcardCarregado) return true;
+  if (monitoramentoPamcardHistoricoCache[id] !== undefined) return false;
+  garantirHistoricoPamcard(id);
+  return true;
+}
+
+// Busca a viagem em monitoramentoPamcardHistorico (no máximo uma busca por viagem em andamento).
+// Falha: espera 30 s antes de tentar sozinha de novo (forcar ignora a espera — ação do usuário).
+// Toda resposta reaplica a tela (200 ms de debounce, como no Herrlog): a linha que estava travada
+// "conferindo" destrava, ou ganha o 🔒 da compra arquivada.
+function garantirHistoricoPamcard(idViagem, forcar = false) {
+  if (!idViagem || monitoramentoPamcard[idViagem] || monitoramentoPamcardHistoricoCache[idViagem] !== undefined) {
+    return Promise.resolve();
+  }
+  if (_pamcardHistoricoPendentes.has(idViagem)) return _pamcardHistoricoPendentes.get(idViagem);
+  if (!forcar && (_pamcardHistoricoFalhaAte.get(idViagem) || 0) > Date.now()) return Promise.resolve();
+  if (!window._fb?.obterMonitoramentoPamcardHistorico) return Promise.resolve();
+  const geracao = _pamcardHistoricoGeracao.get(idViagem) || 0;
+  const busca = window._fb.obterMonitoramentoPamcardHistorico(idViagem)
+    .then(dados => {
+      // Registro ao vivo sumiu durante a busca (arquivado ou estornado agora): a resposta pode ser de
+      // antes da mudança — descarta e a próxima tela confere de novo.
+      if ((_pamcardHistoricoGeracao.get(idViagem) || 0) !== geracao) return;
+      monitoramentoPamcardHistoricoCache[idViagem] = dados || null;
+      _pamcardHistoricoFalhaAte.delete(idViagem);
+    })
+    .catch(e => {
+      console.error(`Erro ao conferir o pedágio arquivado de ${idViagem}:`, e);
+      _pamcardHistoricoFalhaAte.set(idViagem, Date.now() + 30000);
+    })
+    .finally(() => {
+      _pamcardHistoricoPendentes.delete(idViagem);
+      clearTimeout(_historicoPamcardRefreshTimer);
+      _historicoPamcardRefreshTimer = setTimeout(() => { renderizarAbaAtual(); reaplicarPedagioNoModal(); }, 200);
+    });
+  _pamcardHistoricoPendentes.set(idViagem, busca);
+  return busca;
+}
+
+// Registro ao vivo removido (bot arquivou, ou estorno): o que se sabia do arquivo dessa viagem não
+// vale mais — a próxima tela confere de novo.
+function esquecerConferenciaPamcard(idViagem) {
+  delete monitoramentoPamcardHistoricoCache[idViagem];
+  _pamcardHistoricoFalhaAte.delete(idViagem);
+  _pamcardHistoricoGeracao.set(idViagem, (_pamcardHistoricoGeracao.get(idViagem) || 0) + 1);
+}
+
+// Antes de decidir uma gravação (Salvar do modal, lote, estorno): espera o painel ao vivo e a
+// conferência das viagens dadas (até 15 s). Quem continuar em conferência depois disso, o chamador
+// não grava.
+async function aguardarPedagioConferido(viagens) {
+  const espera = (async () => {
+    if (!monitoramentoPamcardCarregado) await monitoramentoPamcardPronto; // resolve também se a carga falhar
+    await Promise.all(viagens.filter(pedagioEmConferencia).map(v => garantirHistoricoPamcard(v.idViagem, true)));
+  })();
+  await Promise.race([espera, new Promise(resolve => setTimeout(resolve, 15000))]);
+}
+
+function avisoPedagioEmConferencia(v) {
+  return monitoramentoPamcardFalhou || _pamcardHistoricoFalhaAte.has(v?.idViagem)
+    ? 'Não foi possível conferir agora se o pedágio desta viagem já foi comprado. Tente de novo em instantes; se continuar, atualize a página.'
+    : 'Conferindo o pedágio desta viagem… tente de novo em instantes.';
+}
+
+// Modal aberto: reaplica a trava/banners do pedágio e a linha do frete depois que a conferência volta.
+function reaplicarPedagioNoModal() {
+  if (editingIdx === null || !document.getElementById('modalOverlay')?.classList.contains('open')) return;
+  const v = viagensAtivo()[editingIdx];
+  if (!v) return;
+  ajustarModalParaTipoUsuario(v);
+  atualizarHintCompraPedagio();
+  atualizarFreteInfoModal();
+}
 let cadastroHerrlogPlacas = {}; // { [placa]: true } — placas com cadastro ativo na Herrlog (tabela Cavalo do datalake)
 let cadastroHerrlogCarregado = false; // evita acusar "sem cadastro" antes do primeiro retorno do Firebase
 let cadastroHerrlogClientes = {}; // { [codigoExterno]: true } — fornecedores/bases com cadastro ativo na Herrlog (tabela Cliente do datalake)
@@ -9078,7 +9229,8 @@ function renderViagensTable() {
     // (frete por conta do cliente/destino) a Nexta não controla o transporte até a
     // descarga, então libera o ajuste manual da data — mesmo padrão do carregamento.
     const descEditavel = v.status === 'CIF' && !isTransportador();
-    const pedagioTravado = pedagioComprado(v);
+    const pedagioTravado = pedagioComprado(v); // inclui "conferindo" o arquivo (ver pedagioEmConferencia)
+    const pedagioConfirmado = pedagioCompradoConfirmado(v); // 🔒 só com a compra de fato registrada
     const cancelada = viagemCancelada(v);
     const alertaCarreg = avisoDataDistante(progCarreg, v.dtCarreg);
     const alertaDesc = descargaAntesDoCarregamento(progCarreg, horaCarreg, progDesc, horaDesc) || avisoDataDistante(progDesc, v.dtDesc);
@@ -9089,7 +9241,7 @@ function renderViagensTable() {
             onclick="toggleSelectViagem(${realIdx}, this.checked)"
             style="cursor:pointer;width:14px;height:14px;accent-color:var(--accent)">
         </td>
-        <td class="cell-id-viagem">${v.idViagem}${pedagioTravado ? (podeInformarEstornoPedagio() ? ` <span style="cursor:pointer" title="Pedágio já comprado. Clique para liberar a viagem (só depois do estorno na Pamcard)." onclick="liberarPedagioPelaTabela(${realIdx})">🔒</span>` : ` <span style="cursor:help" title="Pedágio já comprado — edição de transportador/placa/status/volume/pedido MIS bloqueada. Só Destino (mesmo CNPJ), Datas, Programador, Motorista e Observação continuam editáveis. Para liberar, solicitar ao time de pagamento frete estornar o pedágio e à equipe indicadores excluir o log Pamcard.">🔒</span>`) : ''}${cancelada ? ` <span style="cursor:help" title="Viagem cancelada — somente leitura. Para reabrir, solicitar a um administrador.">⛔</span>` : ''}</td>
+        <td class="cell-id-viagem">${v.idViagem}${pedagioConfirmado ? (podeInformarEstornoPedagio() ? ` <span style="cursor:pointer" title="Pedágio já comprado. Clique para liberar a viagem (só depois do estorno na Pamcard)." onclick="liberarPedagioPelaTabela(${realIdx})">🔒</span>` : ` <span style="cursor:help" title="Pedágio já comprado — edição de transportador/placa/status/volume/pedido MIS bloqueada. Só Destino (mesmo CNPJ), Datas, Programador, Motorista e Observação continuam editáveis. Para liberar, solicitar ao time de pagamento frete estornar o pedágio e à equipe indicadores excluir o log Pamcard.">🔒</span>`) : ''}${cancelada ? ` <span style="cursor:help" title="Viagem cancelada — somente leitura. Para reabrir, solicitar a um administrador.">⛔</span>` : ''}</td>
         <td class="cell-pedido-mis col-pedido-mis">
           <input class="placa-input" style="width:100px;text-transform:none;font-size:12px;font-family:var(--font-cond)"
             value="${esc(v.cadenciaOrigem || '')}" placeholder="Pedido MIS" title="${esc(v.cadenciaOrigem)}"
@@ -15286,13 +15438,17 @@ function ajustarModalParaTipoUsuario(v) {
   // na compra (bot_pamcard.py usa placa/rota/transportador) — e são os únicos que
   // salvarViagem grava nesse caso. Mantém a regra de janela do transportador acima
   // (podeEditarPlaca).
+  // Compra antiga arquivada ainda em conferência (ver pedagioEmConferencia) trava igual, com outro
+  // aviso; quando a conferência volta, reaplicarPedagioNoModal chama esta função de novo.
   const travadoPedagio = pedagioComprado(v);
-  document.getElementById('alertaPedagioCompradoBanner').style.display = travadoPedagio ? '' : 'none';
+  const compradoConfirmado = pedagioCompradoConfirmado(v);
+  document.getElementById('alertaPedagioCompradoBanner').style.display = compradoConfirmado ? '' : 'none';
+  document.getElementById('alertaPedagioConferindoBanner').style.display = travadoPedagio && !compradoConfirmado ? '' : 'none';
   // Quem tem "Estorno pedágio" no perfil libera daqui, depois do estorno na Pamcard (ver
   // informarEstornoPedagio); os demais veem quem procurar.
-  const podeEstornar = travadoPedagio && podeInformarEstornoPedagio();
+  const podeEstornar = compradoConfirmado && podeInformarEstornoPedagio();
   document.getElementById('btnInformarEstornoPedagio').style.display = podeEstornar ? '' : 'none';
-  document.getElementById('alertaPedagioEstornoInfo').textContent = !travadoPedagio || transportador ? ''
+  document.getElementById('alertaPedagioEstornoInfo').textContent = !compradoConfirmado || transportador ? ''
     : podeEstornar ? 'Depois de estornar o vale-pedágio na Pamcard, libere a viagem pelo botão abaixo.'
     : orientacaoEstornoPedagio();
   if (travadoPedagio) {
@@ -15337,7 +15493,9 @@ function atualizarHintCompraPedagio() {
   const v = editingIdx !== null ? viagensAtivo()[editingIdx] : null;
   const hint = document.getElementById('m-compraPedagio-hint');
   hint.style.color = '';
-  if (v && pedagioJaEnviadoPamcard(v)) {
+  if (v && pedagioEmConferencia(v)) {
+    hint.textContent = '⏳ Conferindo o pedágio desta viagem…';
+  } else if (v && pedagioJaEnviadoPamcard(v)) {
     hint.textContent = '🔒 Compra já enviada à Pamcard — não é mais possível dispensar por aqui.';
   } else if (v?.modal === 'CIF') {
     hint.textContent = 'Viagem CIF — a compra automática só acontece em viagens FOB.';
@@ -16305,6 +16463,13 @@ async function salvarViagem() {
     const novoStatus = document.getElementById('m-status').value;
     if (novoStatus === v.status || await reabrirViagemCancelada(v, novoStatus)) closeModal();
     return;
+  }
+  // Compra antiga arquivada (ver pedagioEmConferencia): decide com a conferência de volta, e não
+  // grava nada se ela não vier — senão o Salvar descartaria calado o que foi mudado no formulário.
+  if (pedagioEmConferencia(v)) {
+    await aguardarPedagioConferido([v]);
+    if (editingIdx === null || viagensAtivo()[editingIdx] !== v) return; // modal fechado/trocado na espera
+    if (pedagioEmConferencia(v)) { alert(avisoPedagioEmConferencia(v)); return; }
   }
   // Pedágio comprado: grava só os campos liberados (ver ajustarModalParaTipoUsuario) e
   // ignora o resto do formulário, mesmo que algo tenha sido alterado por fora da trava.
@@ -17521,8 +17686,14 @@ function renderStatusCelulaMon(v, mon) {
 // o Programador (modal e lote, ver aplicarEmLote) e, no modal, Motorista/CPF/Observação (ver
 // salvarViagemCamposLiberadosPedagio) ficam de fora da trava — são os únicos ajustes que
 // não mexem com o que já foi comprado.
+// O registro pode estar no painel ao vivo ou já arquivado (ver registroPamcard); enquanto o arquivo
+// não foi conferido, a viagem conta como travada (pedagioEmConferencia).
 function pedagioComprado(v) {
-  return monitoramentoPamcard[v?.idViagem]?.statusCompraPedagio === 'COMPRADO';
+  return pedagioCompradoConfirmado(v) || pedagioEmConferencia(v);
+}
+
+function pedagioCompradoConfirmado(v) {
+  return registroPamcard(v)?.statusCompraPedagio === 'COMPRADO';
 }
 
 // ── FLAG DE COMPRA DO PEDÁGIO ──
@@ -17540,7 +17711,7 @@ function compraPedagioAtiva(v) {
 const PEDAGIO_STATUS_ENVIADO_PAMCARD = ['INCLUINDO', 'VIAGEM_CRIADA', 'LIBERANDO', 'LIBERADO', 'CARREGANDO', 'COMPRADO', 'INCERTO'];
 
 function pedagioJaEnviadoPamcard(v) {
-  return PEDAGIO_STATUS_ENVIADO_PAMCARD.includes(monitoramentoPamcard[v?.idViagem]?.statusCompraPedagio);
+  return PEDAGIO_STATUS_ENVIADO_PAMCARD.includes(registroPamcard(v)?.statusCompraPedagio) || pedagioEmConferencia(v);
 }
 
 // Status mostrado/ordenado na coluna Vale Pedágio (Monitoramento): DISPENSADO quando o flag
@@ -17548,12 +17719,16 @@ function pedagioJaEnviadoPamcard(v) {
 function statusPedagioExibido(v) {
   if (v?.modal === 'CIF') return '';
   if (!compraPedagioAtiva(v) && !pedagioJaEnviadoPamcard(v)) return 'DISPENSADO';
-  return monitoramentoPamcard[v?.idViagem]?.statusCompraPedagio || '';
+  return registroPamcard(v)?.statusCompraPedagio || '';
 }
 
 function bloqueadoPorPedagio(v) {
-  if (!pedagioComprado(v)) return false;
-  alert('Não é possível alterar esta viagem porque o pedágio já foi comprado.\n\n' + orientacaoEstornoPedagio());
+  if (pedagioCompradoConfirmado(v)) {
+    alert('Não é possível alterar esta viagem porque o pedágio já foi comprado.\n\n' + orientacaoEstornoPedagio());
+    return true;
+  }
+  if (!pedagioEmConferencia(v)) return false;
+  alert(avisoPedagioEmConferencia(v));
   return true;
 }
 
@@ -17598,7 +17773,9 @@ async function liberarPedagioPelaTabela(realIdx) {
 async function informarEstornoPedagio() {
   if (!podeInformarEstornoPedagio() || !exigirEdicaoAba(1)) return;
   const v = editingIdx !== null ? viagensAtivo()[editingIdx] : null;
-  if (!v || !pedagioComprado(v)) {
+  if (v && pedagioEmConferencia(v)) await aguardarPedagioConferido([v]);
+  if (v && pedagioEmConferencia(v)) { alert(avisoPedagioEmConferencia(v)); return; }
+  if (!v || !pedagioCompradoConfirmado(v)) {
     alert('O pedágio desta viagem não está mais como comprado. Atualize a página e confira.');
     return;
   }
@@ -17607,7 +17784,7 @@ async function informarEstornoPedagio() {
     alert('Não foi possível identificar a semana da viagem ou acessar o Firebase.');
     return;
   }
-  const ped = monitoramentoPamcard[v.idViagem] || {};
+  const ped = registroPamcard(v) || {};
   const compra = [
     ped.idViagemPamcard ? `Pamcard ${ped.idViagemPamcard}` : '',
     ped.valorPedagio ? `R$ ${Number(ped.valorPedagio).toFixed(2).replace('.', ',')}` : '',
@@ -17644,6 +17821,7 @@ async function informarEstornoPedagio() {
     if (!Array.isArray(v.historicoProgramacao)) v.historicoProgramacao = [];
     v.historicoProgramacao.push(itemHistorico);
     delete monitoramentoPamcard[v.idViagem];
+    monitoramentoPamcardHistoricoCache[v.idViagem] = null; // o arquivo também foi limpo (ver liberarEdicaoPedagio)
     closeModal();
     updatePipeline();
     renderViagensTable();
@@ -17723,11 +17901,15 @@ const PEDAGIO_BADGE_CLASSE = {
 };
 
 function renderPedagioCelulaMon(v) {
-  const ped = monitoramentoPamcard[v.idViagem];
+  const ped = registroPamcard(v);
   if (statusPedagioExibido(v) === 'DISPENSADO') {
     return '<span class="badge badge-neutro" title="Compra de pedágio desligada no Gerenciar Viagem — o bot Pamcard não compra esta viagem.">DISPENSADO</span>';
   }
-  if (v.modal === 'CIF' || !ped) return '<span style="color:var(--text-muted)">—</span>';
+  if (v.modal === 'CIF' || !ped) {
+    return pedagioEmConferencia(v)
+      ? '<span style="color:var(--text-muted)" title="Conferindo o pedágio arquivado desta viagem…">…</span>'
+      : '<span style="color:var(--text-muted)">—</span>';
+  }
 
   const status = ped.statusCompraPedagio || '—';
   const classe = PEDAGIO_BADGE_CLASSE[status] || 'badge-accent';
@@ -17756,7 +17938,7 @@ function renderPedagioCelulaMon(v) {
 // próprio visualizador de PDF do navegador oferece o download. getDownloadURL exige login
 // (ver window._fb.obterUrlComprovantePamcard), o mesmo já usado pelo resto do portal.
 async function baixarComprovantePamcard(idViagem, btn) {
-  const ped = monitoramentoPamcard[idViagem];
+  const ped = monitoramentoPamcard[idViagem] || monitoramentoPamcardHistoricoCache[idViagem];
   const caminho = ped?.comprovanteStoragePath;
   if (!caminho) { alert('Comprovante ainda não disponível para esta viagem.'); return; }
 
@@ -17780,7 +17962,7 @@ async function baixarComprovantePamcard(idViagem, btn) {
 // login pra qualquer perfil autenticado (ver configurarListenerMonitoramentoPamcard),
 // então funciona também pro transportador.
 function renderBotaoComprovantePamcard(v) {
-  const ped = monitoramentoPamcard[v.idViagem];
+  const ped = registroPamcard(v);
   if (!ped || ped.statusCompraPedagio !== 'COMPRADO' || !ped.comprovanteStoragePath) return '';
   // 💳 (não 📄) de propósito: o botão "Gerar Ordem de Retirada" ao lado já usa 📄 —
   // outro ícone de documento ali ficaria visualmente idêntico e confundiria os dois.
@@ -20113,16 +20295,28 @@ function configurarListenerMonitoramentoPamcard() {
   const assinatura = window._fb.ouvirMonitoramentoPamcard({
     onAdded: (id, dados) => { monitoramentoPamcard[id] = dados; agendarRefresh(); },
     onChanged: (id, dados) => { monitoramentoPamcard[id] = dados; agendarRefresh(); },
-    onRemoved: (id) => { delete monitoramentoPamcard[id]; agendarRefresh(); },
+    // Saiu do painel: estorno ou arquivamento pelo bot — o arquivo dessa viagem é conferido de novo.
+    onRemoved: (id) => { delete monitoramentoPamcard[id]; esquecerConferenciaPamcard(id); agendarRefresh(); },
   });
   window._fbUnsubPamcard = assinatura.parar;
   assinatura.inicial.then(dados => {
     if (dados === null) return;
+    // Recarga (iniciarFirebase de novo): quem saiu do painel nesse meio-tempo é conferido de novo.
+    Object.keys(monitoramentoPamcard).forEach(id => { if (!dados[id]) esquecerConferenciaPamcard(id); });
     monitoramentoPamcard = dados;
+    monitoramentoPamcardCarregado = true; // daqui em diante, quem falta no painel é conferido no arquivo
+    _resolverPamcardPronto();
     if (activeTab === 1) renderViagensTable(); // trava de edição pós-compra (pedagioComprado) nas linhas
     if (activeTab === 3) renderMonitoramento();
+    reaplicarPedagioNoModal();
     assinatura.liberar();
-  }).catch(e => console.error('Erro ao carregar monitoramentoPamcard:', e));
+  }).catch(e => {
+    console.error('Erro ao carregar monitoramentoPamcard:', e);
+    // Sem o painel não dá para saber quem tem pedágio comprado: viagens com placa seguem travadas
+    // (pedagioEmConferencia) e o aviso pede para atualizar a página.
+    monitoramentoPamcardFalhou = true;
+    _resolverPamcardPronto();
+  });
 }
 
 // O monitoramento_tempo_real_herrlog.py marca statusHerrlog="Cancelado" (em vez de
