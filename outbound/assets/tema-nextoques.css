@@ -258,3 +258,16 @@ input:disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-al
 :is(#roteirizador-shell, .modal-card, body) [style*="color:#6d28d9" i] { color: #DDD6FE !important; }
 :is(#roteirizador-shell, .modal-card, body) [style*="color:#0e7490" i] { color: var(--blue-text) !important; }
 :is(#roteirizador-shell, .modal-card, body) select option { background: #17251B !important; color: #F4F8EE !important; }
+
+/* 07/12/2026 (Natanael: "os status nao tem mais cor", em relacao ao antigo): a regra de input/select la' em cima
+   (que desde 01/12 vale no body inteiro) pintava de verde-escuro a selecao de STATUS e de HORARIO da disponibilidade
+   — ali a cor E' a informacao. Volta a cor de cada status (mesmos tons do .badge da tela), por cima do tema. */
+:is(#roteirizador-shell, .modal-card, body) select.st-sel.st-disp   { background: var(--green-bg) !important; color: var(--green) !important; border-color: rgba(141, 200, 48, .45) !important; }
+:is(#roteirizador-shell, .modal-card, body) select.st-sel.st-indisp { background: var(--red-bg) !important; color: var(--red) !important; border-color: rgba(255, 107, 95, .45) !important; }
+:is(#roteirizador-shell, .modal-card, body) select.st-sel.st-manut  { background: var(--amber-bg) !important; color: var(--amber) !important; border-color: rgba(250, 204, 21, .45) !important; }
+:is(#roteirizador-shell, .modal-card, body) select.st-sel.st-folga  { background: var(--blue-bg) !important; color: var(--blue) !important; border-color: rgba(96, 165, 250, .45) !important; }
+:is(#roteirizador-shell, .modal-card, body) select.st-sel.st-prog   { background: rgba(196, 181, 253, .14) !important; color: var(--purple) !important; border-color: rgba(196, 181, 253, .45) !important; }
+:is(#roteirizador-shell, .modal-card, body) select.st-sel.st-blank  { background: rgba(228, 242, 200, .05) !important; color: rgba(228, 242, 200, .45) !important; border-color: rgba(228, 242, 200, .18) !important; }
+:is(#roteirizador-shell, .modal-card, body) select.time-sel.time-filled { background: var(--lime-bg2) !important; color: var(--lime) !important; border-color: var(--border2) !important; }
+:is(#roteirizador-shell, .modal-card, body) select.time-sel.time-blank  { background: rgba(228, 242, 200, .05) !important; color: rgba(228, 242, 200, .45) !important; border-color: rgba(228, 242, 200, .15) !important; }
+:is(#roteirizador-shell, .modal-card, body) select.time-na { background: rgba(255, 107, 95, .07) !important; color: rgba(255, 107, 95, .55) !important; border-color: rgba(255, 107, 95, .2) !important; }

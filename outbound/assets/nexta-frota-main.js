@@ -577,6 +577,8 @@ function fmtAuditAction(action, details={}) {
       return `🎯 Meta de SLA de preenchimento atualizada${details.value !== undefined ? ` para ${details.value}%` : ""}`;
     case "alert_cutoff_update":
       return `🔔 Horário de corte de alerta atualizado${details.hour !== undefined ? ` para ${String(details.hour).padStart(2,'0')}:00` : ""}`;
+    case "contato_transportadora_update":
+      return `📞 Telefone ${details.depois ? 'atualizado' : 'removido'} — ${details.carrier || ""}${details.antes ? ` (antes: ${String(details.antes).split(',').map(fmtTelefone).join(', ')})` : ""}${details.depois ? ` → ${String(details.depois).split(',').map(fmtTelefone).join(', ')}` : ""}`;
     case "oferta_sob_demanda":
       return `🚚 Placa sob demanda ofertada — ${details.plate || ""}${details.carrier ? ` · ${details.carrier}` : ""}${details.date ? ` (${fmtDateStr(details.date)})` : ""}`;
     case "oferta_sob_demanda_retirada":
@@ -689,6 +691,34 @@ async function dbGetCarriers() {
 async function dbSaveCarriers(list) {
   await setDoc(doc(db, "config", "carriers"), { list });
   cacheSet("cfg_carriers", list, 300_000);
+}
+// Telefones das transportadoras (07/12/2026) — config/contatosTransportadoras (Realtime:
+// configuracoesLegadas/contatosTransportadoras) = { data: { <nome da transportadora>: { telefone, atualizadoPor, atualizadoEm } } }.
+// Separado de config/carriers de propósito: a cópia do Outbound antigo regrava "carriers"; este registro só existe
+// no banco novo (copia_final_outbound.py o preserva). Admin + interno gravam (regra $doc = STAFF); transportador não lê.
+// Telefone = só dígitos com DDD (sem +55), vários separados por vírgula.
+const TRANSPORTADORAS_OCULTAS_CONTATO = new Set(['Ademir Transportes', 'Budel Transportes', 'Garbuio Transportes', 'JD Cocenzo Transportes']);
+async function dbGetContatosTransp() {
+  // Sempre fresco (sem cache): a tela grava lendo antes, para não apagar o que outra pessoa salvou.
+  const snap = await getDoc(doc(db, "config", "contatosTransportadoras"));
+  return snap.exists() ? (snap.data().data || {}) : {};
+}
+function normalizarTelefones(texto) {
+  const nums = [], invalidos = [];
+  for (const parte of String(texto || '').split(/[,;\n]+/)) {
+    if (!parte.trim()) continue;
+    let d = parte.replace(/\D/g, '');
+    if ((d.length === 12 || d.length === 13) && d.startsWith('55')) d = d.slice(2);
+    if (d.length === 10 || d.length === 11) { if (!nums.includes(d)) nums.push(d); }
+    else invalidos.push(parte.trim());
+  }
+  return { nums, invalidos };
+}
+function fmtTelefone(d) {
+  d = String(d || '');
+  if (d.length === 11) return `(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`;
+  if (d.length === 10) return `(${d.slice(0,2)}) ${d.slice(2,6)}-${d.slice(6)}`;
+  return d;
 }
 async function dbGetOperacoes() {
   const cached = cacheGet("cfg_operacoes");
@@ -5075,6 +5105,7 @@ async function exportMonth(fmt){
 async function renderRegister(body){
   const u=USERS_DB[S.user];
   const isAdmin=u&&u.role==='admin';
+  const isInterno=u&&u.role==='operacional';
   if(!S.registerSubTab) S.registerSubTab='plates';
   const subTabs=`
     <div style="display:flex;gap:4px;background:var(--mid);border:1px solid var(--border);border-radius:var(--radius);padding:4px;width:fit-content;margin-bottom:1.5rem">
@@ -5082,10 +5113,13 @@ async function renderRegister(body){
       <button class="tab ${S.registerSubTab==='drivers'?'active':''}" onclick="setRegSubTab('drivers')">👤 Motoristas</button>
       ${isAdmin?`<button class="tab ${S.registerSubTab==='ops'?'active':''}" onclick="setRegSubTab('ops')">📍 Operações</button>`:''}
       ${isAdmin?`<button class="tab ${S.registerSubTab==='users'?'active':''}" onclick="setRegSubTab('users')">👥 Usuários</button>`:''}
+      ${isInterno?`<button class="tab ${S.registerSubTab==='users'?'active':''}" onclick="setRegSubTab('users')">📞 Transportadoras</button>`:''}
     </div>`;
   if(S.registerSubTab==='ops'&&isAdmin){ await renderRegisterOps(body, subTabs); return; }
   if(S.registerSubTab==='drivers'){ await renderRegisterDrivers(body, subTabs); return; }
   if(S.registerSubTab==='users'&&isAdmin){ await renderUsers(body, subTabs); return; }
+  // Interno (07/12/2026): só a lista de transportadoras com telefone (sem criar/remover transportadora nem usuários)
+  if(S.registerSubTab==='users'&&isInterno){ await renderUsers(body, subTabs, true); return; }
   body.innerHTML=`<div class="loading"><span class="spin"></span>Carregando placas...</div>`;
   const allP=await dbGetPlates();
   const carrierOpts=CARRIERS.map(c=>optHtml(c)).join("");
@@ -5697,7 +5731,7 @@ async function salvarCorrecaoHodometro(){
 // ═══════════════════════════════════════════════════════════
 // USERS MANAGEMENT
 // ═══════════════════════════════════════════════════════════
-async function renderUsers(body, subTabs=''){
+async function renderUsers(body, subTabs='', soContatos=false){
   body.innerHTML=`<div class="loading"><span class="spin"></span>Carregando...</div>`;
   // Busca fresca antes de desenhar a tabela — esta tela é onde o admin
   // decide excluir/criar usuário, então não pode confiar numa cópia da
@@ -5713,12 +5747,37 @@ async function renderUsers(body, subTabs=''){
     if(freshUsers) _atualizarUsersDb(freshUsers);
     if(freshCarriers){ CARRIERS.length=0; CARRIERS.push(...freshCarriers); window.CARRIERS=CARRIERS; }
   } catch(e) { console.warn('[renderUsers] falha ao atualizar antes de renderizar:', e); }
-  // Carriers section
-  const carrierRows = CARRIERS.map((c,i)=>`
+  // Telefones (07/12/2026). Se a leitura falhar, a tela mostra o aviso e esconde o ✏️ (não grava "por cima" do que não leu).
+  let contatos = null;
+  try { contatos = await withTimeout(dbGetContatosTransp(), 8000, "Timeout dbGetContatosTransp"); }
+  catch(e) { console.warn('[renderUsers] não consegui ler os telefones:', e?.code || e); }
+  // Carriers section — em ordem alfabética, sem as ocultas (TRANSPORTADORAS_OCULTAS_CONTATO: só some desta lista;
+  // a transportadora continua no cadastro, nas placas e no resto do Outbound). O 🗑 usa o índice real em CARRIERS.
+  const carrierVisiveis = CARRIERS.map((c,i)=>({c,i}))
+    .filter(x=>!TRANSPORTADORAS_OCULTAS_CONTATO.has(x.c))
+    .sort((a,b)=>a.c.localeCompare(b.c,'pt-BR',{sensitivity:'base'}));
+  const carrierRows = carrierVisiveis.map(({c,i})=>{
+    const tels = String(contatos?.[c]?.telefone || '').split(',').map(t=>t.trim()).filter(Boolean);
+    return `
     <tr>
       <td style="font-size:13px">${esc(c)}</td>
-      <td><button class="btn-danger" onclick="deleteCarrier(${i})">🗑</button></td>
-    </tr>`).join("");
+      <td style="font-size:12px;color:${tels.length?'var(--dim)':'var(--muted)'};line-height:1.6">${contatos===null?'— não carregou —':tels.length?tels.map(t=>esc(fmtTelefone(t))).join('<br>'):'— sem telefone —'}</td>
+      <td style="white-space:nowrap"><div style="display:inline-flex;gap:5px;align-items:center">
+        ${contatos===null?'':`<button class="btn-edit" onclick="openEditContatoTransp('${attr(jsArg(c))}')" title="Salvar, editar ou remover o telefone">✏️</button>`}
+        ${soContatos?'':`<button class="btn-danger" onclick="deleteCarrier(${i})">🗑</button>`}
+      </div></td>
+    </tr>`;
+  }).join("");
+  const carriersTabela = `
+    <p class="sec-title" style="margin-bottom:.75rem">Transportadores cadastrados</p>
+    ${contatos===null?'<p style="font-size:12px;color:var(--red);margin-bottom:.5rem">Não consegui carregar os telefones agora — recarregue a página para editar.</p>':''}
+    <div class="tscroll" style="margin-bottom:2rem">
+      <table class="table" style="min-width:480px">
+        <thead><tr><th style="width:45%">TRANSPORTADOR</th><th style="width:35%">TELEFONE</th><th style="width:20%">AÇÕES</th></tr></thead>
+        <tbody>${carrierRows||'<tr><td colspan="3" style="color:var(--muted);font-size:13px">Nenhum transportador</td></tr>'}</tbody>
+      </table>
+    </div>`;
+  if(soContatos){ body.innerHTML = subTabs + carriersTabela; return; }
   // Users section (exclude admin from edit/delete)
   const userRows = Object.entries(USERS_DB).map(([uid,u])=>{
     const ops = userOperacoes(u);
@@ -5752,14 +5811,8 @@ async function renderUsers(body, subTabs=''){
         <span id="carrier-msg" style="font-size:12px"></span>
       </div>
     </div>
-    <!-- CARRIERS LIST -->
-    <p class="sec-title" style="margin-bottom:.75rem">Transportadores cadastrados</p>
-    <div class="tscroll" style="margin-bottom:2rem">
-      <table class="table" style="min-width:360px">
-        <thead><tr><th style="width:85%">TRANSPORTADOR</th><th style="width:15%">AÇÕES</th></tr></thead>
-        <tbody>${carrierRows||'<tr><td colspan="2" style="color:var(--muted);font-size:13px">Nenhum transportador</td></tr>'}</tbody>
-      </table>
-    </div>
+    <!-- CARRIERS LIST (com telefone, 07/12/2026) -->
+    ${carriersTabela}
     <!-- LOGIN CENTRAL (2026-11-19): pessoas, perfis, senhas e ativar/desativar sao feitos na tela Usuarios do portal -->
     <div class="card" style="margin-bottom:1.5rem;border-color:var(--lime)">
       <p class="reg-heading">👥 Cadastro de pessoas agora é no portal Nexta</p>
@@ -5821,6 +5874,65 @@ Isso não remove as placas já cadastradas.`)) return;
   CARRIERS.splice(idx,1);
   await dbSaveCarriers(CARRIERS);
   showToast(`${name} removido.`);
+  await renderTabBody();
+}
+// ── Telefone da transportadora (07/12/2026) ──
+async function openEditContatoTransp(nome){
+  let atual = '';
+  try { atual = String((await dbGetContatosTransp())?.[nome]?.telefone || ''); }
+  catch(e) { showToast('Não consegui ler o telefone agora. Tente de novo.', false); return; }
+  document.getElementById('edit-contato-modal')?.remove();
+  const modal=document.createElement('div');
+  modal.id='edit-contato-modal';
+  modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem';
+  const valor = atual.split(',').map(t=>t.trim()).filter(Boolean).map(fmtTelefone).join(', ');
+  modal.innerHTML=`
+    <div class="modal-card" style="background:var(--mid);border:1px solid var(--border2);border-radius:var(--radius-lg);padding:2rem;width:100%;max-width:460px">
+      <p style="font-size:15px;font-weight:600;color:var(--lime);margin-bottom:1.25rem">📞 Telefone — ${esc(nome)}</p>
+      <div class="form-field">
+        <label>TELEFONE <span style="font-weight:400;color:var(--muted)">(com DDD — separe vários por vírgula)</span></label>
+        <input id="ec-telefone" type="text" inputmode="tel" value="${attr(valor)}" placeholder="Ex: (19) 99999-0000, (19) 3333-0000">
+      </div>
+      <p id="ec-msg" style="font-size:12px;color:var(--red);min-height:1em;margin-top:.5rem"></p>
+      <div style="display:flex;gap:10px;margin-top:.75rem;justify-content:flex-end;flex-wrap:wrap">
+        <button class="btn btn-outline" onclick="document.getElementById('edit-contato-modal').remove()">Cancelar</button>
+        ${atual?`<button class="btn btn-outline" style="color:var(--red);border-color:var(--red)" onclick="saveContatoTransp('${attr(jsArg(nome))}', true)">🗑 Remover telefone</button>`:''}
+        <button class="btn btn-lime" onclick="saveContatoTransp('${attr(jsArg(nome))}')">💾 Salvar</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  document.getElementById('ec-telefone')?.focus();
+}
+async function saveContatoTransp(nome, remover=false){
+  const msg=document.getElementById('ec-msg');
+  let nums=[];
+  if(!remover){
+    const r=normalizarTelefones(document.getElementById('ec-telefone')?.value);
+    if(r.invalidos.length){ if(msg) msg.textContent=`Número inválido: ${r.invalidos.join(', ')} — use DDD + número (10 ou 11 dígitos).`; return; }
+    nums=r.nums;
+  }
+  else if(!confirm(`Remover o telefone de "${nome}"?`)) return;
+  try {
+    // Lê de novo na hora de gravar: só a linha desta transportadora muda (não apaga o que outra pessoa salvou).
+    const todos = { ...(await dbGetContatosTransp()) };
+    const antes = String(todos[nome]?.telefone || '');
+    const depois = nums.join(',');
+    if(antes===depois){ document.getElementById('edit-contato-modal')?.remove(); showToast('Nada mudou.'); return; }
+    if(depois){
+      const u=USERS_DB[S.user];
+      todos[nome] = { telefone: depois, atualizadoPor: (u&&u.name)||S.user||'', atualizadoEm: new Date().toISOString() };
+    } else {
+      delete todos[nome]; // remover = sai do banco (sem deixar campo vazio)
+    }
+    await setDoc(doc(db, "config", "contatosTransportadoras"), { data: todos });
+    await dbAddAudit('contato_transportadora_update', { carrier: nome, antes, depois });
+    document.getElementById('edit-contato-modal')?.remove();
+    showToast(depois ? `Telefone de ${nome} salvo!` : `Telefone de ${nome} removido.`);
+  } catch(e) {
+    console.error('[saveContatoTransp]', e);
+    if(msg) msg.textContent='Erro ao salvar: '+(e?.code||e?.message||e);
+    return;
+  }
   await renderTabBody();
 }
 async function addUser(){
@@ -6794,7 +6906,7 @@ function _mostrarResumoImportacao({ terminais, clientes, veiculos, erros, arquiv
 // para saber qual usuário está logado (ver dashSalvarAtual / exportarRelatorioRoteirizacao).
 window.importarDadosCadastrais = importarDadosCadastrais;
 window.toggleNotif=toggleNotif; window.clearNotifsAndRender=clearNotifsAndRender;
-window.addPlate=addPlate; window.onTimeChange=onTimeChange; window.togglePlate=togglePlate; window.setRegSubTab=setRegSubTab; window.setReportsSubTab=setReportsSubTab; window.limparFiltroExport=limparFiltroExport; window.setAuditSubTab=setAuditSubTab; window.addOp=addOp; window.deleteOp=deleteOp; window.openEditOp=openEditOp; window.saveEditOp=saveEditOp; window.renderRegisterDrivers=renderRegisterDrivers; window.addDriver=addDriver; window.toggleDriver=toggleDriver; window.deleteDriver=deleteDriver; window.openEditDriver=openEditDriver; window.saveEditDriver=saveEditDriver; window.populateDriverSelects=populateDriverSelects; window.delPlate=delPlate; window.openEditModal=openEditModal; window.saveEdit=saveEdit; window.refreshEditDriverOpts=refreshEditDriverOpts; window.renderUsers=renderUsers; window.adminUnlock=adminUnlock; window.adminUnlockPlate=adminUnlockPlate; window.renderArchives=renderArchives; window.manualGenArchive=manualGenArchive; window.regenArchive=regenArchive; window.downloadArchive=downloadArchive; window.downloadArchiveCsv=downloadArchiveCsv; window.addCarrier=addCarrier; window.deleteCarrier=deleteCarrier; window.addUser=addUser; window.deleteUser=deleteUser; window.openEditUser=openEditUser; window.saveEditUser=saveEditUser; window.toggleCarrierField=toggleCarrierField; window.onEditRoleChange=onEditRoleChange; window.renderOpCheckboxes=renderOpCheckboxes; window.getCheckedOps=getCheckedOps; window.openHelpModal=openHelpModal; window.toggleUserAtivo=toggleUserAtivo; window.abrirCorrecaoHodometro=abrirCorrecaoHodometro; window.salvarCorrecaoHodometro=salvarCorrecaoHodometro; window._corrHodoValidar=_corrHodoValidar; window._corrHodoAplicarRegra=_corrHodoAplicarRegra; window._corrHodoMarcarTodas=_corrHodoMarcarTodas;
+window.addPlate=addPlate; window.onTimeChange=onTimeChange; window.togglePlate=togglePlate; window.setRegSubTab=setRegSubTab; window.setReportsSubTab=setReportsSubTab; window.limparFiltroExport=limparFiltroExport; window.setAuditSubTab=setAuditSubTab; window.addOp=addOp; window.deleteOp=deleteOp; window.openEditOp=openEditOp; window.saveEditOp=saveEditOp; window.renderRegisterDrivers=renderRegisterDrivers; window.addDriver=addDriver; window.toggleDriver=toggleDriver; window.deleteDriver=deleteDriver; window.openEditDriver=openEditDriver; window.saveEditDriver=saveEditDriver; window.populateDriverSelects=populateDriverSelects; window.delPlate=delPlate; window.openEditModal=openEditModal; window.saveEdit=saveEdit; window.refreshEditDriverOpts=refreshEditDriverOpts; window.renderUsers=renderUsers; window.adminUnlock=adminUnlock; window.adminUnlockPlate=adminUnlockPlate; window.renderArchives=renderArchives; window.manualGenArchive=manualGenArchive; window.regenArchive=regenArchive; window.downloadArchive=downloadArchive; window.downloadArchiveCsv=downloadArchiveCsv; window.addCarrier=addCarrier; window.deleteCarrier=deleteCarrier; window.addUser=addUser; window.deleteUser=deleteUser; window.openEditUser=openEditUser; window.saveEditUser=saveEditUser;window.openEditContatoTransp=openEditContatoTransp;window.saveContatoTransp=saveContatoTransp; window.toggleCarrierField=toggleCarrierField; window.onEditRoleChange=onEditRoleChange; window.renderOpCheckboxes=renderOpCheckboxes; window.getCheckedOps=getCheckedOps; window.openHelpModal=openHelpModal; window.toggleUserAtivo=toggleUserAtivo; window.abrirCorrecaoHodometro=abrirCorrecaoHodometro; window.salvarCorrecaoHodometro=salvarCorrecaoHodometro; window._corrHodoValidar=_corrHodoValidar; window._corrHodoAplicarRegra=_corrHodoAplicarRegra; window._corrHodoMarcarTodas=_corrHodoMarcarTodas;
 window.exportDay=exportDay; window.exportWeek=exportWeek; window.exportMonth=exportMonth; window.exportCustom=exportCustom; window.validateCustomDates=validateCustomDates; window.exportPdf=exportPdf;
 window.renderTabBody=renderTabBody; window.buildStatusBoardAlert=buildStatusBoardAlert; window._debouncedTodaySearch=_debouncedTodaySearch; window._debouncedHistSearch=_debouncedHistSearch; window.toggleHistoryDay=toggleHistoryDay; window.saveCutoffHour=saveCutoffHour; window.saveMetaDisp=saveMetaDisp; window.saveMetaSla=saveMetaSla; window.S=S; window.renderKpisMensais=renderKpisMensais;
 window.showToast=showToast; window.dateStr=dateStr; window.sincronizarDisponibilidadeVeiculos=sincronizarDisponibilidadeVeiculos; window.USERS_DB=USERS_DB; window.dbGetPlates=dbGetPlates; window.dbGetStatus=dbGetStatus;
