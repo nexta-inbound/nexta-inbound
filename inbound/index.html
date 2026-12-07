@@ -944,6 +944,7 @@
   }
   .alert-info { background: var(--accent-dim); border-color: rgba(141,200,48,0.32); color: #B6EA55; }
   .alert-warn { background: var(--accent2-dim); border-color: rgba(249,115,22,0.34); color: #FFAE6A; }
+  .alert-danger { background: var(--danger-dim); border-color: rgba(255,107,95,0.38); color: var(--danger); }
 
   .filter-row { display: flex; gap: 10px; align-items: center; }
   .filter-select {
@@ -1187,6 +1188,14 @@
   }
   .chip.active { background: var(--accent-dim); color: var(--accent); border-color: var(--accent); }
   .chip-sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 2px; }
+  .chip.chip-indisponivel { opacity: 0.5; cursor: help; }
+  /* Gerir Viagens: título e botões na 1ª linha; a 2ª linha inteira é dos chips — status (+ Cadastro SAP)
+     à esquerda e agendamento sempre juntos à direita. Sem espaço, o bloco de agendamento desce inteiro. */
+  .toolbar-viagens { flex-wrap: wrap; row-gap: 10px; }
+  .toolbar-viagens .table-title { margin-right: auto; }
+  #filterChips { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 18px; }
+  #filterChips .chip-group-status { flex: 1 1 420px; min-width: 0; }
+  #filterChips .chip-group-agend { flex: 0 1 auto; margin-left: auto; justify-content: flex-end; }
   .chip-agend { background: rgba(124,58,237,0.14); color: #B79AF0; border-color: rgba(124,58,237,0.5); }
   .chip-agend.active { background: rgba(124,58,237,0.38); color: #F2EBFF; border-color: var(--pet-purple); }
   tr.row-selected td { background: rgba(141,200,48,0.12); }
@@ -1519,8 +1528,11 @@
   body.transportador-mode #campo-programador,
   body.transportador-mode #campo-compra-pedagio,
   body.transportador-mode #btnMinhaAssinatura,
-  body.transportador-mode #chipSepAgend,
+  body.transportador-mode #chipsAgend,
   body.transportador-mode .chip-agend,
+  body.transportador-mode #chipSepCadastroSap,
+  body.transportador-mode #chipCadastroSap,
+  body.transportador-mode #m-cadastroSap,
   body.transportador-mode .col-data-desejada,
   body.transportador-mode .col-pedido-mis,
   body.transportador-mode .col-agendamento,
@@ -2573,6 +2585,11 @@
     // inteiro na abertura e a cada mudança.
     lerCadastroHerrlogPlacas: () => lerComEtag('cadastroHerrlogPlacas', (valor) => valor || {}),
     lerCadastroHerrlogClientes: () => lerComEtag('cadastroHerrlogClientes', (valor) => valor || {}),
+    // Cadastro do SAP TM (conjuntos e vencimento das qualificações), gravado pelo extracao_portal_pedidos.py
+    // (datalake Argenta) a cada ~30 min: mesma leitura com ETag; a regra do banco só libera a equipe interna.
+    lerCadastroSapConjuntos: () => lerComEtag('cadastroSapConjuntos', (valor) => valor || []),
+    lerCadastroSapQualificacoes: () => lerComEtag('cadastroSapQualificacoes', (valor) => valor || {}),
+    lerCadastroSapMeta: () => lerComEtag('cadastroSapMeta', (valor) => valor || null),
     carregarUsuarios: async () => {
       const snap = await get(ref(db, 'usuarios'));
       return snap.exists() ? snap.val() : null;
@@ -3314,10 +3331,12 @@
     </div>
 
     <div class="table-wrap">
-      <div class="table-toolbar">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <span class="table-title">Programação de Viagens</span>
-          <div class="chip-group" id="filterChips">
+      <div class="table-toolbar toolbar-viagens">
+        <span class="table-title">Programação de Viagens</span>
+        <button class="btn btn-secondary btn-sm" id="btnReprocessarJanela" onclick="reprocessarJanelaCarregamentoRetroativo()" title="Reavalia a Data de Carregamento das viagens elegíveis contra a Janela de Carregamento (recuando quando necessário) e recalcula a Descarga via leadtime — inclusive viagens que ficaram sem leadtime cadastrado e cuja rota acabou de ser cadastrada. Não mexe em Agendado/Usina de Fila nem em viagens já em Placa Enviada/Em Andamento/Viagem Finalizada.">🔄 Reprocessar Janela de Carga / Descarga</button>
+        <button class="btn btn-secondary btn-sm" id="btnNovoFreteRetorno" onclick="abrirModalFreteRetorno(null)" title="Registrar um deslocamento vazio de frota dedicada voltando a um fornecedor, sem partir de uma viagem específica">↩ Novo Frete Retorno</button>
+          <div id="filterChips">
+            <div class="chip-group chip-group-status">
             <div class="chip active" id="chipTodos" data-status="todos" onclick="filterViagens('todos')" title="Limpa a seleção de status">Todos</div>
             <div class="chip" id="chipBacklog" data-status="Backlog" onclick="filterViagens('Backlog')" title="Clique para somar/remover este status à seleção">Sem Programação</div>
             <div class="chip" id="chipOfertado" data-status="Ofertado" onclick="filterViagens('Ofertado')" title="Clique para somar/remover este status à seleção">Ofertadas</div>
@@ -3329,17 +3348,19 @@
             <div class="chip" data-status="Viagem Finalizada" onclick="filterViagens('Viagem Finalizada')" title="Clique para somar/remover este status à seleção">Finalizadas</div>
             <div class="chip" id="chipCif" data-status="CIF" onclick="filterViagens('CIF')" title="Clique para somar/remover este status à seleção">CIF</div>
             <div class="chip" id="chipCancelado" data-status="Cancelado" onclick="filterViagens('Cancelado')" title="Clique para somar/remover este status à seleção">Canceladas</div>
-            <span class="chip-sep" id="chipSepAgend"></span>
+            <span class="chip-sep" id="chipSepCadastroSap" style="display:none"></span>
+            <div class="chip" id="chipCadastroSap" style="display:none" onclick="filtrarAlertaCadastroSap()"
+              title="Só as viagens cujo conjunto (cavalo + carreta 1 + carreta 2) não tem cadastro no SAP, está em outra ordem no SAP ou tem qualificação vencida até a descarga — sem isso a descarga trava em T4. Combina com os demais filtros.">⚠ Cadastro SAP <span id="chipCadastroSapQtd"></span></div>
+            </div>
+            <div class="chip-group chip-group-agend" id="chipsAgend">
             <div class="chip chip-agend" data-agend="Não Agendado" onclick="filterAgendamento('Não Agendado')" title="Filtro de Agendamento — clique para somar/remover">Não Agendado</div>
             <div class="chip chip-agend" data-agend="Usina de Fila" onclick="filterAgendamento('Usina de Fila')" title="Filtro de Agendamento — clique para somar/remover">Usina de Fila</div>
             <div class="chip chip-agend" data-agend="Segurando Grade" onclick="filterAgendamento('Segurando Grade')" title="Filtro de Agendamento — clique para somar/remover">Segurando Grade</div>
             <div class="chip chip-agend" data-agend="Sem Saldo" onclick="filterAgendamento('Sem Saldo')" title="Filtro de Agendamento — clique para somar/remover">Sem Saldo</div>
             <div class="chip chip-agend" data-agend="Sem Grades" onclick="filterAgendamento('Sem Grades')" title="Filtro de Agendamento — clique para somar/remover">Sem Grades</div>
             <div class="chip chip-agend" data-agend="Agendado" onclick="filterAgendamento('Agendado')" title="Filtro de Agendamento — clique para somar/remover">Agendado</div>
+            </div>
           </div>
-        </div>
-        <button class="btn btn-secondary btn-sm" id="btnReprocessarJanela" onclick="reprocessarJanelaCarregamentoRetroativo()" title="Reavalia a Data de Carregamento das viagens elegíveis contra a Janela de Carregamento (recuando quando necessário) e recalcula a Descarga via leadtime — inclusive viagens que ficaram sem leadtime cadastrado e cuja rota acabou de ser cadastrada. Não mexe em Agendado/Usina de Fila nem em viagens já em Placa Enviada/Em Andamento/Viagem Finalizada.">🔄 Reprocessar Janela de Carga / Descarga</button>
-        <button class="btn btn-secondary btn-sm" id="btnNovoFreteRetorno" onclick="abrirModalFreteRetorno(null)" title="Registrar um deslocamento vazio de frota dedicada voltando a um fornecedor, sem partir de uma viagem específica">↩ Novo Frete Retorno</button>
       </div>
       <div class="filter-bar">
         <div class="filter-row">
@@ -4716,19 +4737,21 @@
       <div class="modal-field">
         <div class="modal-label">Placa do Cavalo</div>
         <input type="text" class="config-input" id="m-placa" placeholder="ABC1D23" maxlength="8"
-          oninput="this.value = this.value.toUpperCase(); verificarPlacaDuplicadaModal()">
+          oninput="this.value = this.value.toUpperCase(); verificarPlacaDuplicadaModal(); atualizarAvisoCadastroSapModal()">
       </div>
       <div class="modal-field">
         <div class="modal-label">Placa Carreta 1</div>
         <input type="text" class="config-input" id="m-placaCarreta1" placeholder="ABC1D23" maxlength="8"
-          oninput="this.value = this.value.toUpperCase()">
+          oninput="this.value = this.value.toUpperCase(); atualizarAvisoCadastroSapModal()">
       </div>
       <div class="modal-field">
         <div class="modal-label">Placa Carreta 2</div>
         <input type="text" class="config-input" id="m-placaCarreta2" placeholder="ABC1D23" maxlength="8"
-          oninput="this.value = this.value.toUpperCase()">
+          oninput="this.value = this.value.toUpperCase(); atualizarAvisoCadastroSapModal()">
       </div>
     </div>
+    <!-- Conjunto digitado x cadastro do SAP TM (ver situacaoCadastroSap); só equipe interna -->
+    <div class="alert" id="m-cadastroSap" style="display:none;margin:-4px 0 12px;font-size:12px;line-height:1.45"></div>
 
     <div class="modal-row" style="grid-template-columns:1.3fr 1fr 1.4fr">
       <div class="modal-field">
@@ -7223,6 +7246,9 @@ let cadastroHerrlogCarregado = false; // evita acusar "sem cadastro" antes do pr
 let cadastroHerrlogClientes = {}; // { [codigoExterno]: true } — fornecedores/bases com cadastro ativo na Herrlog (tabela Cliente do datalake)
 let cadastroHerrlogClientesCarregado = false; // evita acusar "sem cadastro" antes do primeiro retorno do Firebase
 let assinaturasProgramadores = []; // [{ nome, assinatura }] — ver conferirCadastrosLeves
+let cadastroSap = null; // cadastro do SAP TM montado por montarCadastroSap; null = ainda não carregado (nada é acusado)
+let estadoCadastroSap = 'carregando'; // 'carregando' | 'indisponivel' (leitura recusada ou robô sem publicar) | 'ok'
+let filtroAlertaCadastroSap = false; // chip "⚠ Cadastro SAP" do Gerir Viagens
 let _cadastrosLevesConferidosEm = 0; // última conferência dos cadastros Herrlog + assinaturas (ver conferirCadastrosLeves)
 let _conferindoCadastrosLeves = null;
 let activeFilterMonStatus = new Set(); // filtro de estado (Status Herrlog) na aba Monitoramento — vazio = Todos
@@ -7509,7 +7535,11 @@ function switchTab(i) {
   // também precisa ligar/desligar o "painel de report" se o sub-modo já estava em 'frota').
   aplicarClasseFrotaAtiva();
   if (i === 0) { garantirSemanaCarregada(); renderPainelCadenciado(); }
-  if (i === 1) renderViagensTable();
+  if (i === 1) {
+    // Cadastro do SAP (selos de conjunto/qualificação): confere de novo ao abrir a aba (304 sem mudança)
+    if (Date.now() - _cadastrosLevesConferidosEm > 60000) conferirCadastrosLeves();
+    renderViagensTable();
+  }
   if (i === 2) {
     // Badges de cadastro Herrlog: confere de novo ao abrir a aba (304 sem mudança — ver conferirCadastrosLeves)
     if (Date.now() - _cadastrosLevesConferidosEm > 60000) conferirCadastrosLeves();
@@ -8855,6 +8885,8 @@ function sincronizarChipsStatus() {
     if (c.dataset.status !== undefined) {
       const st = c.dataset.status;
       c.classList.toggle('active', st === 'todos' ? activeFilter.size === 0 : activeFilter.has(st));
+    } else if (c.id === 'chipCadastroSap') {
+      c.classList.toggle('active', filtroAlertaCadastroSap);
     } else if (c.dataset.agend !== undefined) {
       c.classList.toggle('active', activeAgendamento.has(c.dataset.agend));
     }
@@ -8896,6 +8928,7 @@ function estadoFiltrosViagem() {
     regionais: new Set(msVRegional?.getSelected() || []),
     programadores: new Set(msVProgramador?.getSelected() || []),
     indicadorTest: activeIndicador ? testeIndicador(activeIndicador) : null,
+    alertaSap: filtroAlertaCadastroSap && !!cadastroSap && !isTransportador(),
   };
 }
 
@@ -8909,6 +8942,7 @@ function passaFiltrosViagem(v, f, ignorar = '') {
   if (isTransportador() && ['Ofertado', 'Aceito'].includes(v.status)) return false;
   if (ignorar !== 'status' && activeFilter.size && !activeFilter.has(v.status)) return false;
   if (activeAgendamento.size && !activeAgendamento.has(v.statusAgendamento || 'Não Agendado')) return false;
+  if (f.alertaSap && !temAlertaCadastroSap(situacaoCadastroSapViagem(v))) return false;
   if (ignorar !== 'indicador' && f.indicadorTest && !f.indicadorTest(v)) return false;
   if (ignorar !== 'produto' && f.produtos.size && !f.produtos.has(v.produto)) return false;
   if (ignorar !== 'programador' && f.programadores.size && !f.programadores.has(valorProgramadorFiltro(v))) return false;
@@ -9330,6 +9364,7 @@ function renderViagensTable() {
   currentFilteredIdxs = filtered.map(v => idxPorViagem.get(v));
   updateKPIs(paraKpis);
   updatePipeline(paraPipeline);
+  atualizarChipCadastroSap(filtered); // com o chip ligado, filtered já são só os alertas: a contagem é a mesma
   const tbody = document.getElementById('viagensBody');
   // Só a página atual vira HTML (ver paginar).
   const { visiveis } = paginar('viagens', filtered,
@@ -15034,6 +15069,7 @@ function aplicarVeiculoDedicadoSelecionado(veiculoId) {
   // vazio sozinho se esse CNPJ não pertencer ao transportador do veículo selecionado.
   popularSelectCnpjsTransportador('m-transportador-cnpj', vd.transportador || '', document.getElementById('m-transportador-cnpj').value);
   verificarPlacaDuplicadaModal();
+  atualizarAvisoCadastroSapModal();
 }
 
 // ── MODAL FRETE RETORNO (deslocamento vazio Base → Fornecedor) ──
@@ -15379,6 +15415,7 @@ function filterViagens(f) {
   if (f === 'todos') {
     activeFilter.clear();
     activeAgendamento.clear();
+    filtroAlertaCadastroSap = false;
   } else if (activeFilter.has(f)) {
     activeFilter.delete(f);
   } else {
@@ -15530,6 +15567,7 @@ function openModal(idx) {
   document.getElementById('modalOverlay').classList.add('open');
   document.getElementById('alertaProgramacaoBanner').style.display = v.alertaProgramacao ? '' : 'none';
   verificarPlacaDuplicadaModal();
+  atualizarAvisoCadastroSapModal();
   renderHistoricoOferta(v);
   renderHistoricoProgramacao(v);
   ajustarModalParaTipoUsuario(v);
@@ -16323,13 +16361,13 @@ function renderPlacaCelula(v, realIdx) {
   const transportador = isTransportador();
   if (v.status === 'Frota Dedicada' && !transportador) {
     return (v.placa ? `<span style="font-family:var(--font-cond)">${esc(v.placa)}</span>` : '<span style="color:var(--text-muted)">—</span>')
-      + badgePlacaConflitante(v);
+      + badgePlacaConflitante(v) + badgeCadastroSap(v);
   }
   return `<input class="placa-input" style="width:100%;max-width:96px;font-size:11px" value="${esc(v.placa||'')}" placeholder="AAA0A000"
       onblur="salvarPlacaInline(${realIdx}, this.value)"
       onkeydown="if(event.key==='Enter')this.blur()"
       ${(transportador && !['Aceito','Placa Enviada'].includes(v.status)) || pedagioComprado(v) || viagemCancelada(v) ? 'disabled' : ''}
-      maxlength="8">${badgePlacaConflitante(v)}`;
+      maxlength="8">${badgePlacaConflitante(v)}${badgeCadastroSap(v)}`;
 }
 
 // Ciclo real da viagem na Herrlog (T1 Programado/Em deslocamento p/ Origem, T2 Espera/Na
@@ -17368,6 +17406,201 @@ function renderBadgeCadastroCliente(codigo) {
     return `<span class="badge badge-success" title="Código ${esc(chave)} cadastrado na Herrlog">✅ Cadastrado</span>`;
   }
   return `<span class="badge" style="color:var(--danger);background:var(--danger-dim)" title="Código ${esc(chave)} sem cadastro ativo na Herrlog — cadastre antes de importar, ou a viagem pode não ser reconhecida.">⚠ Sem cadastro</span>`;
+}
+
+// ── CADASTRO DO SAP TM (conjunto + qualificações) ──
+// Pedido de 07/12/2026: o caminhão chegava em T4 para descarregar e só lá se descobria que o conjunto não
+// tinha cadastro no SAP (ou tinha qualificação vencida), travando a descarga. O extracao_portal_pedidos.py
+// (datalake Argenta) grava a cada ~30 min, a partir do mesmo cadastro que vai para o portal de agendamento:
+//   cadastroSapConjuntos     — ["CAVALO+CARRETA1+CARRETA2", ...] na ordem do SAP, placas na forma Mercosul
+//   cadastroSapQualificacoes — { tipos: [nome], placas: { PLACA: "<índice do tipo>:<AAAA-MM-DD>,..." } }
+//   cadastroSapMeta          — { sincronizadoEm } (horário da carga: sinal de que o robô publicou e de que mudou)
+// A conferência é aqui no navegador, contra o cadastro inteiro: placa digitada agora já é acusada na hora. O
+// que depende do robô é o alerta sumir depois que o SAP for corrigido (datalake → robô XX:20/XX:50 →
+// releitura a cada 10 min). Mesma regra do agendamento: o conjunto só vale com as placas na ordem do SAP, e a
+// qualificação vale até o fim do dia do vencimento (referência: a descarga programada; já passada = hoje).
+const STATUS_SEM_CONFERENCIA_SAP = ['Viagem Finalizada', 'Cancelado', 'Recusado'];
+let _situacoesSap = new Map(); // memo de situacaoCadastroSap, zerado quando o cadastro muda
+let _assinaturaCadastroSap = '';
+
+// Placa antiga (ABC1234) e Mercosul (ABC1C34) são o mesmo veículo: o 5º caractere vira letra (0 = A … 9 = J)
+function placaSap(valor) {
+  const p = String(valor || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return /^[A-Z]{3}[0-9]{4}$/.test(p) ? p.slice(0, 4) + 'ABCDEFGHIJ'[p[4]] + p.slice(5) : p;
+}
+
+function montarCadastroSap(conjuntos, qualificacoes, meta) {
+  const lista = Array.isArray(conjuntos) ? conjuntos : Object.values(conjuntos || {});
+  const ordens = new Set(), porChave = new Map(), porPlaca = new Map();
+  const juntar = (mapa, chave, valor) => { if (!mapa.has(chave)) mapa.set(chave, []); mapa.get(chave).push(valor); };
+  lista.forEach(conjunto => {
+    if (typeof conjunto !== 'string' || !conjunto) return;
+    ordens.add(conjunto);
+    const placas = conjunto.split('+');
+    juntar(porChave, [...placas].sort().join('+'), conjunto);
+    placas.forEach(p => juntar(porPlaca, p, conjunto));
+  });
+  // Sem conjuntos (robô ainda não publicou) não há com o que comparar: não acusa nada
+  if (!ordens.size || !meta?.sincronizadoEm) return null;
+  const tipos = Array.isArray(qualificacoes?.tipos) ? qualificacoes.tipos : Object.values(qualificacoes?.tipos || {});
+  return { ordens, porChave, porPlaca, tipos, qualificacoes: qualificacoes?.placas || {}, sincronizadoEm: meta.sincronizadoEm };
+}
+
+function qualificacoesSapDaPlaca(placa) {
+  const texto = cadastroSap?.qualificacoes?.[placa];
+  if (!texto) return [];
+  return String(texto).split(',').map(item => {
+    const [indice, fim] = item.split(':');
+    return { nome: cadastroSap.tipos[Number(indice)] || 'Qualificação', fim: fim || '' };
+  }).filter(q => /^\d{4}-\d{2}-\d{2}$/.test(q.fim));
+}
+
+// Conjunto digitado (cavalo, carreta 1, carreta 2) contra o SAP:
+// { estado: 'ok' | 'ordem' | 'sem_cadastro', placas, ordensSap, placasComCadastro, outrosConjuntos, vencidas, referencia, hoje }
+// null = nada a conferir (sem placa) ou cadastro ainda não carregado.
+function situacaoCadastroSap(placasDigitadas, dataDescargaDmy) {
+  if (!cadastroSap) return null;
+  const placas = placasDigitadas.map(placaSap).filter(Boolean);
+  if (!placas.length) return null;
+  const hoje = isoHojeReal();
+  const descarga = dataDmyParaIso(dataDescargaDmy);
+  const referencia = /^\d{4}-\d{2}-\d{2}$/.test(descarga) && descarga > hoje ? descarga : hoje;
+  const alvo = placas.join('+');
+  const memo = alvo + '|' + referencia + '|' + hoje;
+  if (_situacoesSap.has(memo)) return _situacoesSap.get(memo);
+  let estado = 'ok', ordensSap = [], placasComCadastro = [], outrosConjuntos = 0;
+  if (!cadastroSap.ordens.has(alvo)) {
+    ordensSap = cadastroSap.porChave.get([...placas].sort().join('+')) || [];
+    estado = ordensSap.length ? 'ordem' : 'sem_cadastro';
+    // Ajuda a achar o engano: quais placas o SAP conhece (em outro conjunto) e em quantos conjuntos estão
+    if (!ordensSap.length) {
+      placasComCadastro = [...new Set(placas.filter(p => cadastroSap.porPlaca.has(p)))];
+      // Conta recursos, não ordens: o mesmo conjunto com duas ordens no SAP (outrosIds) é um conjunto só
+      outrosConjuntos = new Set(placasComCadastro.flatMap(p => cadastroSap.porPlaca.get(p))
+        .map(c => c.split('+').sort().join('+'))).size;
+    }
+  }
+  const vencidas = placas.flatMap(placa => qualificacoesSapDaPlaca(placa)
+    .filter(q => q.fim < referencia).map(q => ({ placa, ...q })));
+  const situacao = { estado, placas, ordensSap, placasComCadastro, outrosConjuntos, vencidas, referencia, hoje };
+  _situacoesSap.set(memo, situacao);
+  return situacao;
+}
+
+function temAlertaCadastroSap(s) {
+  return !!s && (s.estado !== 'ok' || s.vencidas.length > 0);
+}
+
+function situacaoCadastroSapViagem(v) {
+  if (isTransportador() || STATUS_SEM_CONFERENCIA_SAP.includes(v.status)) return null;
+  return situacaoCadastroSap([v.placa, v.placaCarreta1, v.placaCarreta2], v.dtDescProg || v.dtDesc);
+}
+
+function textoCadastroSap(s) {
+  const conj = c => c.split('+').join(' + ');
+  const dataBR = iso => iso.split('-').reverse().join('/');
+  const listaPt = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1] : l.join('');
+  const partes = [];
+  if (s.estado === 'sem_cadastro') {
+    const comCadastro = s.placasComCadastro, uma = comCadastro.length === 1;
+    const onde = s.outrosConjuntos > 1 ? 'outros conjuntos' : 'outro conjunto';
+    let detalhe;
+    if (!comCadastro.length) {
+      detalhe = s.placas.length === 1 ? `A placa ${s.placas[0]} não possui cadastro.` : 'Nenhuma das placas possui cadastro.';
+    } else {
+      const quem = uma ? `a placa ${comCadastro[0]} possui` : `as placas ${listaPt(comCadastro)} possuem`;
+      detalhe = comCadastro.length < s.placas.length
+        ? `Somente ${quem} cadastro, porém em ${onde}.`
+        : `${quem[0].toUpperCase()}${quem.slice(1)} cadastro, porém em ${onde}.`;
+    }
+    partes.push(`Conjunto ${conj(s.placas.join('+'))} sem cadastro no SAP TM. ${detalhe}`);
+  } else if (s.estado === 'ordem') {
+    partes.push(`No SAP o conjunto está em outra ordem: ${s.ordensSap.map(conj).join(' ou ')} (cavalo, carreta 1, carreta 2). Ajuste as placas na viagem ou o cadastro no SAP.`);
+  }
+  if (s.vencidas.length) {
+    partes.push('Qualificação: ' + s.vencidas.map(q => q.fim < s.hoje
+      ? `${q.placa} — ${q.nome} vencida em ${dataBR(q.fim)}`
+      : `${q.placa} — ${q.nome} vence em ${dataBR(q.fim)}, antes da descarga (${dataBR(s.referencia)})`).join('; ') + '.');
+  }
+  return partes.join(' ');
+}
+
+// Selo na célula da placa do Gerir Viagens: só quando há alerta, para não poluir a coluna
+function badgeCadastroSap(v) {
+  const s = situacaoCadastroSapViagem(v);
+  if (!temAlertaCadastroSap(s)) return '';
+  const rotulo = s.estado === 'sem_cadastro' ? '⚠ Sem cadastro SAP' : s.estado === 'ordem' ? '⚠ Ordem ≠ SAP' : '⚠ Qualif. vencida';
+  return `<br><span class="badge badge-danger" style="margin-top:3px;font-size:9px;padding:2px 7px;display:block;width:100%;max-width:96px;white-space:normal;line-height:1.3;cursor:help"
+      title="${esc(textoCadastroSap(s))}">${rotulo}</span>`;
+}
+
+// Aviso no modal da viagem, refeito a cada tecla nas placas
+function atualizarAvisoCadastroSapModal() {
+  const aviso = document.getElementById('m-cadastroSap');
+  if (!aviso) return;
+  const v = editingIdx !== null ? viagensAtivo()[editingIdx] : null;
+  const status = document.getElementById('m-status')?.value || v?.status || '';
+  const s = isTransportador() || STATUS_SEM_CONFERENCIA_SAP.includes(status) ? null : situacaoCadastroSap(
+    ['m-placa', 'm-placaCarreta1', 'm-placaCarreta2'].map(id => document.getElementById(id)?.value || ''),
+    v ? (v.dtDescProg || v.dtDesc) : '');
+  if (!s) { aviso.style.display = 'none'; return; }
+  const alerta = temAlertaCadastroSap(s);
+  aviso.className = 'alert ' + (alerta ? 'alert-danger' : 'alert-info');
+  aviso.textContent = (alerta
+    ? '⚠ ' + textoCadastroSap(s)
+    : `✅ Conjunto ${s.placas.join(' + ')} cadastrado no SAP TM, sem qualificação vencida até a descarga.`);
+  aviso.style.display = '';
+}
+
+function motivoCadastroSapIndisponivel() {
+  return estadoCadastroSap === 'carregando'
+    ? 'Carregando o cadastro do SAP…'
+    : 'Cadastro do SAP indisponível: o banco recusou a leitura (regra dos nós cadastroSap* não publicada) ou o robô '
+      + 'extracao_portal_pedidos.py ainda não publicou. Enquanto isso, nenhum conjunto está sendo conferido.';
+}
+
+function filtrarAlertaCadastroSap() {
+  if (!cadastroSap) { alert(motivoCadastroSapIndisponivel()); return; }
+  filtroAlertaCadastroSap = !filtroAlertaCadastroSap;
+  sincronizarChipsStatus();
+  renderViagensTable();
+}
+
+// Chip "⚠ Cadastro SAP": sempre visível para a equipe interna. Sem o cadastro carregado fica apagado, com "(—)"
+// e o motivo no título — para ninguém achar que está tudo certo quando nada está sendo conferido. A contagem
+// respeita os demais filtros da tabela.
+function atualizarChipCadastroSap(lista) {
+  const chip = document.getElementById('chipCadastroSap');
+  if (!chip) return;
+  const visivel = !isTransportador();
+  chip.style.display = visivel ? '' : 'none';
+  document.getElementById('chipSepCadastroSap').style.display = visivel ? '' : 'none';
+  if (!visivel) return;
+  if (chip.dataset.titulo === undefined) chip.dataset.titulo = chip.title;
+  const pronto = !!cadastroSap;
+  chip.classList.toggle('chip-indisponivel', !pronto);
+  chip.title = pronto ? chip.dataset.titulo : motivoCadastroSapIndisponivel();
+  const qtd = pronto ? lista.filter(v => temAlertaCadastroSap(situacaoCadastroSapViagem(v))).length : null;
+  document.getElementById('chipCadastroSapQtd').textContent =
+    pronto ? `(${qtd})` : estadoCadastroSap === 'carregando' ? '(…)' : '(—)';
+}
+
+// Lê os três nós com ETag (sem mudança = 304, sem corpo) e remonta o cadastro só quando a carga mudou.
+// true = mudou (os selos precisam ser redesenhados).
+async function carregarCadastroSap() {
+  const [conjuntos, qualificacoes, meta] = await Promise.all([
+    window._fb.lerCadastroSapConjuntos(),
+    window._fb.lerCadastroSapQualificacoes(),
+    window._fb.lerCadastroSapMeta(),
+  ]);
+  const totalConjuntos = Array.isArray(conjuntos) ? conjuntos.length : Object.keys(conjuntos || {}).length;
+  const assinatura = [meta?.sincronizadoEm || '', totalConjuntos, Object.keys(qualificacoes?.placas || {}).length].join('|');
+  if (assinatura === _assinaturaCadastroSap) return false;
+  _assinaturaCadastroSap = assinatura;
+  cadastroSap = montarCadastroSap(conjuntos, qualificacoes, meta);
+  estadoCadastroSap = cadastroSap ? 'ok' : 'indisponivel';
+  _situacoesSap = new Map();
+  return true;
 }
 
 // ── MONITORAMENTO (aderência ETA Real x Data Desejada / Data Programação) ──
@@ -20744,6 +20977,8 @@ function listaParaMapa(dados) {
 // módulo) na abertura, ao abrir a aba Exportar e a cada REVALIDAR_CADASTROS_LEVES_MS com a página
 // visível — sem mudança o servidor responde 304, sem corpo. O extrator Herrlog atualiza os cadastros
 // a cada ~30 min; assinatura nova de outra pessoa aparece em até 10 min (a de quem sobe, na hora).
+// Desde 07/12/2026 também o cadastro do SAP TM (cadastroSap*, ~600 KB, só equipe interna com o Gerir
+// Viagens — ver carregarCadastroSap), relido também ao abrir o Gerir Viagens.
 const REVALIDAR_CADASTROS_LEVES_MS = 10 * 60 * 1000;
 function conferirCadastrosLeves() {
   if (!window._fb?.lerCadastroHerrlogPlacas) return Promise.resolve();
@@ -20761,6 +20996,21 @@ function conferirCadastrosLeves() {
     window._fb.lerAssinaturasProgramadores().then(dados => {
       assinaturasProgramadores = Array.isArray(dados) ? dados : Object.values(dados || {});
     }),
+    // Cadastro do SAP TM: só a equipe interna que usa o Gerir Viagens (a regra do banco barra o transportador)
+    !isTransportador() && podeVerAba(1) && window._fb.lerCadastroSapConjuntos
+      ? carregarCadastroSap().then(mudou => {
+        if (!mudou) return;
+        if (activeTab === 1) renderViagensTable();
+        if (document.getElementById('modalOverlay')?.classList.contains('open')) atualizarAvisoCadastroSapModal();
+      }, erro => {
+        // Leitura recusada: mantém o cadastro que já tinha; sem nenhum, o chip passa de "(…)" para "(—)"
+        if (!cadastroSap && estadoCadastroSap !== 'indisponivel') {
+          estadoCadastroSap = 'indisponivel';
+          if (activeTab === 1) renderViagensTable();
+        }
+        throw erro;
+      })
+      : Promise.resolve(),
   ]).then(resultados => {
     resultados.filter(r => r.status === 'rejected').forEach(r => console.warn('Cadastro não lido:', r.reason));
     if (activeTab === 2) renderExport();
