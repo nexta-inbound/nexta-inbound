@@ -1468,6 +1468,14 @@ function renderAditivosFim(folha) {
     </div>`).join('');
 }
 
+// Vias de cada DANFE na impressão do quiosque. As vias saem em sequência (DANFE, DANFE) antes dos laudos e do boleto
+// da nota; os demais documentos saem uma vez.
+const COPIAS_DANFE = 2;
+function copiasDoDocumento(documento) {
+  const copias = Number(documento?.copias);
+  return Number.isInteger(copias) && copias >= 1 && copias <= 5 ? copias : 1;
+}
+
 // Ordem de impressão: ordem de carregamento, amostragem, retirada de aditivos e cada DANFE seguido dos laudos dos produtos dele
 function documentosParaImpressao(documentos, laudos = null, folhaAditivos = null) {
   const danfes = Array.isArray(documentos?.notasFiscaisPdf) ? documentos.notasFiscaisPdf : [];
@@ -1478,7 +1486,7 @@ function documentosParaImpressao(documentos, laudos = null, folhaAditivos = null
     documentos?.formularioAmostragem,
     folhaAditivos,
     ...danfes.flatMap((danfe) => [
-      danfe,
+      danfe ? { ...danfe, copias: COPIAS_DANFE } : danfe,
       ...(laudos?.porNota.get(danfe?.storagePath) || []),
       ...boletos.filter((boleto) => String(boleto?.notaFiscal || '') === String(danfe?.notaFiscal || '')),
     ]),
@@ -1544,7 +1552,8 @@ function carregarPdfLib() {
 // Acrescenta as páginas de `origem` em folhas A4 no fim de `destino`: página em pé vai para A4 em pé e deitada para A4
 // deitado; respeita a rotação (/Rotate) e não amplia o que já cabe. As folhas só entram depois de todas as páginas
 // embutidas: se uma falhar, o documento inteiro fica de fora (e vai separado), sem deixar meio documento no PDF.
-async function acrescentarEmA4(destino, origem, degrees) {
+// Com copias > 1 o documento inteiro se repete em seguida (1, 2, 1, 2), reaproveitando as páginas já embutidas.
+async function acrescentarEmA4(destino, origem, degrees, copias = 1) {
   const folhas = [];
   for (const pagina of origem.getPages()) {
     const caixa = pagina.getCropBox();
@@ -1570,7 +1579,7 @@ async function acrescentarEmA4(destino, origem, degrees) {
       x: origemDesenho[0], y: origemDesenho[1], width: L, height: A, rotate: degrees(-giro),
     }));
   }
-  folhas.forEach((acrescentar) => acrescentar());
+  for (let via = 0; via < copias; via += 1) folhas.forEach((acrescentar) => acrescentar());
 }
 // Junta os documentos (na ordem da lista) num PDF só, para irem num único trabalho de impressão. O Chrome do quiosque
 // ignora um pedido de impressão que chega enquanto o anterior ainda está sendo preparado, e o primeiro do dia demora
@@ -1584,10 +1593,13 @@ async function juntarParaImpressao(baixados) {
     try {
       const origem = await PDFDocument.load(await item.blob.arrayBuffer(), { ignoreEncryption: true });
       if (origem.isEncrypted) throw new Error('PDF protegido: o pdf-lib não decifra');
+      const copias = copiasDoDocumento(item.documento);
       if (item.documento.emA4) { // a folha de aditivos já nasce em A4 com margem: vai como está
-        for (const pagina of await destino.copyPages(origem, origem.getPageIndices())) destino.addPage(pagina);
+        const paginas = [];
+        for (let via = 0; via < copias; via += 1) paginas.push(...await destino.copyPages(origem, origem.getPageIndices()));
+        paginas.forEach((pagina) => destino.addPage(pagina));
       } else {
-        await acrescentarEmA4(destino, origem, degrees);
+        await acrescentarEmA4(destino, origem, degrees, copias);
       }
       juntados.push(item);
     } catch (e) {
@@ -1727,7 +1739,12 @@ async function imprimirDocumentos(registro, { novamente = false } = {}) {
       const { documento, blob } = avulsos[indice];
       if (avulsos.length > 1) mostrar(`Enviando documento ${indice + 1} de ${avulsos.length} para a impressora…`);
       try {
-        await imprimirPdfNaEstacao(blob, documento.rotulo);
+        // Sem o PDF junto, cada via é um trabalho de impressão, com o mesmo intervalo usado entre os documentos
+        const copias = copiasDoDocumento(documento);
+        for (let via = 1; via <= copias; via += 1) {
+          if (via > 1) await aguardar(ESPACO_ENTRE_AVULSOS_MS);
+          await imprimirPdfNaEstacao(blob, copias > 1 ? `${documento.rotulo || 'documento'} (via ${via})` : documento.rotulo);
+        }
         registrarDocumentoImpresso(protocolo, documento);
         enviados += 1;
       } catch (e) {
