@@ -1047,6 +1047,14 @@ function liberacaoPendenciasRecursoValida(a, recursoId, pendencias) {
     && String(liberacao.recursoId || '') === String(recursoId || '')
     && liberacao.assinatura === assinaturaPendenciasRecurso(pendencias);
 }
+// Qualificações do motorista que não impedem o faturamento no SAP: vencidas, não viram pendência (pedido de
+// 08/12/2026: MOPP). Código do SAP (ZMOPP/MOOP) ou descrição (MOPP). A mesma lista está no portal de agendamento e no
+// runner_faturamento.py: as três precisam bater, senão a assinatura da liberação diverge.
+const QUALIFICACOES_MOTORISTA_SEM_BLOQUEIO = new Set(['MOPP', 'ZMOPP', 'MOOP']);
+function qualificacaoMotoristaSemBloqueio(q) {
+  return [q?.codigo, q?.descricao].some((v) =>
+    QUALIFICACOES_MOTORISTA_SEM_BLOQUEIO.has(String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '')));
+}
 function pendenciasDoMotorista(a, motorista) {
   const pendencias = [];
   const referencia = a?.dataCarregamento || hoje();
@@ -1059,7 +1067,7 @@ function pendenciasDoMotorista(a, motorista) {
   }
   for (const q of motorista?.qualificacoes || []) {
     const fim = String(q?.fimValidade || '').slice(0, 10);
-    if (!fim || fim >= referencia) continue;
+    if (!fim || fim >= referencia || qualificacaoMotoristaSemBloqueio(q)) continue;
     const descricao = q.descricao || q.codigo || 'Qualificação';
     pendencias.push({
       codigo: `qualificacao:${q.codigo || q.descricao || ''}:${fim}`,
@@ -1468,9 +1476,13 @@ function renderAditivosFim(folha) {
     </div>`).join('');
 }
 
-// Vias de cada DANFE na impressão do quiosque. As vias saem em sequência (DANFE, DANFE) antes dos laudos e do boleto
-// da nota; os demais documentos saem uma vez.
+// Vias na impressão do quiosque. As vias de um documento saem em sequência (ordem, ordem; DANFE, DANFE), a da DANFE
+// antes dos laudos e do boleto da nota; os demais documentos saem uma vez.
+const COPIAS_ORDEM_CARREGAMENTO = 1;
 const COPIAS_DANFE = 2;
+function comCopias(documento, copias) {
+  return documento ? { ...documento, copias } : documento;
+}
 function copiasDoDocumento(documento) {
   const copias = Number(documento?.copias);
   return Number.isInteger(copias) && copias >= 1 && copias <= 5 ? copias : 1;
@@ -1482,11 +1494,11 @@ function documentosParaImpressao(documentos, laudos = null, folhaAditivos = null
   const boletos = Array.isArray(documentos?.boletosPdf) ? documentos.boletosPdf : [];
   const notasComDanfe = new Set(danfes.map((danfe) => String(danfe?.notaFiscal || '')));
   return [
-    documentos?.ordemCarregamento,
+    comCopias(documentos?.ordemCarregamento, COPIAS_ORDEM_CARREGAMENTO),
     documentos?.formularioAmostragem,
     folhaAditivos,
     ...danfes.flatMap((danfe) => [
-      danfe ? { ...danfe, copias: COPIAS_DANFE } : danfe,
+      comCopias(danfe, COPIAS_DANFE),
       ...(laudos?.porNota.get(danfe?.storagePath) || []),
       ...boletos.filter((boleto) => String(boleto?.notaFiscal || '') === String(danfe?.notaFiscal || '')),
     ]),
