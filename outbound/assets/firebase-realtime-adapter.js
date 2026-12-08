@@ -22,6 +22,8 @@ const GRAVACAO_SEMANA_TESTES = true;
 // recusar (regras ainda sem o nó) ou der erro, o sistema volta sozinho para a pasta, como antes. Para desligar: false.
 const HISTORICO_NO_BANCO = true;
 // Faixa fixa no topo enquanto durar a semana de testes (pedido da Amanda 24/11/2026): evita lançar algo real aqui.
+// 08/12/2026 (Amanda, véspera da virada): faixa retirada. Só a faixa — as gravações seguem iguais.
+const MOSTRAR_FAIXA_TESTES = false;
 function mostrarFaixaTestes() {
   const pôr = () => {
     if (document.getElementById('faixa-ambiente-testes')) return;
@@ -116,7 +118,7 @@ export function getFirestore(app) {
       }
     })();
   }
-  if (GRAVACAO_SEMANA_TESTES && !homologacao) mostrarFaixaTestes();
+  if (MOSTRAR_FAIXA_TESTES && GRAVACAO_SEMANA_TESTES && !homologacao) mostrarFaixaTestes();
   contexts.set(context, createCompatibilityApi({reader, writer,
     makeId: collection => push(ref(database, COLLECTION_PATHS[collection])).key}));
   return context;
