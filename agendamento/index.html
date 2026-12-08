@@ -3778,10 +3778,18 @@ function liberacaoPendenciasRecursoValida(a, recursoId, pendencias) {
     && String(liberacao.recursoId || '') === String(recursoId || '')
     && liberacao.assinatura === assinaturaPendenciasRecurso(pendencias);
 }
+// Qualificações do motorista que não impedem o faturamento no SAP: vencidas, não ficam amarelas nem bloqueiam o
+// autoatendimento (pedido de 08/12/2026: MOPP). Código do SAP (ZMOPP/MOOP) ou descrição (MOPP). A mesma lista está no
+// quiosque e no runner_faturamento.py: as três precisam bater, senão a assinatura da liberação diverge.
+const QUALIFICACOES_MOTORISTA_SEM_BLOQUEIO = new Set(['MOPP', 'ZMOPP', 'MOOP']);
+function qualificacaoMotoristaSemBloqueio(q) {
+  return [q?.codigo, q?.descricao].some((v) =>
+    QUALIFICACOES_MOTORISTA_SEM_BLOQUEIO.has(String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '')));
+}
 function qualificacoesVencidasDoMotorista(motorista, dataReferencia = hoje()) {
   return (motorista?.qualificacoes || []).filter((q) => {
     const fim = String(q?.fimValidade || '').slice(0, 10);
-    return fim && fim < dataReferencia;
+    return fim && fim < dataReferencia && !qualificacaoMotoristaSemBloqueio(q);
   });
 }
 function pendenciasDoMotorista(a, motorista) {
