@@ -389,7 +389,6 @@ button.resumo-comp:focus-visible { outline: 3px solid var(--accent); outline-off
 .selo.ok { background: var(--success-dim); color: var(--success); }
 .selo.atencao { background: var(--accent2-dim); color: var(--accent2); }
 .resultado .sub { max-width: 600px; margin-left: auto; margin-right: auto; }
-.protocolo-grande { font-family: var(--mono); font-size: 36px; font-weight: 500; margin-top: 10px; }
 .resultado .acoes { justify-content: center; }
 .resultado .acoes .btn-primario { margin-left: 0; }
 .contagem { font-size: 15px; color: var(--text-muted); margin-top: 16px; min-height: 22px; }
@@ -607,46 +606,20 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
     </div>
   </section>
 
-  <!-- Criar agendamento. 3: resumo -->
-  <section class="tela conferencia" id="tela-novo-confirmar">
-    <div class="titulo">Confirme o agendamento</div>
-    <div class="sub">Depois de criado, qualquer correção é feita no guichê.</div>
-    <div class="alerta hidden" id="alerta-novo-confirmar" role="alert"></div>
-    <div class="cartao"><div class="dados" id="novo-dados"></div></div>
-    <div class="cartao" id="novo-confirmar-pedidos"></div>
-    <div class="acoes">
-      <button class="btn btn-secundario" type="button" onclick="mostrarTela('novo-veiculo')">Voltar</button>
-      <button class="btn btn-primario" id="btn-novo-criar" type="button" onclick="criarNovoAgendamento()">Criar agendamento</button>
-    </div>
-  </section>
-
-  <!-- Criar agendamento. 4: protocolo criado; o check-in segue sem digitar de novo -->
-  <section class="tela" id="tela-novo-criado">
-    <div class="resultado">
-      <div class="selo ok"><svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
-      <div class="titulo">Agendamento criado!</div>
-      <div class="protocolo-grande" id="novo-protocolo"></div>
-      <div class="sub">Anote o protocolo e siga para o check-in.</div>
-      <div class="alerta hidden" id="alerta-novo-criado" role="alert"></div>
-      <div class="acoes">
-        <button class="btn btn-secundario" type="button" onclick="reiniciar()">Voltar ao início</button>
-        <button class="btn btn-primario" id="btn-novo-checkin" type="button" onclick="checkinDoNovo()">Fazer o check-in</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- Etapa 2: confere os dados do agendamento -->
+  <!-- Etapa 2: confere os dados do agendamento. Agendamento criado no quiosque chega aqui ainda sem gravar (rascunho):
+       "Está tudo certo" cria e segue para a alocação; "Voltar" leva de volta ao motorista e veículo -->
   <section class="tela conferencia" id="tela-agendamento">
     <div class="titulo">Confira o seu agendamento</div>
-    <div class="sub">Se algum dado estiver errado, não continue: procure o guichê.</div>
+    <div class="sub" id="agendamento-sub"></div>
+    <div class="alerta hidden" id="alerta-agendamento" role="alert"></div>
     <div class="cartao"><div class="dados" id="agendamento-dados"></div></div>
     <div class="conferencia-listas">
       <div class="cartao"><div class="cartao-titulo">Produtos deste carregamento</div><div id="agendamento-produtos"></div></div>
       <div class="cartao"><div class="cartao-titulo">Compartimentos do veículo</div><div id="agendamento-compartimentos"></div></div>
     </div>
     <div class="acoes">
-      <button class="btn btn-secundario" type="button" onclick="reiniciar()">Dados errados</button>
-      <button class="btn btn-primario" type="button" onclick="irParaAlocacao()">Está tudo certo</button>
+      <button class="btn btn-secundario" id="btn-agendamento-errado" type="button" onclick="dadosErrados()">Dados errados</button>
+      <button class="btn btn-primario" id="btn-agendamento-ok" type="button" onclick="confirmarConferencia()">Está tudo certo</button>
     </div>
   </section>
 
@@ -884,7 +857,8 @@ const Q = { usuario: null, bases: {}, terminal: '', tela: 'carregando', falhasBu
 // compartimentos do cadastro por placa (configuracoes[] = { placa, config, fonteConfig, perfil }, qtd total, caps
 // achatadas); alocação e lacres por compartimento (comps[i] = { placa, indicePlaca, linha, lacres, envelope }, erros);
 // alocModo ('pergunta' | 'resumo'), alocAtual, alocNota, alocUltima (último respondido), alocAnimar = estado da etapa 3;
-// alocPrevia = alocação feita no agendamento ({ por, em, linhas } se valeu; { descartada: true } se não bate mais)
+// alocPrevia = alocação feita no agendamento ({ por, em, linhas } se valeu; { descartada: true } se não bate mais);
+// rascunho = agendamento criado no quiosque e ainda não gravado (só na conferência, até "Está tudo certo")
 let atd = null;
 // Agendamento sendo criado no quiosque: pedidos adicionados, motorista { nome, cpf, bp }, veiculo { placas, chave, id,
 // volume }, dados = registro depois de criado
@@ -2061,7 +2035,7 @@ async function prepararAtendimento(id, a) {
   const placasTanque = placasDoTanque(a);
   const recursoChave = chaveRecursoDoAgendamento(a);
   const [checkin, cadMotorista, recurso] = await Promise.all([
-    window._fb.carregarCheckin(a.protocolo),
+    prot ? window._fb.carregarCheckin(prot) : null, // rascunho do quiosque: ainda sem protocolo nem check-in
     window._fb.carregarMotorista(a.motoristaCpf).catch(() => null),
     recursoChave ? window._fb.carregarRecurso(recursoChave).catch(() => null) : null,
   ]);
@@ -2178,6 +2152,8 @@ async function completarClientesDasLinhas(linhas) {
 // check-in exige para faturar sem o guichê: entrega hoje, nesta base, um tipo de frete só e motorista e veículo
 // liberados no SAP. Quem não passa vai ao guichê: o cadastro provisório continua só no portal.
 // Só em base de fila, e sem perguntar o turno: quem está no quiosque carrega agora.
+// Pedidos → motorista e veículo → conferência do check-in (rascunho): o agendamento é gravado no "Está tudo certo" e
+// segue direto para a alocação, sem tela de resumo nem de protocolo.
 const CAMPOS_NOVO = { 'c-novo-pedido': 'in-novo-pedido', 'c-novo-cpf': 'in-novo-cpf', 'c-novo-cavalo': 'in-novo-cavalo', 'c-novo-carreta': 'in-novo-carreta', 'c-novo-carreta2': 'in-novo-carreta2' };
 function limparNovoAgendamento() {
   novo = null;
@@ -2185,7 +2161,7 @@ function limparNovoAgendamento() {
     document.getElementById(input).value = '';
     marcarErro(campo, '');
   }
-  for (const id of ['alerta-novo-veiculo', 'alerta-novo-confirmar', 'alerta-novo-criado']) mostrarAlerta(id, '');
+  for (const id of ['alerta-novo-veiculo', 'alerta-agendamento']) mostrarAlerta(id, '');
 }
 function iniciarNovoAgendamento() {
   limparNovoAgendamento();
@@ -2287,7 +2263,7 @@ function tirarPedidoNovo(nr) {
   novo.pedidos = novo.pedidos.filter((p) => p.nrPedido !== nr);
   renderPedidosNovo();
 }
-function htmlPedidosNovo(comTirar) {
+function htmlPedidosNovo() {
   const total = somar(novo.pedidos.map(volumeDoPedido));
   return `<div class="cartao-titulo">Pedidos deste carregamento · ${formatVolume(total)}</div>` + novo.pedidos.map((p) => `
     <div class="produto-linha">
@@ -2301,13 +2277,13 @@ function htmlPedidosNovo(comTirar) {
           </div>`).join('')}
         </div>
       </div>
-      ${comTirar ? `<button class="btn btn-secundario btn-tirar" type="button" onclick="tirarPedidoNovo(${jsArg(p.nrPedido)})">Tirar</button>` : ''}
+      <button class="btn btn-secundario btn-tirar" type="button" onclick="tirarPedidoNovo(${jsArg(p.nrPedido)})">Tirar</button>
     </div>`).join('');
 }
 function renderPedidosNovo() {
   const el = document.getElementById('novo-pedidos-lista');
   el.classList.toggle('hidden', !novo.pedidos.length);
-  el.innerHTML = novo.pedidos.length ? htmlPedidosNovo(true) : '';
+  el.innerHTML = novo.pedidos.length ? htmlPedidosNovo() : '';
 }
 async function irParaVeiculoNovo() {
   // Número digitado sem tocar em "Adicionar"
@@ -2395,33 +2371,35 @@ async function conferirMotoristaVeiculo() {
         return;
       }
     }
-    novo.motorista ={ nome: motorista.nome, cpf, bp: motorista.bp };
+    novo.motorista = { nome: motorista.nome, cpf, bp: motorista.bp };
     novo.veiculo = { placas, chave, id: recursoId || recurso.id, volume: capacidade };
-    renderConfirmacaoNovo();
+    // As mesmas conferências do check-in, no registro que será gravado
+    const r = await prepararAtendimento('', montarNovoAgendamento(''));
+    if (novo !== atual) return;
     if (document.activeElement) document.activeElement.blur();
-    mostrarTela('novo-confirmar');
+    if (r.aviso) {
+      // Vai ao guichê (ex.: compartimentos fora do cadastro): a equipe libera em cima do agendamento, então ele é
+      // criado assim mesmo e o aviso mostra o protocolo para o motorista voltar ao quiosque depois
+      const erro = await criarNovoAgendamento();
+      if (novo !== atual) return;
+      if (erro) { mostrarAlerta('alerta-novo-veiculo', esc(erro)); return; }
+      await seguirComNovo();
+      return;
+    }
+    atd = { ...r.atd, rascunho: true };
+    renderAgendamento();
+    mostrarTela('agendamento');
   } catch (e) {
     console.error(e);
-    mostrarAlerta('alerta-novo-veiculo', erroConsultaNovo(e));
+    mostrarAlerta('alerta-novo-veiculo', novo?.dados
+      ? `Agendamento ${esc(novo.dados.protocolo)} criado, mas a conexão caiu. Volte ao início e faça o check-in com esse protocolo.`
+      : erroConsultaNovo(e));
   } finally {
     btn.disabled = false; btn.textContent = 'Continuar';
   }
 }
 
-/* Etapa 3: resumo */
-function renderConfirmacaoNovo() {
-  const { pedidos, motorista, veiculo } = novo;
-  document.getElementById('novo-dados').innerHTML = [
-    dado('Carregamento', `${formatDataBR(hoje())} · ${TURNO_LABEL[turnoAgora()]}`),
-    dado('Base', Q.bases[Q.terminal].nome),
-    dado('Motorista', motorista.nome),
-    dado('CPF', cpfParcial(motorista.cpf), true),
-    dado('Placas', veiculo.placas.filter(Boolean).join(' + '), true),
-    dado('Tipo de frete', freteDe(pedidos[0])),
-  ].join('');
-  document.getElementById('novo-confirmar-pedidos').innerHTML = htmlPedidosNovo(false);
-  mostrarAlerta('alerta-novo-confirmar', '');
-}
+/* Etapa 3: gravação (no "Está tudo certo" da conferência) */
 // Registro igual ao do portal (montarAgendamento), com o pedido inteiro: pedido já agendado nem entra aqui
 function montarNovoAgendamento(protocolo) {
   const base = Q.bases[Q.terminal];
@@ -2458,14 +2436,12 @@ function montarNovoAgendamento(protocolo) {
     status: 'agendado',
   };
 }
+// Grava o agendamento (novo.dados). Devolve '' se gravou (ou já estava gravado) ou o motivo, em texto, de não gravar
 async function criarNovoAgendamento() {
-  const btn = document.getElementById('btn-novo-criar');
-  if (btn.disabled) return;
+  if (novo.dados) return '';
   // A tela pode ter ficado aberta até o turno virar
-  if (!baseAtendeAgora()) { mostrarAlerta('alerta-novo-confirmar', msgForaDoTurno()); return; }
+  if (!baseAtendeAgora()) return msgForaDoTurno();
   const atual = novo;
-  btn.disabled = true; btn.textContent = 'Criando…';
-  mostrarAlerta('alerta-novo-confirmar', '');
   try {
     // O robô pode ter tirado o pedido do portal, e outro agendamento pode ter levado o pedido, desde que ele entrou aqui
     const [pedidos, protocolos, recurso, motorista] = await Promise.all([
@@ -2474,58 +2450,47 @@ async function criarNovoAgendamento() {
       window._fb.carregarRecurso(novo.veiculo.chave),
       window._fb.carregarMotorista(novo.motorista.cpf),
     ]);
-    if (novo !== atual) return;
+    if (novo !== atual) return '';
     const problema = novo.pedidos.map((p, i) => erroDoPedido(p.nrPedido, pedidos[i], protocolos)).find(Boolean);
-    if (problema) { mostrarAlerta('alerta-novo-confirmar', esc(problema)); return; }
+    if (problema) return problema;
     const recursoId = recurso ? idRecursoNaOrdem(recurso, novo.veiculo.placas) : null;
-    if (!recurso?.id || recursoId === null) {
-      mostrarAlerta('alerta-novo-confirmar', 'O cadastro do veículo mudou durante a conferência. Volte e confira as placas novamente.');
-      return;
-    }
+    if (!recurso?.id || recursoId === null) return 'O cadastro do veículo mudou durante a conferência. Volte e confira as placas novamente.';
     const [placaCavalo, placaCarreta, placaCarreta2] = novo.veiculo.placas;
     if (!motorista?.bp || String(motorista.bp) !== String(novo.motorista.bp)) {
-      mostrarAlerta('alerta-novo-confirmar', 'O cadastro do motorista mudou durante a conferência. Volte e confira o CPF novamente.');
-      return;
+      return 'O cadastro do motorista mudou durante a conferência. Volte e confira o CPF novamente.';
     }
     const bloqueioMotorista = bloqueioPendenciasMotorista({
       motoristaCpf: novo.motorista.cpf, dataCarregamento: hoje(),
     }, motorista, motorista.bp);
-    if (bloqueioMotorista) { mostrarAlerta('alerta-novo-confirmar', esc(bloqueioMotorista.texto)); return; }
+    if (bloqueioMotorista) return bloqueioMotorista.texto;
     const bloqueioRecurso = bloqueioPendenciasRecurso({
       placaCavalo, placaCarreta, placaCarreta2,
       recursoChave: novo.veiculo.chave, dataCarregamento: hoje(),
     }, recurso, recursoId || recurso.id);
-    if (bloqueioRecurso) { mostrarAlerta('alerta-novo-confirmar', esc(bloqueioRecurso.texto)); return; }
+    if (bloqueioRecurso) return bloqueioRecurso.texto;
     novo.pedidos = pedidos;
     novo.veiculo.id = recursoId || recurso.id;
     // Se a gravação falhar depois daqui, esse número de protocolo fica pulado (sem problema)
     const dados = montarNovoAgendamento(await window._fb.gerarProtocolo());
     await window._fb.criarAgendamento(dados);
-    if (novo !== atual) return;
-    novo.dados = dados;
-    document.getElementById('novo-protocolo').textContent = dados.protocolo;
-    mostrarTela('novo-criado');
+    if (novo === atual) novo.dados = dados;
+    return '';
   } catch (e) {
     console.error(e);
-    mostrarAlerta('alerta-novo-confirmar', ehErroPermissao(e) ? 'O sistema recusou o agendamento. Procure o guichê.' : 'Sem conexão com o sistema. Tente de novo em instantes.');
-  } finally {
-    btn.disabled = false; btn.textContent = 'Criar agendamento';
+    return ehErroPermissao(e) ? 'O sistema recusou o agendamento. Procure o guichê.' : 'Sem conexão com o sistema. Tente de novo em instantes.';
   }
 }
 
-/* Etapa 4: segue para o check-in do agendamento criado */
-async function checkinDoNovo() {
-  const btn = document.getElementById('btn-novo-checkin');
-  btn.disabled = true; btn.textContent = 'Abrindo…';
-  mostrarAlerta('alerta-novo-criado', '');
-  try {
-    await seguirParaCheckin(novo.dados.protocolo, novo.dados);
-  } catch (e) {
-    console.error(e);
-    mostrarAlerta('alerta-novo-criado', 'Sem conexão com o sistema. Tente de novo em instantes.');
-  } finally {
-    btn.disabled = false; btn.textContent = 'Fazer o check-in';
-  }
+/* Etapa 4: o check-in segue com o registro gravado (pedidos relidos na gravação) */
+async function seguirComNovo() {
+  const atual = novo, { protocolo } = novo.dados;
+  const r = await prepararAtendimento(protocolo, novo.dados);
+  if (novo !== atual) return;
+  if (r.aviso) { mostrarAviso({ ...r.aviso, texto: `Agendamento ${protocolo} criado. ${r.aviso.texto}` }); return; }
+  if (r.acompanhar) { acompanharFaturamento(r.acompanhar); return; }
+  atd = r.atd;
+  toast(`Agendamento ${protocolo} criado.`);
+  irParaAlocacao();
 }
 
 /* ── ETAPA 2: CONFERÊNCIA ── */
@@ -2535,8 +2500,13 @@ function quandoCarrega(a) {
 }
 function renderAgendamento() {
   const { a } = atd;
+  document.getElementById('agendamento-sub').textContent = atd.rascunho
+    ? 'Confira os dados: o agendamento só é criado quando você tocar em "Está tudo certo".'
+    : 'Se algum dado estiver errado, não continue: procure o guichê.';
+  document.getElementById('btn-agendamento-errado').textContent = atd.rascunho ? 'Voltar' : 'Dados errados';
+  mostrarAlerta('alerta-agendamento', '');
   document.getElementById('agendamento-dados').innerHTML = [
-    dado('Protocolo', a.protocolo, true),
+    dado('Protocolo', a.protocolo || 'Gerado ao confirmar', !!a.protocolo),
     dado('Carregamento', quandoCarrega(a)),
     dado('Base', a.baseNome),
     dado('Tipo de frete', atd.tipoFrete),
@@ -2558,6 +2528,35 @@ function renderAgendamento() {
       <div class="produto-vol">${formatVolume(somar(caps))}</div>
     </div>`;
   }).join('');
+}
+// Rascunho ainda não gravado: o motorista volta e corrige. Agendamento que já existe: errado só no guichê
+function dadosErrados() {
+  if (atd?.rascunho && !novo?.dados) { atd = null; mostrarTela('novo-veiculo'); return; }
+  reiniciar();
+}
+async function confirmarConferencia() {
+  if (!atd?.rascunho) { irParaAlocacao(); return; }
+  const btn = document.getElementById('btn-agendamento-ok');
+  if (btn.disabled) return;
+  const atual = novo;
+  btn.disabled = true; btn.textContent = 'Criando…';
+  mostrarAlerta('alerta-agendamento', '');
+  try {
+    const erro = await criarNovoAgendamento();
+    if (novo !== atual) return;
+    if (erro) { mostrarAlerta('alerta-agendamento', esc(erro)); return; }
+    await seguirComNovo();
+  } catch (e) {
+    console.error(e);
+    // Gravou e a leitura do check-in caiu: tocar de novo só refaz a leitura (criarNovoAgendamento não grava duas vezes)
+    if (novo === atual) {
+      mostrarAlerta('alerta-agendamento', novo.dados
+        ? `Agendamento ${esc(novo.dados.protocolo)} criado, mas a conexão caiu. Toque em "Está tudo certo" de novo.`
+        : 'Sem conexão com o sistema. Tente de novo em instantes.');
+    }
+  } finally {
+    btn.disabled = false; btn.textContent = 'Está tudo certo';
+  }
 }
 function somar(valores) { return valores.reduce((s, v) => s + v, 0); }
 // Capacidade do compartimento com o que vai nele: "5.000 L" se enche, "3.000 L de 5.000 L" se sobra espaço
@@ -3615,7 +3614,7 @@ async function processarFaturamento() {
 /* ── INATIVIDADE: motorista foi embora no meio do check-in → apaga e volta ao início ── */
 let _ultimoToque = Date.now();
 function emAtendimento() {
-  if (['agendamento', 'alocacao', 'lacres', 'revisao', 'inconsistencia', 'novo-pedidos', 'novo-veiculo', 'novo-confirmar', 'novo-criado'].includes(Q.tela)) return true;
+  if (['agendamento', 'alocacao', 'lacres', 'revisao', 'inconsistencia', 'novo-pedidos', 'novo-veiculo'].includes(Q.tela)) return true;
   return Q.tela === 'inicio' && ['in-protocolo', 'in-cpf', 'in-placa'].some((id) => document.getElementById(id).value);
 }
 function fecharInatividade() { document.getElementById('inatividade').classList.remove('aberta'); }
