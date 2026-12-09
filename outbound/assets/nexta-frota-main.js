@@ -5111,11 +5111,12 @@ async function renderRegister(body){
     <div style="display:flex;gap:4px;background:var(--mid);border:1px solid var(--border);border-radius:var(--radius);padding:4px;width:fit-content;margin-bottom:1.5rem">
       <button class="tab ${S.registerSubTab==='plates'?'active':''}" onclick="setRegSubTab('plates')">🚛 Placas</button>
       <button class="tab ${S.registerSubTab==='drivers'?'active':''}" onclick="setRegSubTab('drivers')">👤 Motoristas</button>
-      ${isAdmin?`<button class="tab ${S.registerSubTab==='ops'?'active':''}" onclick="setRegSubTab('ops')">📍 Operações</button>`:''}
+      ${(isAdmin||isInterno)?`<button class="tab ${S.registerSubTab==='ops'?'active':''}" onclick="setRegSubTab('ops')">📍 Operações</button>`:''}
       ${isAdmin?`<button class="tab ${S.registerSubTab==='users'?'active':''}" onclick="setRegSubTab('users')">👥 Usuários</button>`:''}
       ${isInterno?`<button class="tab ${S.registerSubTab==='users'?'active':''}" onclick="setRegSubTab('users')">📞 Transportadoras</button>`:''}
     </div>`;
-  if(S.registerSubTab==='ops'&&isAdmin){ await renderRegisterOps(body, subTabs); return; }
+  // Operações: admin e interno cadastram/editam/removem (Amanda, 09/12/2026; regras do banco já deixavam a equipe interna gravar)
+  if(S.registerSubTab==='ops'&&(isAdmin||isInterno)){ await renderRegisterOps(body, subTabs); return; }
   if(S.registerSubTab==='drivers'){ await renderRegisterDrivers(body, subTabs); return; }
   if(S.registerSubTab==='users'&&isAdmin){ await renderUsers(body, subTabs); return; }
   // Interno (07/12/2026): só a lista de transportadoras com telefone (sem criar/remover transportadora nem usuários)
@@ -6310,7 +6311,7 @@ async function saveEditDriver(){
   await renderTabBody();
 }
 // ═══════════════════════════════════════════════════════════
-// OPERACOES MANAGEMENT (admin only)
+// OPERACOES MANAGEMENT (admin + interno)
 // ═══════════════════════════════════════════════════════════
 async function renderRegisterOps(body, subTabs=''){
   const opRows=OPERACOES.map((o,i)=>`
