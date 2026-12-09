@@ -313,6 +313,31 @@ tbody tr:hover td { background: var(--panel-soft); }
 .auto-documentos-topo { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-soft); }
 .auto-documentos-botoes { display: flex; flex-wrap: wrap; gap: 8px; }
 .auto-documentos-status { min-height: 18px; margin-top: 8px; color: var(--text-muted); font-size: 12px; }
+/* Resumo por fases (estilo kanban): uma coluna por fase; o cartão diz em que pé está */
+.auto-fases { list-style: none; display: grid; grid-template-columns: repeat(7, minmax(118px, 1fr)); gap: 8px; margin: 10px 0 20px; padding: 0 0 4px; overflow-x: auto; }
+.auto-fase { display: flex; flex-direction: column; min-width: 0; padding: 8px; border-radius: 10px; background: var(--panel-soft); }
+.auto-fase-titulo { min-height: 30px; padding: 0 2px; color: var(--text-muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; line-height: 1.3; text-transform: uppercase; }
+.auto-fase-card { flex: 1; margin-top: 6px; padding: 9px 10px; border: 1px solid var(--border); border-left: 3px solid var(--border-dk); border-radius: 8px; background: var(--surface); }
+.auto-fase-estado { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; line-height: 1.25; }
+.auto-fase-estado .marca { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: var(--panel-soft); color: var(--text-muted); font-size: 11px; font-weight: 700; }
+.auto-fase-hora { margin-top: 5px; color: var(--text-muted); font: 12px/1.35 var(--mono); }
+.auto-fase-duracao { color: var(--text-muted); font-size: 12px; line-height: 1.35; }
+.auto-fase-det { margin-top: 6px; color: var(--text-dim); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
+.auto-fase-det.limitado { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; color: var(--text); }
+.auto-fase.feito .auto-fase-card, .auto-fase.liberado .auto-fase-card { border-left-color: var(--success); }
+.auto-fase.feito .marca { background: var(--success-dim); color: var(--success); }
+.auto-fase.liberado .marca { background: transparent; border: 1px solid var(--success); color: var(--success); }
+.auto-fase.atual .auto-fase-card { border-color: var(--accent); border-left-color: var(--accent); background: var(--accent-dim); }
+.auto-fase.atual .marca { background: var(--accent); color: var(--accent-ink); animation: auto-fase-pulso 1.6s ease-in-out infinite; }
+.auto-fase.espera .auto-fase-card { border-left-color: var(--accent2); background: var(--accent2-dim); }
+.auto-fase.espera .marca { background: var(--accent2); color: var(--surface); }
+.auto-fase.erro .auto-fase-card { border-left-color: var(--danger); background: var(--danger-dim); }
+.auto-fase.erro .marca { background: var(--danger); color: var(--surface); }
+.auto-fase.pendente .auto-fase-card, .auto-fase.pulado .auto-fase-card { border-style: dashed; border-left-width: 1px; background: transparent; color: var(--text-muted); }
+.auto-fase.pendente .auto-fase-estado, .auto-fase.pulado .auto-fase-estado { font-weight: 500; }
+.auto-fase.pendente .marca { background: transparent; border: 1px dashed var(--border-dk); }
+@keyframes auto-fase-pulso { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .auto-fase.atual .marca { animation: none; } }
 
 /* ── JANELAS ── */
 .modal-overlay { display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 400; align-items: center; justify-content: center; padding: 16px; }
@@ -852,7 +877,7 @@ tbody tr:hover td { background: var(--panel-soft); }
 
 <!-- MODAL: histórico de execução do quiosque e do runner de faturamento -->
 <div class="modal-overlay" id="modalHistoricoAutoatendimento">
-  <div class="modal" style="width:900px" id="modalHistoricoAutoatendimentoConteudo"></div>
+  <div class="modal" style="width:1040px" id="modalHistoricoAutoatendimentoConteudo"></div>
 </div>
 
 <header class="topbar">
@@ -1275,7 +1300,14 @@ function toast(msg, tipo = 'info') {
   document.getElementById('toastContainer').appendChild(el);
   setTimeout(() => el.remove(), 4200);
 }
-function abrirModal(id) { document.getElementById(id).classList.add('open'); }
+// O modal é o mesmo elemento a cada abertura e guardaria a rolagem da vez anterior: ao abrir, volta ao topo.
+// Já aberto (atualização em tempo real, reabertura por cima), a rolagem fica onde está.
+function abrirModal(id) {
+  const overlay = document.getElementById(id);
+  const estavaFechado = !overlay.classList.contains('open');
+  overlay.classList.add('open');
+  if (estavaFechado) overlay.querySelectorAll('.modal, .wizard-body').forEach((el) => { el.scrollTop = 0; });
+}
 function fecharModal(id) { document.getElementById(id).classList.remove('open'); }
 function cancelarListener(chave) { if (STATE.unsub[chave]) { STATE.unsub[chave](); STATE.unsub[chave] = null; } }
 function ehErroPermissao(e) { return e?.code === 'PERMISSION_DENIED' || /permission/i.test(e?.message || ''); }
@@ -3592,6 +3624,169 @@ const TEXTO_ALOCACAO_AGENDAMENTO = {
   ajustada: 'Do agendamento, ajustada pelo motorista',
   descartada: 'Feita no quiosque (a do agendamento não valia mais)',
 };
+// ── Resumo por fases do Status Autoatendimento ──
+// As ~60 etapas gravadas pelo robô (runner_faturamento + cockpit_transporte) agrupadas nas fases que o
+// usuário reconhece. O "Histórico completo", etapa por etapa, continua logo abaixo do quadro.
+const FASES_AUTOATENDIMENTO = ['Na fila', 'Cockpit de transporte', 'Faturamento', 'Ordem de carregamento', 'Nota fiscal', 'Boleto', 'Impressão'];
+const FASE_IMPRESSAO = FASES_AUTOATENDIMENTO.length - 1;
+// Índice da fase de cada etapa. null = fechamento (evidência, limpeza, publicação dos PDFs, concluído)
+// ou erro: não abre fase, só encerra a fase em que o robô estava.
+function faseEtapaAutoatendimento(etapa, percentual) {
+  const e = String(etapa || '');
+  if (['erro', 'revisao_manual', 'inconsistente', 'concluido', 'salvando_evidencia', 'publicando_documentos', 'anulando_ordem_temporaria'].includes(e) || e.startsWith('limpeza_temporaria')) return null;
+  if (['checkin_enviado', 'solicitacao_recebida', 'validando_dados'].includes(e)) return 0;
+  // A ordem de carregamento é refeita até as NFs aparecerem nela: a espera pela efetivação fica nesta fase
+  if (['gerando_documentos_carregamento', 'retomando_geracao_documentos', 'aguardando_efetivacao_notas_fiscais'].includes(e)) return 3;
+  if (e.includes('danfe')) return 4;
+  if (e.includes('boleto')) return 5;
+  if (/saida_mercadoria|faturamento|faturando/.test(e)) return 2;
+  if (/^diagnostico_|lacre|sap|cockpit|navegador|veiculo|remessas_originais|ordem_temporaria|equipamento|etapas_sem_alocar|aloca|preenchendo|ordem_frete|motorista/.test(e)) return 1;
+  // Etapa que o robô ainda não tinha quando esta tela foi feita: vai pela faixa de percentual
+  const p = Number(percentual);
+  if (percentual == null || percentual === '' || !Number.isFinite(p)) return null;
+  return p < 5 ? 0 : p < 34 ? 1 : p < 55 ? 2 : p < 62 ? 3 : p < 94 ? 4 : p < 96 ? 5 : null;
+}
+// Estado de cada fase: feito | atual | espera | erro | pendente | pulado | liberado (só Impressão)
+function fasesAutoatendimento(registro, eventos) {
+  const fases = FASES_AUTOATENDIMENTO.map((titulo) => ({ titulo, estado: 'pendente', inicio: null, fim: null, ultimo: null }));
+  let atual = -1;
+  for (const evento of eventos) {
+    const eventoErro = ['erro', 'revisao_manual', 'inconsistente'].includes(evento.etapa);
+    const i = eventoErro ? null : faseEtapaAutoatendimento(evento.etapa, evento.percentual);
+    if (i == null) {
+      if (!eventoErro && atual >= 0 && !fases[atual].fim) fases[atual].fim = evento.em;
+      continue;
+    }
+    if (i !== atual) {
+      // Voltou para uma fase anterior: nova tentativa do robô, o quadro recomeça dali
+      if (i < atual) fases.slice(i).forEach((f) => Object.assign(f, { inicio: null, fim: null, ultimo: null }));
+      else if (atual >= 0 && !fases[atual].fim) fases[atual].fim = evento.em;
+      fases[i].inicio = fases[i].inicio || evento.em;
+      atual = i;
+    }
+    fases[i].ultimo = evento;
+  }
+  if (atual < 0) atual = 0;
+  const status = registro.status;
+  const parou = ['erro', 'revisao_manual', 'inconsistente'].includes(status);
+  fases.forEach((f, i) => {
+    if (i < atual) f.estado = 'feito';
+    else if (i === atual) f.estado = parou ? 'erro' : status === 'aguardando_correcao_lacre' ? 'espera' : status === 'concluido' ? 'feito' : 'atual';
+    else if (status === 'concluido') f.estado = 'pulado'; // modo controlado do robô: parou antes de gerar os documentos
+  });
+  // Impressão: o quiosque grava autoatendimento/<protocolo>/impressao ao mandar os PDFs para a impressora
+  const impressao = registro.impressao;
+  const fase = fases[FASE_IMPRESSAO];
+  if (status === 'concluido' && atual < FASE_IMPRESSAO) {
+    if (impressao?.enviadoEm) {
+      fase.estado = !impressao.falhas ? 'feito' : Number(impressao.documentos) > 0 ? 'espera' : 'erro';
+      fase.fim = impressao.enviadoEm;
+    } else if (documentosAutoatendimento(registro).length) {
+      fase.estado = 'liberado';
+      fase.inicio = registro.processamento?.atualizadoEm || fases[atual].fim || null;
+    }
+  }
+  return fases;
+}
+function horaCurtaBR(iso) {
+  const d = new Date(iso);
+  return iso && !Number.isNaN(d.getTime()) ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}` : '';
+}
+// Relógios do quiosque e do robô não batem ao segundo: diferença negativa não vira duração
+function duracaoAutoatendimento(de, ate) {
+  const ms = new Date(ate) - new Date(de);
+  if (!de || !ate || !Number.isFinite(ms) || ms < 0) return '';
+  const min = Math.round(ms / 60000);
+  if (min < 1) return 'menos de 1 min';
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${pad2(min % 60)} min`;
+}
+// OF definitiva: no resultado (concluído) ou, se a execução parou depois de gravá-la, no histórico
+// ("Ordem de frete 6500248082 gravada." / "Regravando a Ordem de Frete … apos corrigir o lacre.").
+// A ordem temporária não conta: só vira OF ao ser gravada.
+function ordemFreteAutoatendimento(registro, eventos) {
+  if (registro?.resultado?.ordemFrete) return String(registro.resultado.ordemFrete);
+  // Runner grava desde dez/2026 (o histórico guarda só os últimos 80 eventos)
+  if (registro?.processamento?.erro?.ordemFrete) return String(registro.processamento.erro.ordemFrete);
+  for (let i = eventos.length - 1; i >= 0; i -= 1) {
+    if (!['ordem_frete_gravada', 'regravando_ordem_frete'].includes(eventos[i].etapa)) continue;
+    const m = /ordem de frete (\d+)/i.exec(eventos[i].mensagem || '');
+    if (m) return m[1];
+  }
+  return '';
+}
+// "000026654" → "26654"
+function numeroNfCurto(nf) { return String(nf).replace(/^0+(?=\d)/, ''); }
+function textoFaseAutoatendimento(f, i, registro, ordemFrete) {
+  const resultado = registro.resultado || {};
+  const documentos = registro.documentos || {};
+  const impressao = registro.impressao || {};
+  const status = registro.status;
+  const mensagemRobo = f.ultimo?.mensagem || '';
+  if (f.estado === 'feito') {
+    const duracao = duracaoAutoatendimento(f.inicio, f.fim);
+    const hora = f.fim ? `às ${horaCurtaBR(f.fim)}` : '';
+    let detalhe = '';
+    if (i === 1 && ordemFrete) detalhe = `OF ${ordemFrete}`;
+    if (i === 4) {
+      const notas = listaDadosAutoatendimento(resultado.notasFiscais);
+      if (notas.length) detalhe = `NF-e ${notas.map(numeroNfCurto).join(', ')}`;
+    }
+    if (i === 5) {
+      const boletos = listaDadosAutoatendimento(documentos.boletosPdf).length;
+      if (boletos) detalhe = `${boletos} boleto${boletos === 1 ? '' : 's'}`;
+    }
+    if (i === FASE_IMPRESSAO) {
+      const qtd = Number(impressao.documentos) || 0;
+      detalhe = `${qtd} documento${qtd === 1 ? '' : 's'} enviado${qtd === 1 ? '' : 's'} à impressora${impressao.reimpressao ? ' (reimpressão)' : ''}`;
+      return { estado: 'Impresso', hora: `às ${horaCurtaBR(f.fim)}`, detalhe };
+    }
+    return { estado: 'Concluído', hora, duracao: duracao ? `${i === 0 ? 'esperou' : 'levou'} ${duracao}` : '', detalhe };
+  }
+  if (f.estado === 'atual') {
+    if (i === 0 && status === 'aguardando') return { estado: 'Aguardando', hora: f.inicio ? `desde ${horaCurtaBR(f.inicio)}` : '', detalhe: 'O robô do faturamento ainda não começou.' };
+    return { estado: 'Em andamento', hora: f.inicio ? `desde ${horaCurtaBR(f.inicio)}` : '', detalhe: mensagemRobo };
+  }
+  if (f.estado === 'espera') {
+    if (i === FASE_IMPRESSAO) return { estado: 'Impressão incompleta', hora: `às ${horaCurtaBR(f.fim)}`, detalhe: `Não saiu: ${impressao.falhas}` };
+    return { estado: 'Aguardando o motorista', hora: f.ultimo?.em ? `desde ${horaCurtaBR(f.ultimo.em)}` : '', detalhe: 'O motorista precisa informar um novo lacre no quiosque.' };
+  }
+  if (f.estado === 'erro') {
+    if (i === FASE_IMPRESSAO) return { estado: 'Não impresso', hora: `às ${horaCurtaBR(f.fim)}`, detalhe: `Falhou: ${impressao.falhas}` };
+    const rotulo = status === 'inconsistente' ? 'Inconsistência' : status === 'revisao_manual' ? 'Revisão manual' : 'Parou aqui';
+    const em = registro.processamento?.atualizadoEm || f.ultimo?.em || registro.criadoEm;
+    // Recusa explícita do SAP (runner grava desde dez/2026): no cartão, só o texto do SAP, sem o "SAP rejeitou …:"
+    const sap = String(registro.processamento?.erro?.mensagemSap || '');
+    return {
+      estado: rotulo,
+      hora: em ? `às ${horaCurtaBR(em)}` : '',
+      of: i === 1 && ordemFrete ? `OF ${ordemFrete} gravada` : '',
+      detalhe: sap ? `SAP: ${sap.replace(/^[^:]*:\s*/, '')}` : 'Veja os detalhes logo abaixo.',
+      titulo: sap,
+    };
+  }
+  if (f.estado === 'liberado') return { estado: 'Liberado ao quiosque', hora: f.inicio ? `às ${horaCurtaBR(f.inicio)}` : '', detalhe: 'Documentos prontos; o quiosque ainda não confirmou a impressão.' };
+  if (f.estado === 'pulado') return { estado: 'Não executado', hora: '', detalhe: '' };
+  return { estado: 'Pendente', hora: '', detalhe: '' };
+}
+const MARCA_FASE_AUTOATENDIMENTO = { feito: '✓', liberado: '✓', atual: '•', espera: '!', erro: '!', pulado: '–', pendente: '' };
+function quadroFasesAutoatendimento(registro, eventos) {
+  const fases = fasesAutoatendimento(registro, eventos);
+  const ordemFrete = ordemFreteAutoatendimento(registro, eventos);
+  return `<div class="card-title">Resumo</div>
+    <ol class="auto-fases" aria-label="Fases do autoatendimento">${fases.map((f, i) => {
+      const t = textoFaseAutoatendimento(f, i, registro, ordemFrete);
+      return `<li class="auto-fase ${f.estado}"${f.estado === 'atual' ? ' aria-current="step"' : ''}>
+        <div class="auto-fase-titulo">${esc(f.titulo)}</div>
+        <div class="auto-fase-card">
+          <div class="auto-fase-estado"><span class="marca" aria-hidden="true">${MARCA_FASE_AUTOATENDIMENTO[f.estado]}</span>${esc(t.estado)}</div>
+          ${t.hora ? `<div class="auto-fase-hora">${esc(t.hora)}</div>` : ''}
+          ${t.duracao ? `<div class="auto-fase-duracao">${esc(t.duracao)}</div>` : ''}
+          ${t.of ? `<div class="auto-fase-det">${esc(t.of)}</div>` : ''}
+          ${t.detalhe ? `<div class="auto-fase-det${t.titulo ? ' limitado' : ''}"${t.titulo ? ` title="${esc(t.titulo)}"` : ''}>${esc(t.detalhe)}</div>` : ''}
+        </div>
+      </li>`;
+    }).join('')}</ol>`;
+}
 function renderHistoricoAutoatendimento() {
   const protocolo = STATE.historicoAutoatendimento;
   const el = document.getElementById('modalHistoricoAutoatendimentoConteudo');
@@ -3617,6 +3812,7 @@ function renderHistoricoAutoatendimento() {
   const mensagens = mensagensResultadoAutoatendimento(registro.resultado);
   const documentos = documentosAutoatendimento(registro);
   const atualizado = p.atualizadoEm || p.em || registro.criadoEm;
+  const ordemFrete = ordemFreteAutoatendimento(registro, eventos);
   const detalhesErro = erro ? `
     <div class="aviso-revisar" style="border-color:var(--danger);background:var(--danger-dim)">
       <div class="cp-titulo">Detalhes do erro</div>
@@ -3626,6 +3822,7 @@ function renderHistoricoAutoatendimento() {
         <div class="info-item"><div class="info-lbl">Categoria</div><div class="info-val">${esc(erro.categoria) || '—'}</div></div>
         <div class="info-item"><div class="info-lbl">Tipo</div><div class="info-val placa">${esc(erro.tipo) || '—'}</div></div>
         <div class="info-item"><div class="info-lbl">Última etapa</div><div class="info-val">${esc(rotuloEtapaAutoatendimento(erro.ultimaEtapaConfirmada))}</div></div>
+        <div class="info-item"><div class="info-lbl">Ordem de frete</div><div class="info-val placa">${ordemFrete ? esc(ordemFrete) : erro.etapaIrreversivelIniciada ? 'Não confirmada' : 'Não gravada'}</div></div>
       </div>
     </div>` : registro.status === 'inconsistente' ? `<div class="aviso-revisar" style="border-color:var(--danger);background:var(--danger-dim)"><div class="cp-titulo">Inconsistência informada pelo quiosque</div><div class="form-hint">${esc(registro.inconsistencia || 'Sem descrição.')}</div></div>` : '';
   const resultado = registro.resultado || {};
@@ -3641,6 +3838,7 @@ function renderHistoricoAutoatendimento() {
     <div class="modal-title">Status Autoatendimento</div>
     <div class="modal-sub">${esc(protocolo)} · atualização em ${esc(atualizado ? dataHoraBR(atualizado) : 'horário não informado')}</div>
     ${documentos.length ? `<div class="auto-documentos-topo"><div class="auto-documentos-botoes">${documentos.map((documento, i) => `<button type="button" class="btn btn-secondary btn-sm" onclick="abrirDocumentoAutoatendimento(${i},this)">Visualizar ${esc(documento.rotulo)}</button>`).join('')}</div><div class="auto-documentos-status" id="autoDocumentosStatus" aria-live="polite"></div></div>` : ''}
+    ${quadroFasesAutoatendimento(registro, eventos)}
     <div class="info-row">
       <div class="info-item"><div class="info-lbl">Situação atual</div><div class="info-val"><span class="badge ${info.badge}">${esc(info.rotulo)}</span></div></div>
       <div class="info-item"><div class="info-lbl">Quiosque</div><div class="info-val">${esc(registro.quiosqueNome) || '—'}</div></div>
@@ -3657,7 +3855,7 @@ function renderHistoricoAutoatendimento() {
     }).join('')}</ol>` : '<div class="chip-empty" style="margin-top:10px">Nenhuma etapa foi registrada.</div>'}
     ${resumoResultado}
     ${mensagens.length ? `<div class="card-title" style="margin-top:22px">Mensagens retornadas pelo SAP</div><div class="tabela-scroll" style="margin-top:8px"><table class="tabela-itens" style="width:100%"><thead><tr><th>Origem</th><th>Mensagem</th></tr></thead><tbody>${mensagens.map((m) => `<tr><td>${esc(m.grupo)}</td><td class="quebra">${esc(m.mensagem)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    <details class="auto-log-tecnico"><summary>Dados técnicos desta execução</summary><pre>${esc(JSON.stringify({ status: registro.status, criadoEm: registro.criadoEm, processamento: p, correcaoLacre: registro.correcaoLacre || null, resultado: registro.resultado || null }, null, 2))}</pre></details>
+    <details class="auto-log-tecnico"><summary>Dados técnicos desta execução</summary><pre>${esc(JSON.stringify({ status: registro.status, criadoEm: registro.criadoEm, processamento: p, correcaoLacre: registro.correcaoLacre || null, resultado: registro.resultado || null, impressao: registro.impressao || null }, null, 2))}</pre></details>
     <div class="modal-actions"><button class="btn btn-secondary" onclick="fecharHistoricoAutoatendimento()">Fechar</button></div>`;
 }
 // Faturado: quando; ainda aberto com parte dos pedidos faturada: quantos
