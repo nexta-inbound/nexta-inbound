@@ -1765,6 +1765,9 @@ async function imprimirDocumentos(registro, { novamente = false } = {}) {
       }
       if (indice < avulsos.length - 1) await aguardar(ESPACO_ENTRE_AVULSOS_MS);
     }
+    // Situação acumulada do protocolo (o que já saiu nesta e nas vezes anteriores), não só desta rodada
+    const naoSairam = todos.filter((documento) => !documentoJaImpresso(protocolo, documento)).map(rotuloDocumento);
+    registrarImpressaoNoFirebase(protocolo, { enviados: todos.length - naoSairam.length, falhas: naoSairam, novamente });
     mostrar((falhas.length
       ? `Não foi possível imprimir: ${[...new Set(falhas)].join(', ')}. Toque em Imprimir novamente.`
       : `${enviados} documento${enviados === 1 ? '' : 's'} enviado${enviados === 1 ? '' : 's'} para a impressora.`)
@@ -1773,6 +1776,22 @@ async function imprimirDocumentos(registro, { novamente = false } = {}) {
     _impressoesProtocolosEmAndamento.delete(protocolo);
     if (naTela()) botao.disabled = false;
   }
+}
+
+// autoatendimento/<protocolo>/impressao: coluna "Impressão" do Status Autoatendimento no portal.
+// Só informativo: se a gravação falhar (sem rede, regra ainda não publicada), a impressão segue igual.
+function registrarImpressaoNoFirebase(protocolo, { enviados, falhas, novamente }) {
+  const dados = {
+    enviadoEm: new Date().toISOString(),
+    documentos: enviados,
+    quiosqueUid: Q.usuario?.uid || '',
+    quiosqueNome: String(Q.usuario?.nome || '').slice(0, 120),
+    reimpressao: Boolean(novamente),
+  };
+  if (falhas.length) dados.falhas = [...new Set(falhas)].join(', ').slice(0, 500);
+  Promise.resolve()
+    .then(() => window._fb.registrarImpressao(protocolo, dados))
+    .catch((e) => console.warn('A impressão não foi registrada no Firebase; o portal não vai mostrá-la.', e));
 }
 
 function imprimirNovamente() {
@@ -3957,6 +3976,8 @@ setTimeout(() => {
     carregarCheckin: (protocolo) => ler('autoatendimento/' + protocolo),
     salvarCheckin: (protocolo, dados) => set(ref(db, 'autoatendimento/' + protocolo), dados),
     enviarCorrecaoLacre: (protocolo, resposta) => set(ref(db, `autoatendimento/${protocolo}/correcaoLacre/resposta`), resposta),
+    // Última vez que este quiosque mandou os documentos para a impressora (o portal mostra na coluna Impressão)
+    registrarImpressao: (protocolo, dados) => set(ref(db, `autoatendimento/${protocolo}/impressao`), dados),
     acompanharCheckin: (protocolo, aoMudar, aoErro) =>
       onValue(ref(db, 'autoatendimento/' + protocolo), (snapshot) => aoMudar(snapshot.val()), aoErro),
     carregarDocumento: (storagePath) => getBlob(storageRef(storage, storagePath)),
