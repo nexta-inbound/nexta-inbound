@@ -12,11 +12,14 @@ const contexts = new WeakMap();
 // Gravar arquivo na pasta não passa pelo banco, então o writesEnabled não protege: até a virada o Outbound novo
 // (inclusive homologação e localhost ?gravar, que usam dados de teste) só LÊ a pasta — pedido da usuária 23/11/2026:
 // "só abrir e ver as roteirizações que já estão na pasta, sem salvar nada". Na virada: true, junto com as gravações.
-const PASTA_HISTORICO_LIBERADA = false;
+// VIRADA 09/12/2026: liberada (Outbound novo é o oficial).
+const PASTA_HISTORICO_LIBERADA = true;
 // Semana de testes (24/11/2026, pedido da usuária): o site publicado grava no nexta-outbound para Arley/Natanael
 // testarem tudo. Só internos têm o Outbound marcado; o que for gravado é apagado na virada pela cópia final
 // (copia_final_outbound.py --nova-foto --aplicar --espelhar). Para voltar a só leitura: false.
-const GRAVACAO_SEMANA_TESTES = true;
+const GRAVACAO_SEMANA_TESTES = false;   // semana de testes encerrada na virada (09/12/2026)
+// VIRADA 09/12/2026 (Amanda): Outbound novo é o OFICIAL — gravações ligadas em produção.
+const PRODUCAO_LIBERADA = true;
 // Histórico de Roteirizações NO BANCO (03/12/2026, pedido da Amanda): salvar/abrir/excluir vão para o nó
 // "roteirizacoes" do nexta-outbound (historico-banco.mjs) e ninguém escolhe pasta. Só admin/interno. Se o banco
 // recusar (regras ainda sem o nó) ou der erro, o sistema volta sozinho para a pasta, como antes. Para desligar: false.
@@ -98,7 +101,7 @@ export function getFirestore(app) {
   // so' com ?gravar na URL. O site publicado (nexta-logistica.com.br) nunca entra aqui. As regras do banco
   // continuam valendo (transportador so' grava o que e' dele).
   const testeLocal = ['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('gravar');
-  const writer = createRealtimeWriter({sdk, database, authorize, writesEnabled: homologacao || testeLocal || GRAVACAO_SEMANA_TESTES});
+  const writer = createRealtimeWriter({sdk, database, authorize, writesEnabled: homologacao || testeLocal || GRAVACAO_SEMANA_TESTES || PRODUCAO_LIBERADA});
   if (!PASTA_HISTORICO_LIBERADA) travarPastaHistoricoSoLeitura();
   // Lida pelo roteirizador (recuperarHandleHistorico) e pelo dashboard; null = segue com a pasta.
   if (HISTORICO_NO_BANCO && !window.__pastaBancoPromise) {
