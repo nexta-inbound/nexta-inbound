@@ -4163,7 +4163,8 @@ if (LEITOR_DESTA_TELA) {
    A leitura segue sozinha para o próximo campo vazio; sem nenhum, a câmera fecha e a tela vai para a conferência.
    Lê o que estiver dentro do quadro (a mira) de dois jeitos, o código de barras primeiro:
    - código de barras: BarcodeDetector do navegador (Chrome do Android) ou, sem ele (Safari do iPhone/iPad), a
-     biblioteca barcode-detector (ZXing em WebAssembly, jsDelivr), baixada na primeira vez que a câmera abre;
+     biblioteca barcode-detector (ZXing em WebAssembly, jsDelivr), baixada na primeira vez que a câmera abre. Sai o que
+     não é do código (o "]C1" que o Android põe na frente, ver limparCodigoCamera); código com letras é ignorado;
    - número impresso (OCR), só quando o código de barras não sai: depois de 1 s sem ler barra nenhuma (contado da
      abertura da câmera e de cada código aceito). Tesseract.js (jsDelivr, ~6 MB na primeira vez, depois fica no
      aparelho), carregado junto com a câmera para estar pronto quando precisar. A imagem passa
@@ -4421,14 +4422,43 @@ async function lerQuadroCamera(sessao) {
   }
   if (sessao === CAM.sessao) CAM.laco = setTimeout(() => lerQuadroCamera(sessao), INTERVALO_CAMERA_MS);
 }
-// Com mais de um código na imagem (dois lacres lado a lado), vale o mais perto do centro (a mira)
+// O texto do código como o leitor devolve, sem o que não é dele: o identificador do tipo de código na frente (padrão
+// AIM, "]C1" = Code 128 GS1; o Chrome do Android manda, num Motorola veio "]C10081300"), separadores GS1 (caractere de
+// controle), espaços e os parênteses dos identificadores GS1 ("(00)81300")
+function limparCodigoCamera(bruto) {
+  return String(bruto || '').replace(/^\][A-Za-z][0-9A-Za-z]/, '').replace(/[\u0000-\u001f\u007f\s]/g, '').replace(/\((\d{2,4})\)/g, '$1');
+}
+// Campo que recebe o próximo código lido pela câmera: o da vez ou, se ele saiu da tela ou travou, o próximo vazio
+function campoDaCamera() {
+  return CAM.alvo?.isConnected && !CAM.alvo.disabled ? CAM.alvo : proximoLacreVazio();
+}
+// Outro campo que já tem este código (é o anterior ainda na frente da câmera): { u, rotulo } ou null
+function campoComOMesmoCodigo(bruto, el) {
+  const i = Number(el.dataset.i), campo = el.dataset.campo, tipo = TIPO_CODIGO(campo);
+  const valor = tipo === 'lacre' ? bruto.replace(/^0+(?=\d)/, '') : bruto;
+  for (const u of compartimentosUsados()) {
+    for (const [outro, rotulo] of camposDoCompartimento(u.c)) {
+      if ((u.i !== i || outro !== campo) && TIPO_CODIGO(outro) === tipo && valorDoCampo(u.c, outro) === valor) return { u, rotulo };
+    }
+  }
+  return null;
+}
+// Com mais de um código na imagem (dois lacres lado a lado), vale o mais perto do centro (a mira), menos se ele já foi
+// lido em outro campo e houver outro ainda não lido (os dois lacres do compartimento entram um depois do outro).
+// Lacre e envelope só têm algarismos: código com letras é outra coisa (QR, etiqueta) e não segura a leitura do número
 function tratarCodigosCamera(codigos, quadro) {
   const cx = quadro.width / 2, cy = quadro.height / 2;
-  const distancia = ({ boundingBox: b }) => Math.hypot(b.x + b.width / 2 - cx, b.y + b.height / 2 - cy);
-  const lido = codigos.filter((c) => String(c.rawValue || '').trim()).sort((a, b) => distancia(a) - distancia(b))[0];
-  if (!lido) return;
+  const distancia = ({ b }) => Math.hypot(b.x + b.width / 2 - cx, b.y + b.height / 2 - cy);
+  const lidos = codigos.map((c) => ({ valor: limparCodigoCamera(c.rawValue), b: c.boundingBox })).filter((c) => c.valor);
+  const numeros = lidos.filter((c) => /^\d+$/.test(c.valor)).sort((a, b) => distancia(a) - distancia(b));
+  const el = campoDaCamera();
+  if (!numeros.length) {
+    if (lidos.length && el) statusCamera(`O código ${lidos[0].valor} não é de lacre nem de envelope (tem letras). Aponte para o código do ${rotuloCampoCamera(el, { minusculo: true })}.`, 'aviso');
+    return;
+  }
+  const lido = (el && numeros.find((c) => !campoComOMesmoCodigo(c.valor, el))) || numeros[0];
   CAM.semBarrasDesde = Date.now(); // código de barras saindo: o número espera
-  votarCodigoCamera(String(lido.rawValue).replace(/\s/g, ''), 'barras');
+  votarCodigoCamera(lido.valor, 'barras');
 }
 // Preto e branco pela média da vizinhança (número gravado em cinza sobre plástico claro, com reflexo): o ponto é
 // preto quando é bem mais escuro que a média em volta. Antes, estica o contraste (1% mais escuro → 0, 1% mais claro → 255).
@@ -4563,8 +4593,9 @@ async function lerNumeroCamera(sessao, video) {
       const { data } = await CAM.ocr.recognize(trecho.canvas, {}, { text: false, blocks: true });
       // Começou antes do último código aceito (é ele ainda) ou a câmera fechou: descarta
       if (sessao !== CAM.sessao || inicio < CAM.aceitoEm || Date.now() < CAM.pausaAte) return;
-      const numero = numeroDoTrecho(data, trecho);
-      if (numero) { votarCodigoCamera(numero, 'numero'); return; }
+      const numero = numeroDoTrecho(data, trecho), el = campoDaCamera();
+      // Número já lido em outro campo (o outro lacre, ainda no quadro): tenta o próximo trecho
+      if (numero && !(el && campoComOMesmoCodigo(numero, el))) { votarCodigoCamera(numero, 'numero'); return; }
     }
   } catch (e) {
     console.warn('Leitura do número falhou', e);
@@ -4599,19 +4630,15 @@ function votarCodigoCamera(bruto, fonte) {
 function usarCodigoDaCamera(bruto, fonte = 'barras') {
   if (!atd || Q.tela !== 'lacres') { fecharCamera(); return; }
   _ultimoToque = Date.now(); // ler pela câmera conta como uso: a pergunta de inatividade não aparece no meio
-  let el = CAM.alvo;
-  if (!el?.isConnected || el.disabled) el = proximoLacreVazio();
+  const el = campoDaCamera();
   if (!el) { fecharCamera(); concluirLeituraLacres(); return; }
   const i = Number(el.dataset.i), campo = el.dataset.campo;
-  const valor = TIPO_CODIGO(campo) === 'lacre' ? bruto.replace(/^0+(?=\d)/, '') : bruto;
   // Igual a um código já lido em outro campo: é o anterior ainda na frente da câmera, não ocupa o campo da vez
-  for (const u of compartimentosUsados()) {
-    for (const [outro, rotulo] of camposDoCompartimento(u.c)) {
-      if ((u.i !== i || outro !== campo) && TIPO_CODIGO(outro) === TIPO_CODIGO(campo) && valorDoCampo(u.c, outro) === valor) {
-        statusCamera(`O código ${valor} já foi lido (${rotulo.toLowerCase()} · ${u.placa} · CT ${pad2(u.indicePlaca)}). Aponte para o próximo.`, 'aviso');
-        return;
-      }
-    }
+  const repetido = campoComOMesmoCodigo(bruto, el);
+  if (repetido) {
+    const { u, rotulo } = repetido, valor = TIPO_CODIGO(campo) === 'lacre' ? bruto.replace(/^0+(?=\d)/, '') : bruto;
+    statusCamera(`O código ${valor} já foi lido (${rotulo.toLowerCase()} · ${u.placa} · CT ${pad2(u.indicePlaca)}). Aponte para o próximo.`, 'aviso');
+    return;
   }
   el.value = bruto;
   digitarLacre(el); // mesmo caminho do leitor USB: tira os zeros da frente do lacre e grava no compartimento
