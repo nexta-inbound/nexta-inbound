@@ -318,15 +318,17 @@ button.resumo-comp:focus-visible { outline: 3px solid var(--accent); outline-off
 .lacres-progresso { font-size: 17px; font-weight: 600; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .lacres-progresso.completo { color: var(--success); }
 .btn-camera { width: 100%; margin: 4px 0 12px; }
-/* Câmera dos lacres: quase tela cheia, fundo escuro; a mira marca o centro (o código mais perto dele é o que vale) */
-.sobreposicao.camera { padding: 0; background: rgba(8, 20, 30, .94); }
+/* Câmera dos lacres: quase tela cheia, fundo escuro; a mira marca o centro (o código mais perto dele é o que vale).
+   O vídeo é posicionado pelo JS (ajustarVideoCamera) para cobrir a caixa: no Safari do iPhone o object-fit não
+   valia e sobravam tarjas pretas dos lados */
+.sobreposicao.camera { padding: 0; background: #08141E; }
 .camera-caixa { width: min(760px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 16px; color: var(--navy-ink); }
 .camera-topo { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
 .camera-rot { font-size: 15px; opacity: .8; }
 .camera-alvo { font-size: 24px; font-weight: 600; line-height: 1.25; }
 .camera-progresso { font-size: 15px; opacity: .85; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.camera-video { position: relative; height: min(58vh, 75vw); border-radius: 14px; overflow: hidden; background: #000; }
-.camera-video video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.camera-video { position: relative; height: min(56vh, 95vw); border-radius: 14px; overflow: hidden; background: #000; }
+.camera-video video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; }
 .camera-mira { position: absolute; left: 8%; right: 8%; top: 30%; bottom: 30%; border: 3px solid rgba(255, 255, 255, .9); border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .35); transition: border-color .15s; pointer-events: none; }
 .camera-mira.ok { border-color: #4ADE80; }
 .camera-mira.erro { border-color: #F87171; }
@@ -334,9 +336,12 @@ button.resumo-comp:focus-visible { outline: 3px solid var(--accent); outline-off
 .camera-status.ok { color: #86EFAC; }
 .camera-status.erro { color: #FCA5A5; }
 .camera-status.aviso { color: #FDE68A; }
-.camera-acoes { display: flex; gap: 12px; }
-.camera-acoes .btn { flex: 1; }
+/* Lanterna e zoom lado a lado; "Fechar câmera" na linha de baixo, inteira */
+.camera-acoes { display: flex; flex-wrap: wrap; gap: 12px; }
+.camera-acoes .btn { flex: 1 1 0; min-width: 0; padding: 0 16px; }
+.camera-acoes .btn-primario { flex-basis: 100%; }
 .camera-acoes .btn-secundario { color: var(--navy-ink); border-color: rgba(255, 255, 255, .5); }
+.camera-acoes .btn-secundario[aria-pressed="true"] { color: #FDE68A; border-color: #FDE68A; background: rgba(253, 230, 138, .14); }
 .lacres .acoes { align-items: center; }
 .lacres .acoes .lacres-progresso { margin-left: auto; }
 .lacres .acoes .lacres-progresso + .btn-primario { margin-left: 0; }
@@ -856,7 +861,7 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
 <div class="sobreposicao camera" id="camera-lacres" role="dialog" aria-modal="true" aria-labelledby="camera-alvo">
   <div class="camera-caixa">
     <div class="camera-topo">
-      <div><div class="camera-rot">Aponte a câmera para o código de barras do</div><div class="camera-alvo" id="camera-alvo"></div></div>
+      <div><div class="camera-rot">Enquadre o código de barras ou o número do</div><div class="camera-alvo" id="camera-alvo"></div></div>
       <div class="camera-progresso" id="camera-progresso"></div>
     </div>
     <div class="camera-video">
@@ -865,7 +870,8 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
     </div>
     <div class="camera-status" id="camera-status" aria-live="polite"></div>
     <div class="camera-acoes">
-      <button class="btn btn-secundario hidden" id="btn-camera-luz" type="button" onclick="alternarLanterna()">Lanterna</button>
+      <button class="btn btn-secundario hidden" id="btn-camera-luz" type="button" aria-pressed="false" onclick="alternarLanterna()">Lanterna</button>
+      <button class="btn btn-secundario hidden" id="btn-camera-zoom" type="button" onclick="alternarZoom()">Zoom</button>
       <button class="btn btn-primario" type="button" onclick="fecharCamera()">Fechar câmera</button>
     </div>
   </div>
@@ -962,9 +968,14 @@ let novo = null;
 // Reimpressão pela tela inicial: check-in concluído (registro), documentos na ordem de impressão e avisos de laudos/aditivos
 let reimp = null;
 // Câmera dos lacres (celular/tablet). sessao: muda a cada abrir/fechar (o que chega depois de fechar é descartado);
-// alvo: campo da vez; ultimo e vezes: o código só vale na 2ª leitura igual seguida (evita leitura errada de código 1D)
-// e, parado na frente da câmera, vale uma vez só
-const CAM = { sessao: 0, stream: null, detector: null, laco: null, ocupado: false, falhas: 0, alvo: null, ultimo: '', vezes: 0, pausaAte: 0, luz: false };
+// alvo: campo da vez; ultimo, ultimoEm, vezes e fontes: o código só vale na 2ª leitura igual (código de barras ou
+// número impresso), e, parado na frente da câmera, vale uma vez só; aceitoEm: leitura do número começada antes disso
+// é de um código anterior; ocr: worker do Tesseract (leitura do número), ocrOcupado/ocrVez; zoom e niveisZoom
+const CAM = {
+  sessao: 0, stream: null, detector: null, laco: null, ocupado: false, falhas: 0, alvo: null, ultimo: '', ultimoEm: 0,
+  vezes: 0, fontes: new Set(), pausaAte: 0, aceitoEm: 0, luz: false, ocr: null, ocrOcupado: false, ocrVez: 0, ocrEm: 0,
+  zoom: 1, niveisZoom: [], quadro: null, semBarrasDesde: 0,
+};
 let _cancelarAcompanhamento = null;
 let _registroProcessamento = null;
 // Barra do faturamento: o maior percentual já mostrado (a barra nunca volta) e o texto da última fase conhecida
@@ -4150,8 +4161,19 @@ if (LEITOR_DESTA_TELA) {
    no campo da vez (o tocado por último ou o próximo vazio, na ordem do leitor: lacres e depois envelopes) e passa
    pelo mesmo caminho do leitor USB (digitarLacre + conferirLacre: zeros da frente, só números, tamanho, repetição).
    A leitura segue sozinha para o próximo campo vazio; sem nenhum, a câmera fecha e a tela vai para a conferência.
-   Decodifica com o BarcodeDetector do navegador (Chrome do Android) ou, sem ele (Safari do iPhone/iPad), com a
-   biblioteca barcode-detector (ZXing em WebAssembly, jsDelivr), baixada só na primeira vez que a câmera abre.
+   Lê o que estiver dentro do quadro (a mira) de dois jeitos, o código de barras primeiro:
+   - código de barras: BarcodeDetector do navegador (Chrome do Android) ou, sem ele (Safari do iPhone/iPad), a
+     biblioteca barcode-detector (ZXing em WebAssembly, jsDelivr), baixada na primeira vez que a câmera abre;
+   - número impresso (OCR), só quando o código de barras não sai: depois de 1 s sem ler barra nenhuma (contado da
+     abertura da câmera e de cada código aceito). Tesseract.js (jsDelivr, ~6 MB na primeira vez, depois fica no
+     aparelho), carregado junto com a câmera para estar pronto quando precisar. A imagem passa
+     para preto e branco pela média da vizinhança (o número gravado no lacre é cinza sobre fundo claro), perde as
+     linhas compridas (bordas) e é separada em trechos de texto (texto de cima, barras, número); o OCR lê um trecho
+     por vez. Só vale número de 5 algarismos ou mais, confiança ≥ 75, inteiro (trecho encostado na borda do recorte
+     ou número que não cobre o trecho todo é recusado).
+   Um código só entra quando sai igual duas vezes (das barras, do número ou um de cada). O código de barras manda:
+   número diferente de um código de barras ainda na conta é ignorado (quem errou foi o OCR). Com zoom no aparelho, abre
+   em 2× (o código fica grande sem chegar perto demais, onde a câmera não foca) e o botão alterna 1×/2×/3×.
    O botão aparece em aparelho de toque com câmera, menos no Windows (o monitor touch do quiosque já tem o leitor USB
    e a webcam dele, se houver, olha para o motorista); ?camera=sim mostra em qualquer um com câmera, ?camera=nao esconde. */
 const CAMERA_MODO = (() => {
@@ -4161,7 +4183,24 @@ const CAMERA_MODO = (() => {
 const LEITOR_CAMERA_URL = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.5/dist/iife/ponyfill.js';
 const LEITOR_CAMERA_SRI = 'sha384-8t95xhsUmHRfwPozqKyHSZVz5xUr9iHGElQJnq82cZ1yjKd2hPXuQeKFMVhtcUJd';
 const FORMATOS_CAMERA = ['code_128', 'code_39', 'code_93', 'codabar', 'itf', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'qr_code', 'data_matrix', 'pdf417'];
+const OCR_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
+const OCR_SRI = 'sha384-2BQ3U3OdKOb0Uczxqr41I9UvZkzr4V9Hv8uSzMMZAlmhsFClvdZX5wi5fDCzG+tM';
+const OCR_CAMINHOS = {
+  workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/worker.min.js',
+  corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@7.0.0',
+  langPath: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int',
+};
+const OCR_DIGITOS_MIN = 5;
+const OCR_CONFIANCA_MIN = 75;
+const OCR_ALTURA_MAX = 480; // px: recorte da mira acima disso é reduzido (custo do preparo da imagem)
+const OCR_ALTURAS = [96, 128]; // px da linha de algarismos entregue ao OCR, alternados (mais alto, mais confiança)
 const INTERVALO_CAMERA_MS = 120;
+const INTERVALO_OCR_MS = 250; // o preparo da imagem do OCR roda na página: não a cada quadro
+const ESPERA_OCR_MS = 1000; // sem código de barras lido por esse tempo, tenta pelo número (com código bom, nem tenta)
+const VOTOS_CAMERA = 2;
+const JANELA_VOTOS_MS = 3000;
+const ZOOM_NIVEIS = [1, 2, 3];
+const ZOOM_INICIAL = 2;
 async function verificarCamera() {
   let mostrar = false;
   if (CAMERA_MODO !== 'nao' && window.isSecureContext && navigator.mediaDevices?.getUserMedia
@@ -4176,20 +4215,20 @@ async function verificarCamera() {
   }
   document.getElementById('btn-camera-lacres').classList.toggle('hidden', !mostrar);
 }
-let _leitorCamera = null;
-function carregarLeitorCamera() {
-  if (window.BarcodeDetectionAPI) return Promise.resolve(window.BarcodeDetectionAPI);
-  _leitorCamera = _leitorCamera || new Promise((ok, falha) => {
+const _scriptsCdn = {};
+function carregarScriptCdn(url, sri, nomeGlobal, descricao) {
+  if (window[nomeGlobal]) return Promise.resolve(window[nomeGlobal]);
+  _scriptsCdn[url] = _scriptsCdn[url] || new Promise((ok, falha) => {
     const s = document.createElement('script');
-    const limite = setTimeout(() => falha(new Error('tempo esgotado ao baixar o leitor de código de barras')), 20000);
-    s.src = LEITOR_CAMERA_URL;
-    s.integrity = LEITOR_CAMERA_SRI;
+    const limite = setTimeout(() => falha(new Error(`tempo esgotado ao baixar ${descricao}`)), 30000);
+    s.src = url;
+    s.integrity = sri;
     s.crossOrigin = 'anonymous';
-    s.onload = () => { clearTimeout(limite); window.BarcodeDetectionAPI ? ok(window.BarcodeDetectionAPI) : falha(new Error('leitor de código de barras indisponível')); };
-    s.onerror = () => { clearTimeout(limite); s.remove(); falha(new Error('sem conexão com o servidor do leitor de código de barras')); };
+    s.onload = () => { clearTimeout(limite); window[nomeGlobal] ? ok(window[nomeGlobal]) : falha(new Error(`${descricao} indisponível`)); };
+    s.onerror = () => { clearTimeout(limite); s.remove(); falha(new Error(`sem conexão para baixar ${descricao}`)); };
     document.head.appendChild(s);
-  }).catch((e) => { _leitorCamera = null; throw e; });
-  return _leitorCamera;
+  }).catch((e) => { delete _scriptsCdn[url]; throw e; });
+  return _scriptsCdn[url];
 }
 // O do navegador quando ele lê Code 128 (o mais comum em lacre); senão, o da biblioteca
 async function criarDetectorCamera() {
@@ -4202,8 +4241,21 @@ async function criarDetectorCamera() {
       console.warn('BarcodeDetector do navegador indisponível; usando a biblioteca.', e);
     }
   }
-  const api = await carregarLeitorCamera();
+  const api = await carregarScriptCdn(LEITOR_CAMERA_URL, LEITOR_CAMERA_SRI, 'BarcodeDetectionAPI', 'o leitor de código de barras');
   return new api.BarcodeDetector({ formats: FORMATOS_CAMERA });
+}
+// Leitura do número: baixada em segundo plano quando a câmera abre; sem ela, a câmera segue só com o código de barras
+let _ocrCamera = null;
+function prepararOcrCamera() {
+  _ocrCamera = _ocrCamera || carregarScriptCdn(OCR_URL, OCR_SRI, 'Tesseract', 'a leitura do número')
+    .then((T) => T.createWorker('eng', 1, OCR_CAMINHOS))
+    .then(async (w) => {
+      await w.setParameters({ tessedit_char_whitelist: '0123456789', tessedit_pageseg_mode: '7' }); // uma linha
+      CAM.ocr = w;
+      return w;
+    })
+    .catch((e) => { console.warn('Leitura do número indisponível; a câmera lê só o código de barras.', e); _ocrCamera = null; });
+  return _ocrCamera;
 }
 function statusCamera(texto, tipo = '') {
   const el = document.getElementById('camera-status');
@@ -4227,26 +4279,29 @@ async function abrirCamera() {
   if (CAM.stream || !atd || Q.tela !== 'lacres') return;
   if (document.activeElement) document.activeElement.blur(); // fecha o teclado do aparelho
   const sessao = ++CAM.sessao;
-  Object.assign(CAM, { alvo: campoEsperandoLeitor(), ultimo: '', vezes: 0, pausaAte: 0, falhas: 0, luz: false });
-  document.getElementById('btn-camera-luz').classList.add('hidden');
+  Object.assign(CAM, { alvo: campoEsperandoLeitor(), ultimo: '', ultimoEm: 0, vezes: 0, fontes: new Set(), pausaAte: 0, aceitoEm: 0, falhas: 0, luz: false, zoom: 1, niveisZoom: [] });
+  ['btn-camera-luz', 'btn-camera-zoom'].forEach((id) => document.getElementById(id).classList.add('hidden'));
   atualizarCameraAlvo();
   statusCamera('Abrindo a câmera…');
   document.getElementById('camera-lacres').classList.add('aberta');
+  prepararOcrCamera();
   let stream = null;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
-    });
+    const video = { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } };
+    if (navigator.mediaDevices.getSupportedConstraints?.().zoom) video.zoom = true; // Chrome só mostra o zoom se pedir
+    stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
     if (sessao !== CAM.sessao) { stream.getTracks().forEach((t) => t.stop()); return; }
     CAM.detector = CAM.detector || await criarDetectorCamera();
     if (sessao !== CAM.sessao) { stream.getTracks().forEach((t) => t.stop()); return; }
     CAM.stream = stream;
-    const video = document.getElementById('camera-video');
-    video.srcObject = stream;
-    await video.play().catch(() => {}); // autoplay + muted: o play explícito só garante no Safari
-    const trilha = stream.getVideoTracks()[0];
-    document.getElementById('btn-camera-luz').classList.toggle('hidden', !trilha?.getCapabilities?.().torch);
+    const el = document.getElementById('camera-video');
+    el.srcObject = stream;
+    await el.play().catch(() => {}); // autoplay + muted: o play explícito só garante no Safari
+    ajustarVideoCamera();
+    await prepararTrilhaCamera(stream.getVideoTracks()[0]);
+    if (sessao !== CAM.sessao) return;
     statusCamera('');
+    CAM.semBarrasDesde = Date.now(); // a espera do número conta da primeira imagem (a abertura pode demorar)
     lerQuadroCamera(sessao);
   } catch (e) {
     console.error(e);
@@ -4258,6 +4313,34 @@ async function abrirCamera() {
         ? 'Nenhuma câmera encontrada neste aparelho. Digite os códigos nos campos.'
         : `Não foi possível abrir a câmera (${e?.message || e}). Digite os códigos nos campos.`, 'erro');
   }
+}
+// Foco contínuo, lanterna e zoom, no que o aparelho oferecer
+async function prepararTrilhaCamera(trilha) {
+  const cap = trilha?.getCapabilities?.() || {};
+  if (cap.focusMode?.includes('continuous')) await trilha.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+  const luz = document.getElementById('btn-camera-luz');
+  luz.classList.toggle('hidden', !cap.torch);
+  luz.setAttribute('aria-pressed', 'false');
+  const z = cap.zoom;
+  CAM.niveisZoom = z && z.max > z.min ? ZOOM_NIVEIS.filter((n) => n >= z.min && n <= z.max) : [];
+  document.getElementById('btn-camera-zoom').classList.toggle('hidden', CAM.niveisZoom.length < 2);
+  if (CAM.niveisZoom.length >= 2) await aplicarZoomCamera(CAM.niveisZoom.includes(ZOOM_INICIAL) ? ZOOM_INICIAL : CAM.niveisZoom.at(-1));
+}
+async function aplicarZoomCamera(nivel) {
+  const trilha = CAM.stream?.getVideoTracks()[0];
+  if (!trilha) return;
+  try {
+    await trilha.applyConstraints({ advanced: [{ zoom: nivel }] });
+    CAM.zoom = nivel;
+  } catch (e) {
+    console.warn('Zoom não aplicado', e);
+  }
+  document.getElementById('btn-camera-zoom').textContent = `Zoom ${CAM.zoom}×`;
+}
+function alternarZoom() {
+  const niveis = CAM.niveisZoom;
+  if (niveis.length < 2) return;
+  aplicarZoomCamera(niveis[(niveis.indexOf(CAM.zoom) + 1) % niveis.length]);
 }
 function fecharCamera() {
   CAM.sessao++;
@@ -4277,37 +4360,243 @@ async function alternarLanterna() {
   } catch (e) {
     CAM.luz = false;
   }
-  document.getElementById('btn-camera-luz').textContent = CAM.luz ? 'Apagar lanterna' : 'Lanterna';
+  document.getElementById('btn-camera-luz').setAttribute('aria-pressed', String(CAM.luz));
+}
+// O vídeo cobre a caixa toda (as sobras ficam de fora, cortadas), centralizado. Devolve a escala e o deslocamento
+// para converter a mira (pixels da tela) em pixels do vídeo
+function ajustarVideoCamera() {
+  const video = document.getElementById('camera-video'), caixa = video.parentElement;
+  const vw = video.videoWidth, vh = video.videoHeight, bw = caixa.clientWidth, bh = caixa.clientHeight;
+  if (!vw || !vh || !bw || !bh) return null;
+  const esc = Math.max(bw / vw, bh / vh), w = vw * esc, h = vh * esc, x = (bw - w) / 2, y = (bh - h) / 2;
+  const estilo = { width: `${w}px`, height: `${h}px`, left: `${x}px`, top: `${y}px` };
+  if (Object.entries(estilo).some(([k, v]) => video.style[k] !== v)) Object.assign(video.style, estilo);
+  return { esc, x, y, vw, vh };
+}
+// Retângulo da mira em pixels do vídeo; margem (fração) aumenta em volta
+function regiaoDaMira(margem = 0) {
+  const g = ajustarVideoCamera();
+  if (!g) return null;
+  const caixa = document.getElementById('camera-video').parentElement.getBoundingClientRect();
+  const m = document.getElementById('camera-mira').getBoundingClientRect();
+  const x0 = (m.left - caixa.left - g.x) / g.esc, x1 = (m.right - caixa.left - g.x) / g.esc;
+  const y0 = (m.top - caixa.top - g.y) / g.esc, y1 = (m.bottom - caixa.top - g.y) / g.esc;
+  const mx = (x1 - x0) * margem, my = (y1 - y0) * margem;
+  const r = { x: Math.max(0, Math.floor(x0 - mx)), y: Math.max(0, Math.floor(y0 - my)) };
+  r.w = Math.min(g.vw, Math.ceil(x1 + mx)) - r.x;
+  r.h = Math.min(g.vh, Math.ceil(y1 + my)) - r.y;
+  return r.w > 16 && r.h > 16 ? r : null;
+}
+function recortarVideo(canvas, video, r, escala = 1) {
+  canvas.width = Math.max(1, Math.round(r.w * escala));
+  canvas.height = Math.max(1, Math.round(r.h * escala));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(video, r.x, r.y, r.w, r.h, 0, 0, canvas.width, canvas.height);
+  return canvas;
 }
 async function lerQuadroCamera(sessao) {
   if (sessao !== CAM.sessao || !CAM.stream) return;
   const video = document.getElementById('camera-video');
-  if (!CAM.ocupado && video.readyState >= 2 && Date.now() >= CAM.pausaAte) {
-    CAM.ocupado = true;
-    try {
-      const codigos = await CAM.detector.detect(video);
-      CAM.falhas = 0;
-      if (sessao === CAM.sessao) tratarCodigosCamera(codigos, video);
-    } catch (e) {
-      console.warn(e);
-      if (++CAM.falhas === 10) statusCamera('O leitor de código de barras não está funcionando neste aparelho. Feche a câmera e digite os códigos.', 'erro');
-    } finally {
-      CAM.ocupado = false;
+  if (video.readyState >= 2 && Date.now() >= CAM.pausaAte) {
+    // Pelo número só sem código de barras lido há ESPERA_OCR_MS; roda no worker do Tesseract, em paralelo às barras
+    const agora = Date.now();
+    if (CAM.ocr && !CAM.ocrOcupado && agora - CAM.ocrEm >= INTERVALO_OCR_MS && agora - CAM.semBarrasDesde >= ESPERA_OCR_MS) lerNumeroCamera(sessao, video);
+    const r = !CAM.ocupado && regiaoDaMira(0.15);
+    if (r) {
+      CAM.ocupado = true;
+      try {
+        // Só a região da mira, na resolução da câmera: a biblioteca não reduz a imagem e não lê o lacre do lado
+        const quadro = recortarVideo(CAM.quadro = CAM.quadro || document.createElement('canvas'), video, r);
+        const codigos = await CAM.detector.detect(quadro);
+        CAM.falhas = 0;
+        if (sessao === CAM.sessao) tratarCodigosCamera(codigos, quadro);
+      } catch (e) {
+        console.warn(e);
+        if (++CAM.falhas === 10) statusCamera('O leitor de código de barras não está funcionando neste aparelho. Feche a câmera e digite os códigos.', 'erro');
+      } finally {
+        CAM.ocupado = false;
+      }
     }
   }
   if (sessao === CAM.sessao) CAM.laco = setTimeout(() => lerQuadroCamera(sessao), INTERVALO_CAMERA_MS);
 }
 // Com mais de um código na imagem (dois lacres lado a lado), vale o mais perto do centro (a mira)
-function tratarCodigosCamera(codigos, video) {
-  const cx = video.videoWidth / 2, cy = video.videoHeight / 2;
+function tratarCodigosCamera(codigos, quadro) {
+  const cx = quadro.width / 2, cy = quadro.height / 2;
   const distancia = ({ boundingBox: b }) => Math.hypot(b.x + b.width / 2 - cx, b.y + b.height / 2 - cy);
   const lido = codigos.filter((c) => String(c.rawValue || '').trim()).sort((a, b) => distancia(a) - distancia(b))[0];
   if (!lido) return;
-  const bruto = String(lido.rawValue).replace(/\s/g, '');
-  if (bruto !== CAM.ultimo) { CAM.ultimo = bruto; CAM.vezes = 1; return; }
-  if (++CAM.vezes === 2) usarCodigoDaCamera(bruto);
+  CAM.semBarrasDesde = Date.now(); // código de barras saindo: o número espera
+  votarCodigoCamera(String(lido.rawValue).replace(/\s/g, ''), 'barras');
 }
-function usarCodigoDaCamera(bruto) {
+// Preto e branco pela média da vizinhança (número gravado em cinza sobre plástico claro, com reflexo): o ponto é
+// preto quando é bem mais escuro que a média em volta. Antes, estica o contraste (1% mais escuro → 0, 1% mais claro → 255).
+// Depois apaga as linhas (apagarLinhas). Devolve os pontos pretos (1) ou null com a imagem sem contraste (nada na
+// frente da câmera): o ruído esticado viraria algarismo
+function binarizarParaOcr(canvas) {
+  const W = canvas.width, H = canvas.height, n = W * H, ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const img = ctx.getImageData(0, 0, W, H), d = img.data, cinza = new Uint8ClampedArray(n), hist = new Uint32Array(256);
+  for (let i = 0; i < n; i++) { cinza[i] = (d[4 * i] * 299 + d[4 * i + 1] * 587 + d[4 * i + 2] * 114) / 1000; hist[cinza[i]]++; }
+  const percentil = (p) => { let s = 0; for (let v = 0; v < 256; v++) { s += hist[v]; if (s >= p * n) return v; } return 255; };
+  const lo = percentil(0.01), hi = percentil(0.99);
+  if (hi - lo < 30) return null;
+  for (let i = 0; i < n; i++) cinza[i] = (cinza[i] - lo) * 255 / (hi - lo);
+  const r = Math.max(8, Math.round(H / 8)), L = W + 1, soma = new Float64Array(L * (H + 1)); // imagem integral
+  for (let y = 0; y < H; y++) {
+    let linha = 0;
+    for (let x = 0; x < W; x++) { linha += cinza[y * W + x]; soma[(y + 1) * L + x + 1] = soma[y * L + x + 1] + linha; }
+  }
+  const preto = new Uint8Array(n);
+  for (let y = 0; y < H; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let x = 0; x < W; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1);
+      const media = (soma[y1 * L + x1] - soma[y0 * L + x1] - soma[y1 * L + x0] + soma[y0 * L + x0]) / ((x1 - x0) * (y1 - y0));
+      preto[y * W + x] = cinza[y * W + x] < media - 12 ? 1 : 0;
+    }
+  }
+  apagarLinhas(preto, W, H);
+  return preto;
+}
+// Bordas da etiqueta e do lacre: trecho preto seguido com mais de 1/4 da largura (na horizontal) ou de metade da
+// altura (na vertical). Grudadas no número, o OCR as juntava aos algarismos. Os traços de um algarismo são bem mais curtos
+function apagarLinhas(preto, W, H) {
+  const apagar = new Uint8Array(W * H);
+  const varrer = (qtd, comprimento, minimo, indice) => {
+    for (let a = 0; a < qtd; a++) {
+      let b = 0;
+      while (b < comprimento) {
+        if (!preto[indice(a, b)]) { b++; continue; }
+        const ini = b;
+        while (b < comprimento && preto[indice(a, b)]) b++;
+        if (b - ini >= minimo) for (let k = ini; k < b; k++) apagar[indice(a, k)] = 1;
+      }
+    }
+  };
+  varrer(H, W, Math.round(W / 4), (y, x) => y * W + x);
+  varrer(W, H, Math.round(H / 2), (x, y) => y * W + x);
+  for (let i = 0; i < W * H; i++) if (apagar[i]) preto[i] = 0;
+}
+// Trechos de texto do recorte, cada um candidato a número: faixas de linhas com tinta separadas por linhas em branco
+// (texto, barras, número) e, em cada faixa, grupos de colunas com tinta separados por vão de mais de meio algarismo
+// (o número de um lado, pedaço do contorno da etiqueta do outro). O OCR recebe um trecho por vez, como uma linha só:
+// com a cena inteira (contorno, plástico, barras) ele se perdia. Trecho que encosta na lateral do recorte é número
+// cortado: fica marcado e não é lido
+function trechosDeTexto(preto, W, H) {
+  const tintaLinha = new Uint32Array(H), minimo = Math.max(3, Math.round(W * 0.02));
+  for (let y = 0; y < H; y++) { let s = 0; for (let x = 0; x < W; x++) s += preto[y * W + x]; tintaLinha[y] = s; }
+  // Faixa alta demais é texto grudado nas barras: corta na linha com menos tinta do meio dela
+  const faixas = [], dividir = (y0, y1, nivel) => {
+    const h = y1 - y0 + 1;
+    if (h > 0.35 * H && nivel < 3) {
+      let menor = y0 + Math.round(h * 0.2), maior = 0;
+      for (let y = y0; y <= y1; y++) maior = Math.max(maior, tintaLinha[y]);
+      for (let y = y0 + Math.round(h * 0.2); y <= y1 - Math.round(h * 0.2); y++) if (tintaLinha[y] < tintaLinha[menor]) menor = y;
+      if (tintaLinha[menor] < maior * 0.15) { dividir(y0, menor - 1, nivel + 1); dividir(menor + 1, y1, nivel + 1); return; }
+    }
+    faixas.push([y0, y1]);
+  };
+  for (let y = 0; y < H;) {
+    if (tintaLinha[y] < minimo) { y++; continue; }
+    const ini = y;
+    while (y < H && tintaLinha[y] >= minimo) y++;
+    dividir(ini, y - 1, 0);
+  }
+  const trechos = [];
+  for (const [y0, y1] of faixas) {
+    const h = y1 - y0 + 1;
+    if (h < 0.1 * H || h > 0.6 * H) continue; // fio ou borrão: não é uma linha de algarismos
+    const tintaColuna = new Uint32Array(W);
+    for (let y = y0; y <= y1; y++) for (let x = 0; x < W; x++) tintaColuna[x] += preto[y * W + x];
+    const vao = Math.max(3, Math.round(h * 0.6));
+    for (let x = 0; x < W;) {
+      if (!tintaColuna[x]) { x++; continue; }
+      const ini = x;
+      let fim = x, branco = 0;
+      while (x < W && branco < vao) { if (tintaColuna[x]) { fim = x; branco = 0; } else branco++; x++; }
+      if (fim - ini + 1 >= 1.5 * h) trechos.push({ x0: ini, x1: fim, y0, y1, h, cortado: ini <= 1 || fim >= W - 2 });
+    }
+  }
+  return trechos;
+}
+// Um trecho num canvas próprio, com margem branca e na altura que o OCR prefere
+function canvasDoTrecho(preto, W, t, alturaAlvo) {
+  const m = Math.round(t.h * 0.35), w = t.x1 - t.x0 + 1 + 2 * m, h = t.y1 - t.y0 + 1 + 2 * m;
+  const base = document.createElement('canvas');
+  base.width = w;
+  base.height = h;
+  const bctx = base.getContext('2d'), img = bctx.createImageData(w, h), d = img.data;
+  d.fill(255);
+  for (let y = t.y0; y <= t.y1; y++) {
+    for (let x = t.x0; x <= t.x1; x++) {
+      if (!preto[y * W + x]) continue;
+      const i = 4 * ((y - t.y0 + m) * w + (x - t.x0 + m));
+      d[i] = d[i + 1] = d[i + 2] = 0;
+    }
+  }
+  bctx.putImageData(img, 0, 0);
+  const esc = alturaAlvo / t.h, canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * esc));
+  canvas.height = Math.max(1, Math.round(h * esc));
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(base, 0, 0, canvas.width, canvas.height);
+  return { canvas, x0: m * esc, x1: (m + t.x1 - t.x0 + 1) * esc };
+}
+async function lerNumeroCamera(sessao, video) {
+  const r = regiaoDaMira(0.2); // além da mira: número inteiro dentro dela não encosta na borda do recorte
+  if (!r) return;
+  CAM.ocrOcupado = true;
+  const inicio = CAM.ocrEm = Date.now();
+  try {
+    const recorte = recortarVideo(document.createElement('canvas'), video, r, Math.min(1, OCR_ALTURA_MAX / r.h));
+    const W = recorte.width, H = recorte.height, preto = binarizarParaOcr(recorte);
+    if (!preto) return;
+    // Os do meio primeiro (a mira); no máximo 3 por vez
+    const trechos = trechosDeTexto(preto, W, H).filter((t) => !t.cortado)
+      .sort((a, b) => Math.hypot((a.x0 + a.x1 - W) / 2, (a.y0 + a.y1 - H) / 2) - Math.hypot((b.x0 + b.x1 - W) / 2, (b.y0 + b.y1 - H) / 2))
+      .slice(0, 3);
+    const altura = OCR_ALTURAS[CAM.ocrVez++ % OCR_ALTURAS.length];
+    for (const t of trechos) {
+      const trecho = canvasDoTrecho(preto, W, t, altura);
+      const { data } = await CAM.ocr.recognize(trecho.canvas, {}, { text: false, blocks: true });
+      // Começou antes do último código aceito (é ele ainda) ou a câmera fechou: descarta
+      if (sessao !== CAM.sessao || inicio < CAM.aceitoEm || Date.now() < CAM.pausaAte) return;
+      const numero = numeroDoTrecho(data, trecho);
+      if (numero) { votarCodigoCamera(numero, 'numero'); return; }
+    }
+  } catch (e) {
+    console.warn('Leitura do número falhou', e);
+  } finally {
+    CAM.ocrOcupado = false;
+  }
+}
+// O número do trecho, se passar: uma palavra só, só algarismos (5 ou mais), confiança mínima, não é um algarismo
+// repetido (as barras lidas como 1111…) e cobre o trecho de ponta a ponta (algarismo largado pelo OCR na ponta →
+// recusa). Vale a caixa da palavra: com algarismos grudados (borrão), as caixas de cada algarismo saem erradas
+function numeroDoTrecho(data, trecho) {
+  const palavras = [];
+  for (const bloco of data?.blocks || []) for (const par of bloco.paragraphs || []) for (const linha of par.lines || []) palavras.push(...(linha.words || []));
+  if (palavras.length !== 1) return ''; // mais de uma palavra: o trecho não é só o número
+  const p = palavras[0], t = String(p.text || '').trim(), b = p.bbox;
+  if (t.length < OCR_DIGITOS_MIN || !/^\d+$/.test(t) || /^(\d)\1+$/.test(t) || p.confidence < OCR_CONFIANCA_MIN || !b) return '';
+  const passo = (b.x1 - b.x0) / t.length;
+  return b.x0 - trecho.x0 > passo * 0.6 || trecho.x1 - b.x1 > passo * 0.6 ? '' : t;
+}
+// Conta as leituras iguais seguidas (código de barras e número contam juntos); leitura diferente recomeça a conta.
+// O código de barras manda: número diferente de um código de barras ainda na conta (não aceito) é ignorado
+function votarCodigoCamera(bruto, fonte) {
+  const lacre = TIPO_CODIGO(CAM.alvo?.dataset.campo || 'lacre1') === 'lacre';
+  const chave = lacre ? bruto.replace(/^0+(?=\d)/, '') : bruto, agora = Date.now();
+  const vigente = agora - CAM.ultimoEm <= JANELA_VOTOS_MS;
+  if (fonte === 'numero' && vigente && chave !== CAM.ultimo && CAM.fontes.has('barras') && CAM.vezes < VOTOS_CAMERA) return;
+  if (chave !== CAM.ultimo || !vigente) Object.assign(CAM, { ultimo: chave, vezes: 0, fontes: new Set() });
+  CAM.ultimoEm = agora;
+  CAM.fontes.add(fonte);
+  if (++CAM.vezes === VOTOS_CAMERA) usarCodigoDaCamera(bruto, CAM.fontes.has('barras') ? 'barras' : 'numero');
+}
+function usarCodigoDaCamera(bruto, fonte = 'barras') {
   if (!atd || Q.tela !== 'lacres') { fecharCamera(); return; }
   _ultimoToque = Date.now(); // ler pela câmera conta como uso: a pergunta de inatividade não aparece no meio
   let el = CAM.alvo;
@@ -4326,14 +4615,16 @@ function usarCodigoDaCamera(bruto) {
   }
   el.value = bruto;
   digitarLacre(el); // mesmo caminho do leitor USB: tira os zeros da frente do lacre e grava no compartimento
-  CAM.pausaAte = Date.now() + 700; // tempo de afastar a câmera do código lido
+  CAM.aceitoEm = Date.now();
+  CAM.pausaAte = CAM.aceitoEm + 700; // tempo de afastar a câmera do código lido
+  CAM.semBarrasDesde = CAM.pausaAte; // no próximo campo, o código de barras de novo tem a vez primeiro
   if (!conferirLacre(el)) {
     sinalDeErro();
     statusCamera(`${atd.erros[`${i}.${campo}`]}: ${el.value}. Leia de novo o ${rotuloCampoCamera(el, { minusculo: true })}.`, 'erro');
     return;
   }
   sinalDeLeitura();
-  statusCamera(`✓ ${el.value} no ${rotuloCampoCamera(el, { minusculo: true })}`, 'ok');
+  statusCamera(`✓ ${el.value} no ${rotuloCampoCamera(el, { minusculo: true })}${fonte === 'numero' ? ' (pelo número)' : ''}`, 'ok');
   const proximo = proximoLacreVazio(el);
   if (!proximo) { fecharCamera(); concluirLeituraLacres(); return; }
   CAM.alvo = proximo;
@@ -4343,6 +4634,8 @@ function usarCodigoDaCamera(bruto) {
 // A câmera não fica ligada fora da leitura dos lacres nem com a página escondida
 document.addEventListener('visibilitychange', () => { if (document.hidden) fecharCamera(); });
 navigator.mediaDevices?.addEventListener?.('devicechange', verificarCamera);
+['loadedmetadata', 'resize'].forEach((ev) => document.getElementById('camera-video').addEventListener(ev, ajustarVideoCamera));
+window.addEventListener('resize', () => { if (CAM.stream) ajustarVideoCamera(); });
 verificarCamera();
 
 atualizarRelogio();
