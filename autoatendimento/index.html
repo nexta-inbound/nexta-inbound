@@ -172,6 +172,12 @@ button, input { font: inherit; color: inherit; }
 .acoes { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
 .acoes .btn-primario { margin-left: auto; min-width: 260px; }
 @media (max-width: 640px) { .acoes .btn { flex: 1 1 100%; } .acoes .btn-primario { order: -1; margin-left: 0; min-width: 0; } }
+/* Tela inicial: os botões dividem a linha em partes iguais e o texto quebra dentro deles (com três, o Continuar não
+   cabia e descia sozinho para a linha de baixo) */
+@media (min-width: 641px) {
+  .acoes-inicio .btn { flex: 1 1 0; min-width: 0; margin-left: 0; padding: 8px 20px; text-align: center; line-height: 1.25; }
+}
+.sem-quebra { white-space: nowrap; }
 
 .alerta { padding: 14px 18px; border: 1px solid var(--danger); border-radius: 12px; background: var(--danger-dim); color: var(--danger); font-size: 17px; font-weight: 600; margin-bottom: 20px; }
 .alerta ul { margin: 6px 0 0 22px; font-weight: 500; }
@@ -396,6 +402,18 @@ button.resumo-comp:focus-visible { outline: 3px solid var(--accent); outline-off
 .documentos-impressao .sub { max-width: none; margin: 8px 0 16px; font-size: 16px; }
 .documentos-status { min-height: 24px; font-size: 18px; font-weight: 600; }
 .btn-reimprimir { width: 100%; min-height: 64px; }
+#reimp-status { flex: 1 1 100%; order: -2; } /* linha própria, acima dos botões, na barra presa embaixo */
+#reimp-status:empty { display: none; }
+/* Reimpressão: um bloco (o próprio botão) por documento, lado a lado; nome em cima, detalhe e "Imprimir" embaixo */
+.reimp-blocos { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.doc-bloco { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "nome nome" "meta acao"; align-content: space-between; gap: 8px 10px; min-height: 80px; padding: 11px 14px; border: 2px solid var(--border-dk); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }
+.doc-bloco .doc-nome { grid-area: nome; font-size: 17px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.doc-bloco .doc-meta { grid-area: meta; align-self: end; font-size: 14px; color: var(--text-muted); }
+.doc-bloco .doc-acao { grid-area: acao; align-self: end; display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; color: var(--accent); }
+.doc-bloco:active:not(:disabled) { transform: translateY(1px); filter: brightness(.96); }
+.doc-bloco:disabled { opacity: .5; cursor: default; }
+.doc-bloco.enviando { opacity: 1; border-color: var(--accent); background: var(--accent-dim); }
+@media (max-width: 560px) { .reimp-blocos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .aditivos-fim { max-width: 720px; margin: 24px auto 0; text-align: left; border-color: var(--accent2); background: var(--accent2-dim); }
 .aditivos-fim .cartao-titulo { color: var(--accent2); }
 .aditivos-fim + .documentos-impressao { margin-top: 16px; }
@@ -544,10 +562,44 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
         <div class="msg-erro"></div>
       </div>
     </div>
-    <div class="acoes">
-      <button class="btn btn-secundario hidden" id="btn-criar-agendamento" type="button" onclick="iniciarNovoAgendamento()">Sem agendamento? Clique para criar</button>
+    <div class="acoes acoes-inicio">
+      <button class="btn btn-secundario hidden" id="btn-criar-agendamento" type="button" onclick="iniciarNovoAgendamento()"><span>Sem agendamento? <span class="sem-quebra">Clique para criar</span></span></button>
+      <button class="btn btn-secundario" type="button" onclick="abrirReimpressao()">Imprimir documentos</button>
       <button class="btn btn-primario" id="btn-buscar" type="button" onclick="buscarAgendamento()">Continuar</button>
     </div>
+  </section>
+
+  <!-- Reimpressão: documentos de um faturamento já concluído nesta base, só pelo protocolo. 1: protocolo -->
+  <section class="tela" id="tela-reimpressao">
+    <div class="titulo">Imprimir documentos</div>
+    <div class="sub">Informe o protocolo do agendamento já faturado.</div>
+    <div class="alerta hidden" id="alerta-reimpressao" role="alert"></div>
+    <div class="campos">
+      <div class="campo" id="c-reimp-protocolo">
+        <label for="in-reimp-protocolo">Protocolo do agendamento</label>
+        <div class="com-prefixo"><span>AG-</span><input id="in-reimp-protocolo" inputmode="numeric" autocomplete="off" maxlength="8" enterkeyhint="go" oninput="digitarProtocolo(this, 'dica-reimp-protocolo')"></div>
+        <div class="dica" id="dica-reimp-protocolo"></div>
+        <div class="msg-erro"></div>
+      </div>
+    </div>
+    <div class="acoes">
+      <button class="btn btn-secundario" type="button" onclick="reiniciar()">Voltar</button>
+      <button class="btn btn-primario" id="btn-reimp-buscar" type="button" onclick="buscarDocumentosReimpressao()">Buscar documentos</button>
+    </div>
+  </section>
+
+  <!-- Reimpressão. 2: todos os documentos de uma vez ou um só (um bloco por documento, para caber sem rolar) -->
+  <section class="tela conferencia" id="tela-reimpressao-docs">
+    <div class="titulo" id="reimp-titulo"></div>
+    <div class="sub">Toque em <b>Imprimir todos</b> ou no bloco do documento que precisa.</div>
+    <div class="cartao"><div class="dados" id="reimp-dados"></div></div>
+    <div class="cartao"><div class="cartao-titulo">Documentos</div><div class="reimp-blocos" id="reimp-documentos"></div></div>
+    <div class="acoes">
+      <div class="documentos-status" id="reimp-status" aria-live="polite"></div>
+      <button class="btn btn-secundario" type="button" onclick="reiniciar()">Voltar ao início</button>
+      <button class="btn btn-primario" id="btn-reimp-todos" type="button" onclick="reimprimir(null)">Imprimir todos</button>
+    </div>
+    <div class="contagem" id="reimp-contagem"></div>
   </section>
 
   <!-- Criar agendamento (motorista sem protocolo). 1: pedidos, só pelo número: o quiosque não mostra lista nenhuma -->
@@ -863,6 +915,8 @@ let atd = null;
 // Agendamento sendo criado no quiosque: pedidos adicionados, motorista { nome, cpf, bp }, veiculo { placas, chave, id,
 // volume }, dados = registro depois de criado
 let novo = null;
+// Reimpressão pela tela inicial: check-in concluído (registro), documentos na ordem de impressão e avisos de laudos/aditivos
+let reimp = null;
 let _cancelarAcompanhamento = null;
 let _registroProcessamento = null;
 // Barra do faturamento: o maior percentual já mostrado (a barra nunca volta) e o texto da última fase conhecida
@@ -1121,7 +1175,7 @@ function iniciarContagem(elId, segundos) {
   _contagem = setInterval(tick, 1000);
 }
 // Telas de lista do check-in: em tela larga usam os lados (as de formulário ficariam com campos compridos demais)
-const TELAS_LARGAS = new Set(['agendamento', 'alocacao', 'lacres', 'revisao']);
+const TELAS_LARGAS = new Set(['agendamento', 'alocacao', 'lacres', 'revisao', 'reimpressao-docs']);
 function mostrarTela(nome) {
   Q.tela = nome;
   pararContagem();
@@ -1149,6 +1203,7 @@ function mostrarAviso({ titulo, texto, tipo = 'atencao' }) {
 function reiniciar() {
   if (_cancelarAcompanhamento) { _cancelarAcompanhamento(); _cancelarAcompanhamento = null; }
   atd = null;
+  reimp = null;
   limparNovoAgendamento();
   _registroProcessamento = null;
   Q.falhasBusca = 0;
@@ -1205,6 +1260,7 @@ function laudosDoRegistro(registro, laudosBase) {
       const laudo = laudosBase?.[p.id];
       if (!laudo?.storagePath) { faltando.add(p.rotulo); continue; }
       daNota.push({ ...laudo, produto: p.id, rotulo: `Laudo de análise ${p.rotulo}`,
+        detalhe: nota.notaFiscal ? `NF-e ${nota.notaFiscal}` : '', // bloco da reimpressão
         chaveImpressao: `${laudo.storagePath}#${nota.storagePath}` }); // o mesmo laudo sai uma vez por NF
     }
     porNota.set(nota.storagePath, daNota);
@@ -1669,6 +1725,55 @@ async function baixarPdfDocumento(documento) {
   throw ultimoErro;
 }
 
+// Baixa os documentos e manda à impressora da estação num PDF só (um trabalho de impressão); sem a biblioteca de PDF,
+// ou se o PDF junto não abrir, um por um. Marca no controle local o que saiu. Devolve { enviados, falhas: rótulos }
+async function enviarParaImpressora(protocolo, documentos, mostrar) {
+  const falhas = [];
+  mostrar(`Preparando ${documentos.length} documento${documentos.length === 1 ? '' : 's'} para a impressora…`);
+  const baixados = [];
+  for (const documento of documentos) {
+    try {
+      baixados.push({ documento, blob: await baixarPdfDocumento(documento) });
+    } catch (e) {
+      console.error(`Falha ao baixar ${rotuloDocumento(documento)}`, e);
+      falhas.push(rotuloDocumento(documento));
+    }
+  }
+  let avulsos = baixados, enviados = 0;
+  try {
+    const junto = await juntarParaImpressao(baixados);
+    if (junto.pdf) {
+      mostrar('Enviando os documentos para a impressora…');
+      await imprimirPdfNaEstacao(junto.pdf, `Documentos ${protocolo}`);
+      junto.juntados.forEach(({ documento }) => registrarDocumentoImpresso(protocolo, documento));
+      enviados += junto.juntados.length;
+    }
+    avulsos = junto.avulsos;
+  } catch (e) {
+    // Sem a biblioteca de PDF, ou o PDF junto não abriu: vai um por um, como veio
+    console.warn('Não foi possível mandar os documentos num PDF só; enviando um por um.', e);
+  }
+  for (let indice = 0; indice < avulsos.length; indice += 1) {
+    const { documento, blob } = avulsos[indice];
+    if (avulsos.length > 1) mostrar(`Enviando documento ${indice + 1} de ${avulsos.length} para a impressora…`);
+    try {
+      // Sem o PDF junto, cada via é um trabalho de impressão, com o mesmo intervalo usado entre os documentos
+      const copias = copiasDoDocumento(documento);
+      for (let via = 1; via <= copias; via += 1) {
+        if (via > 1) await aguardar(ESPACO_ENTRE_AVULSOS_MS);
+        await imprimirPdfNaEstacao(blob, copias > 1 ? `${documento.rotulo || 'documento'} (via ${via})` : documento.rotulo);
+      }
+      registrarDocumentoImpresso(protocolo, documento);
+      enviados += 1;
+    } catch (e) {
+      console.error(`Falha ao imprimir ${rotuloDocumento(documento)}`, e);
+      falhas.push(rotuloDocumento(documento));
+    }
+    if (indice < avulsos.length - 1) await aguardar(ESPACO_ENTRE_AVULSOS_MS);
+  }
+  return { enviados, falhas };
+}
+
 // Envia à impressora da estação a ordem, a amostragem, a retirada de aditivos e cada DANFE com os laudos e o boleto
 // dela, num PDF só (um trabalho de impressão). Na primeira vez pula o que já saiu (quiosque recarregado); com
 // novamente = true (botão Imprimir novamente) reenvia tudo.
@@ -1681,7 +1786,6 @@ async function imprimirDocumentos(registro, { novamente = false } = {}) {
   const status = document.getElementById('fim-documentos-status');
   const botao = document.getElementById('btn-imprimir-novamente');
   const mostrar = (texto) => { if (naTela()) status.textContent = texto; };
-  const falhas = [];
   botao.disabled = true;
   try {
     mostrar('Preparando a impressão…');
@@ -1697,48 +1801,7 @@ async function imprimirDocumentos(registro, { novamente = false } = {}) {
       mostrar(todos.length ? 'Documentos já enviados para a impressora.' + avisos : avisos.trim());
       return;
     }
-    mostrar(`Preparando ${pendentes.length} documento${pendentes.length === 1 ? '' : 's'} para a impressora…`);
-    const baixados = [];
-    for (const documento of pendentes) {
-      try {
-        baixados.push({ documento, blob: await baixarPdfDocumento(documento) });
-      } catch (e) {
-        console.error(`Falha ao baixar ${rotuloDocumento(documento)}`, e);
-        falhas.push(rotuloDocumento(documento));
-      }
-    }
-    let avulsos = baixados, enviados = 0;
-    try {
-      const junto = await juntarParaImpressao(baixados);
-      if (junto.pdf) {
-        mostrar('Enviando os documentos para a impressora…');
-        await imprimirPdfNaEstacao(junto.pdf, `Documentos ${protocolo}`);
-        junto.juntados.forEach(({ documento }) => registrarDocumentoImpresso(protocolo, documento));
-        enviados += junto.juntados.length;
-      }
-      avulsos = junto.avulsos;
-    } catch (e) {
-      // Sem a biblioteca de PDF, ou o PDF junto não abriu: vai um por um, como veio
-      console.warn('Não foi possível mandar os documentos num PDF só; enviando um por um.', e);
-    }
-    for (let indice = 0; indice < avulsos.length; indice += 1) {
-      const { documento, blob } = avulsos[indice];
-      if (avulsos.length > 1) mostrar(`Enviando documento ${indice + 1} de ${avulsos.length} para a impressora…`);
-      try {
-        // Sem o PDF junto, cada via é um trabalho de impressão, com o mesmo intervalo usado entre os documentos
-        const copias = copiasDoDocumento(documento);
-        for (let via = 1; via <= copias; via += 1) {
-          if (via > 1) await aguardar(ESPACO_ENTRE_AVULSOS_MS);
-          await imprimirPdfNaEstacao(blob, copias > 1 ? `${documento.rotulo || 'documento'} (via ${via})` : documento.rotulo);
-        }
-        registrarDocumentoImpresso(protocolo, documento);
-        enviados += 1;
-      } catch (e) {
-        console.error(`Falha ao imprimir ${rotuloDocumento(documento)}`, e);
-        falhas.push(rotuloDocumento(documento));
-      }
-      if (indice < avulsos.length - 1) await aguardar(ESPACO_ENTRE_AVULSOS_MS);
-    }
+    const { enviados, falhas } = await enviarParaImpressora(protocolo, pendentes, mostrar);
     // Situação acumulada do protocolo (o que já saiu nesta e nas vezes anteriores), não só desta rodada
     const naoSairam = todos.filter((documento) => !documentoJaImpresso(protocolo, documento)).map(rotuloDocumento);
     registrarImpressaoNoFirebase(protocolo, { enviados: todos.length - naoSairam.length, falhas: naoSairam, novamente });
@@ -1773,6 +1836,121 @@ function imprimirNovamente() {
   if (Q.tela !== 'fim' || !registro?.protocolo) return;
   iniciarContagem('fim-contagem', TEMPO_TELA_FIM); // não volta ao início no meio da reimpressão
   void imprimirDocumentos(registro, { novamente: true });
+}
+
+/* ── REIMPRESSÃO ── botão "Imprimir documentos" da tela inicial: documentos de um faturamento já concluído nesta base,
+   só pelo protocolo; todos (na mesma ordem e com as mesmas vias da impressão automática) ou um de cada vez. A folha de
+   aditivos só sai se já foi gerada: a reimpressão nunca cria uma (o motorista retiraria os frascos de novo). Os laudos
+   são os atuais do terminal (laudosAnalise/), como no Imprimir novamente. */
+function abrirReimpressao() {
+  reimp = null;
+  const campo = document.getElementById('in-reimp-protocolo');
+  campo.value = document.getElementById('in-protocolo').value; // protocolo já digitado na tela inicial
+  digitarProtocolo(campo, 'dica-reimp-protocolo');
+  marcarErro('c-reimp-protocolo', '');
+  mostrarAlerta('alerta-reimpressao', '');
+  if (document.activeElement) document.activeElement.blur();
+  mostrarTela('reimpressao');
+}
+// Motivo de não reimprimir ('' quando pode)
+function problemaReimpressao(protocolo, registro) {
+  if (!registro || registro.status === 'inconsistente') return `Não encontramos faturamento do agendamento ${protocolo}. Confira o número.`;
+  if (registro.baseId !== Q.terminal) return `O agendamento ${protocolo} não foi faturado nesta base. Peça os documentos ao guichê.`;
+  if (['aguardando', 'processando', 'aguardando_correcao_lacre'].includes(registro.status)) {
+    return `O faturamento do agendamento ${protocolo} ainda não terminou. Os documentos saem quando ele for concluído.`;
+  }
+  if (registro.status !== 'concluido') return `O faturamento do agendamento ${protocolo} não foi concluído. Procure o faturamento.`;
+  if (!documentosParaImpressao(registro.documentos).length) return `O agendamento ${protocolo} não tem documentos para imprimir. Procure o guichê.`;
+  return '';
+}
+async function buscarDocumentosReimpressao() {
+  const btn = document.getElementById('btn-reimp-buscar');
+  if (btn.disabled) return;
+  const protocolo = protocoloDoTexto(document.getElementById('in-reimp-protocolo').value);
+  marcarErro('c-reimp-protocolo', protocolo ? '' : 'Digite o número do protocolo.');
+  mostrarAlerta('alerta-reimpressao', '');
+  if (!protocolo) return;
+  btn.disabled = true; btn.textContent = 'Buscando…';
+  try {
+    const registro = await window._fb.carregarCheckin(protocolo);
+    if (Q.tela !== 'reimpressao') return;
+    const problema = problemaReimpressao(protocolo, registro);
+    if (problema) { mostrarAlerta('alerta-reimpressao', esc(problema)); return; }
+    const folhaJaGerada = registro.fichaAditivos?.storagePath || _folhasAditivos.has(protocolo);
+    const [laudos, aditivos] = await Promise.all([
+      carregarLaudosDoRegistro(registro),
+      folhaJaGerada ? prepararFolhaAditivos(registro) : { itens: [] },
+    ]);
+    if (Q.tela !== 'reimpressao') return;
+    reimp = {
+      registro,
+      documentos: documentosParaImpressao(registro.documentos, laudos, aditivos.documento),
+      avisos: avisoLaudos(laudos) + avisoAditivos(aditivos),
+    };
+    renderReimpressao();
+    if (document.activeElement) document.activeElement.blur();
+    mostrarTela('reimpressao-docs');
+    iniciarContagem('reimp-contagem', TEMPO_TELA_FIM);
+  } catch (e) {
+    console.error(e);
+    mostrarAlerta('alerta-reimpressao', ehErroPermissao(e)
+      ? 'O quiosque não tem permissão para consultar este protocolo. Chame a equipe Nexta.'
+      : 'Sem conexão com o sistema. Tente de novo em instantes.');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Buscar documentos';
+  }
+}
+function renderReimpressao() {
+  const { registro, documentos } = reimp;
+  document.getElementById('reimp-titulo').textContent = `Documentos do ${registro.protocolo}`;
+  document.getElementById('reimp-dados').innerHTML = [
+    dado('Carregamento', formatDataBR(registro.dataCarregamento)),
+    dado('Placas', Object.values(registro.placas || {}).join(' + ') || registro.placa, true),
+    dado('Ordem de frete', registro.resultado?.ordemFrete || registro.documentos?.ordemFrete, true),
+  ].join('');
+  document.getElementById('reimp-documentos').innerHTML = documentos.map((d, i) => {
+    const copias = copiasDoDocumento(d);
+    const meta = [d.detalhe, copias > 1 ? `${copias} vias` : ''].filter(Boolean).join(' · ');
+    return `<button class="doc-bloco" type="button" data-indice="${i}" onclick="reimprimir(${i})">
+      <span class="doc-nome">${esc(rotuloDocumento(d))}</span>${meta ? `<span class="doc-meta">${esc(meta)}</span>` : ''}
+      <span class="doc-acao">${htmlAcaoBloco('Imprimir')}</span>
+    </button>`;
+  }).join('');
+  document.getElementById('reimp-status').textContent = reimp.avisos.trim();
+}
+const ICONE_IMPRESSORA = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="6" y="14" width="12" height="7" rx="1"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/></svg>';
+function htmlAcaoBloco(texto) { return `${ICONE_IMPRESSORA}${esc(texto)}`; }
+// indice null = todos os documentos; senão, só o do bloco tocado
+async function reimprimir(indice) {
+  if (!reimp || Q.tela !== 'reimpressao-docs') return;
+  const atual = reimp, protocolo = atual.registro.protocolo;
+  if (_impressoesProtocolosEmAndamento.has(protocolo)) return;
+  const escolhidos = indice == null ? atual.documentos : [atual.documentos[indice]].filter(Boolean);
+  if (!escolhidos.length) return;
+  const naTela = () => Q.tela === 'reimpressao-docs' && reimp === atual;
+  const mostrar = (texto) => { if (naTela()) document.getElementById('reimp-status').textContent = texto; };
+  const botoes = () => document.querySelectorAll('#btn-reimp-todos, #reimp-documentos button');
+  // Bloco tocado: fica destacado com "Enviando…" enquanto os outros esperam
+  const bloco = indice == null ? null : document.querySelector(`#reimp-documentos [data-indice="${indice}"]`);
+  _impressoesProtocolosEmAndamento.add(protocolo);
+  botoes().forEach((b) => { b.disabled = true; });
+  if (bloco) { bloco.classList.add('enviando'); bloco.querySelector('.doc-acao').innerHTML = htmlAcaoBloco('Enviando…'); }
+  iniciarContagem('reimp-contagem', TEMPO_TELA_FIM); // não volta ao início no meio da impressão
+  try {
+    const { enviados, falhas } = await enviarParaImpressora(protocolo, escolhidos, mostrar);
+    registrarImpressaoNoFirebase(protocolo, { enviados, falhas, novamente: true });
+    mostrar((falhas.length
+      ? `Não foi possível imprimir: ${[...new Set(falhas)].join(', ')}. Tente de novo.`
+      : `${enviados} documento${enviados === 1 ? '' : 's'} enviado${enviados === 1 ? '' : 's'} para a impressora.`)
+      + (indice == null ? atual.avisos : ''));
+  } finally {
+    _impressoesProtocolosEmAndamento.delete(protocolo);
+    if (naTela()) {
+      botoes().forEach((b) => { b.disabled = false; });
+      if (bloco) { bloco.classList.remove('enviando'); bloco.querySelector('.doc-acao').innerHTML = htmlAcaoBloco('Imprimir'); }
+      iniciarContagem('reimp-contagem', TEMPO_TELA_FIM);
+    }
+  }
 }
 function mostrarAlerta(id, html) {
   const el = document.getElementById(id);
@@ -1952,10 +2130,10 @@ function protocoloDoTexto(v) {
   return digitos ? 'AG-' + digitos.padStart(6, '0') : '';
 }
 // Enquanto digita, a dica mostra o protocolo completo que vai ser buscado
-function digitarProtocolo(el) {
+function digitarProtocolo(el, dicaId = 'dica-protocolo') {
   el.value = soDigitos(el.value);
   const protocolo = protocoloDoTexto(el.value);
-  document.getElementById('dica-protocolo').innerHTML = protocolo ? `Protocolo <b class="mono">${protocolo}</b>` : '';
+  document.getElementById(dicaId).innerHTML = protocolo ? `Protocolo <b class="mono">${protocolo}</b>` : '';
 }
 function lerIdentificacao() {
   return {
@@ -3614,7 +3792,7 @@ async function processarFaturamento() {
 /* ── INATIVIDADE: motorista foi embora no meio do check-in → apaga e volta ao início ── */
 let _ultimoToque = Date.now();
 function emAtendimento() {
-  if (['agendamento', 'alocacao', 'lacres', 'revisao', 'inconsistencia', 'novo-pedidos', 'novo-veiculo'].includes(Q.tela)) return true;
+  if (['agendamento', 'alocacao', 'lacres', 'revisao', 'inconsistencia', 'novo-pedidos', 'novo-veiculo', 'reimpressao'].includes(Q.tela)) return true;
   return Q.tela === 'inicio' && ['in-protocolo', 'in-cpf', 'in-placa'].some((id) => document.getElementById(id).value);
 }
 function fecharInatividade() { document.getElementById('inatividade').classList.remove('aberta'); }
@@ -3645,6 +3823,7 @@ document.addEventListener('keydown', (ev) => {
   if (ev.target.id === 'menu-senha') { ev.target.blur(); return; } // duas ações no menu: a equipe toca na que quer
   if (ev.target.id === 'in-placa') { buscarAgendamento(); return; }
   if (ev.target.id === 'in-novo-pedido') { adicionarPedidoNovo(); return; }
+  if (ev.target.id === 'in-reimp-protocolo') { buscarDocumentosReimpressao(); return; }
   if (ev.target.id === 'in-novo-carreta2') { conferirMotoristaVeiculo(); return; }
   if (ev.target.id === 'correcao-lacre-valor') { enviarCorrecaoLacre(); return; }
   if (ev.target.closest('#lista-lacres')) { enterNoLacre(ev.target); return; }
