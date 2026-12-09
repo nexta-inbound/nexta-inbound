@@ -317,6 +317,26 @@ button.resumo-comp:focus-visible { outline: 3px solid var(--accent); outline-off
 .lacres .sub { margin: 4px 0 8px; }
 .lacres-progresso { font-size: 17px; font-weight: 600; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .lacres-progresso.completo { color: var(--success); }
+.btn-camera { width: 100%; margin: 4px 0 12px; }
+/* Câmera dos lacres: quase tela cheia, fundo escuro; a mira marca o centro (o código mais perto dele é o que vale) */
+.sobreposicao.camera { padding: 0; background: rgba(8, 20, 30, .94); }
+.camera-caixa { width: min(760px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 16px; color: var(--navy-ink); }
+.camera-topo { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.camera-rot { font-size: 15px; opacity: .8; }
+.camera-alvo { font-size: 24px; font-weight: 600; line-height: 1.25; }
+.camera-progresso { font-size: 15px; opacity: .85; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.camera-video { position: relative; height: min(58vh, 75vw); border-radius: 14px; overflow: hidden; background: #000; }
+.camera-video video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.camera-mira { position: absolute; left: 8%; right: 8%; top: 30%; bottom: 30%; border: 3px solid rgba(255, 255, 255, .9); border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .35); transition: border-color .15s; pointer-events: none; }
+.camera-mira.ok { border-color: #4ADE80; }
+.camera-mira.erro { border-color: #F87171; }
+.camera-status { min-height: 26px; font-size: 18px; font-weight: 600; }
+.camera-status.ok { color: #86EFAC; }
+.camera-status.erro { color: #FCA5A5; }
+.camera-status.aviso { color: #FDE68A; }
+.camera-acoes { display: flex; gap: 12px; }
+.camera-acoes .btn { flex: 1; }
+.camera-acoes .btn-secundario { color: var(--navy-ink); border-color: rgba(255, 255, 255, .5); }
 .lacres .acoes { align-items: center; }
 .lacres .acoes .lacres-progresso { margin-left: auto; }
 .lacres .acoes .lacres-progresso + .btn-primario { margin-left: 0; }
@@ -688,6 +708,11 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
     <div class="titulo">Lacres e envelopes</div>
     <div id="lacres-leitura">
       <div class="sub" id="lacres-instrucao">Passe o leitor nos lacres de cada compartimento e depois nos envelopes de amostra.</div>
+      <!-- Só em celular/tablet com câmera (verificarCamera) -->
+      <button class="btn btn-secundario btn-camera hidden" id="btn-camera-lacres" type="button" onclick="abrirCamera()">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>
+        Ler com a câmera
+      </button>
       <div class="alerta hidden" id="alerta-lacres" role="alert"></div>
       <div class="tabela-lacres" id="lista-lacres"></div>
       <div class="acoes">
@@ -827,6 +852,25 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
   </div>
 </div>
 
+<!-- Lacres e envelopes pela câmera (celular/tablet): cada código lido entra no campo da vez, como no leitor USB -->
+<div class="sobreposicao camera" id="camera-lacres" role="dialog" aria-modal="true" aria-labelledby="camera-alvo">
+  <div class="camera-caixa">
+    <div class="camera-topo">
+      <div><div class="camera-rot">Aponte a câmera para o código de barras do</div><div class="camera-alvo" id="camera-alvo"></div></div>
+      <div class="camera-progresso" id="camera-progresso"></div>
+    </div>
+    <div class="camera-video">
+      <video id="camera-video" playsinline muted autoplay></video>
+      <div class="camera-mira" id="camera-mira"></div>
+    </div>
+    <div class="camera-status" id="camera-status" aria-live="polite"></div>
+    <div class="camera-acoes">
+      <button class="btn btn-secundario hidden" id="btn-camera-luz" type="button" onclick="alternarLanterna()">Lanterna</button>
+      <button class="btn btn-primario" type="button" onclick="fecharCamera()">Fechar câmera</button>
+    </div>
+  </div>
+</div>
+
 <div class="sobreposicao" id="inatividade" role="dialog" aria-modal="true" aria-labelledby="inatividade-titulo">
   <div class="caixa">
     <div class="titulo" id="inatividade-titulo" style="font-size:26px">Ainda está aí?</div>
@@ -917,6 +961,10 @@ let atd = null;
 let novo = null;
 // Reimpressão pela tela inicial: check-in concluído (registro), documentos na ordem de impressão e avisos de laudos/aditivos
 let reimp = null;
+// Câmera dos lacres (celular/tablet). sessao: muda a cada abrir/fechar (o que chega depois de fechar é descartado);
+// alvo: campo da vez; ultimo e vezes: o código só vale na 2ª leitura igual seguida (evita leitura errada de código 1D)
+// e, parado na frente da câmera, vale uma vez só
+const CAM = { sessao: 0, stream: null, detector: null, laco: null, ocupado: false, falhas: 0, alvo: null, ultimo: '', vezes: 0, pausaAte: 0, luz: false };
 let _cancelarAcompanhamento = null;
 let _registroProcessamento = null;
 // Barra do faturamento: o maior percentual já mostrado (a barra nunca volta) e o texto da última fase conhecida
@@ -1177,6 +1225,7 @@ function iniciarContagem(elId, segundos) {
 // Telas de lista do check-in: em tela larga usam os lados (as de formulário ficariam com campos compridos demais)
 const TELAS_LARGAS = new Set(['agendamento', 'alocacao', 'lacres', 'revisao', 'reimpressao-docs']);
 function mostrarTela(nome) {
+  if (nome !== 'lacres') fecharCamera();
   Q.tela = nome;
   pararContagem();
   document.querySelectorAll('.tela').forEach((el) => el.classList.toggle('ativa', el.id === 'tela-' + nome));
@@ -3349,6 +3398,19 @@ function sinalDeErro() {
   } catch (e) { /* aparelho sem som: o campo em vermelho já avisa */ }
   navigator.vibrate?.(200);
 }
+// Bipe agudo e curto quando a câmera lê um código certo (o leitor USB já bipa sozinho)
+function sinalDeLeitura() {
+  try {
+    _somErro = _somErro || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = _somErro.createOscillator(), volume = _somErro.createGain();
+    osc.frequency.value = 1320;
+    volume.gain.value = 0.08;
+    osc.connect(volume).connect(_somErro.destination);
+    osc.start();
+    osc.stop(_somErro.currentTime + 0.08);
+  } catch (e) { /* aparelho sem som: a mira fica verde */ }
+  navigator.vibrate?.(60);
+}
 // Mesmas regras do cockpit: todo compartimento carregado tem os lacres definidos pelo perfil e o envelope; os códigos
 // não se repetem no carregamento (validar_unicidade_dados_compartimentos)
 function validarLacres() {
@@ -4083,6 +4145,205 @@ if (LEITOR_DESTA_TELA) {
     _leituraDeOutraTela.ate = agora + 400;
   }, true);
 }
+
+/* ── CÂMERA ── Em celular ou tablet, os lacres e os envelopes também podem ser lidos pela câmera. Cada código lido entra
+   no campo da vez (o tocado por último ou o próximo vazio, na ordem do leitor: lacres e depois envelopes) e passa
+   pelo mesmo caminho do leitor USB (digitarLacre + conferirLacre: zeros da frente, só números, tamanho, repetição).
+   A leitura segue sozinha para o próximo campo vazio; sem nenhum, a câmera fecha e a tela vai para a conferência.
+   Decodifica com o BarcodeDetector do navegador (Chrome do Android) ou, sem ele (Safari do iPhone/iPad), com a
+   biblioteca barcode-detector (ZXing em WebAssembly, jsDelivr), baixada só na primeira vez que a câmera abre.
+   O botão aparece em aparelho de toque com câmera, menos no Windows (o monitor touch do quiosque já tem o leitor USB
+   e a webcam dele, se houver, olha para o motorista); ?camera=sim mostra em qualquer um com câmera, ?camera=nao esconde. */
+const CAMERA_MODO = (() => {
+  const p = (new URLSearchParams(location.search).get('camera') || '').toLowerCase();
+  return p === 'sim' || p === 'nao' ? p : 'auto';
+})();
+const LEITOR_CAMERA_URL = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.5/dist/iife/ponyfill.js';
+const LEITOR_CAMERA_SRI = 'sha384-8t95xhsUmHRfwPozqKyHSZVz5xUr9iHGElQJnq82cZ1yjKd2hPXuQeKFMVhtcUJd';
+const FORMATOS_CAMERA = ['code_128', 'code_39', 'code_93', 'codabar', 'itf', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'qr_code', 'data_matrix', 'pdf417'];
+const INTERVALO_CAMERA_MS = 120;
+async function verificarCamera() {
+  let mostrar = false;
+  if (CAMERA_MODO !== 'nao' && window.isSecureContext && navigator.mediaDevices?.getUserMedia
+      && (CAMERA_MODO === 'sim' || (matchMedia('(pointer: coarse)').matches && !/Windows/i.test(navigator.userAgent)))) {
+    try {
+      // Antes da permissão, alguns navegadores não listam nada: só esconde quando a lista diz que não há câmera
+      const aparelhos = await navigator.mediaDevices.enumerateDevices();
+      mostrar = !aparelhos.length || aparelhos.some((d) => d.kind === 'videoinput');
+    } catch (e) {
+      mostrar = true;
+    }
+  }
+  document.getElementById('btn-camera-lacres').classList.toggle('hidden', !mostrar);
+}
+let _leitorCamera = null;
+function carregarLeitorCamera() {
+  if (window.BarcodeDetectionAPI) return Promise.resolve(window.BarcodeDetectionAPI);
+  _leitorCamera = _leitorCamera || new Promise((ok, falha) => {
+    const s = document.createElement('script');
+    const limite = setTimeout(() => falha(new Error('tempo esgotado ao baixar o leitor de código de barras')), 20000);
+    s.src = LEITOR_CAMERA_URL;
+    s.integrity = LEITOR_CAMERA_SRI;
+    s.crossOrigin = 'anonymous';
+    s.onload = () => { clearTimeout(limite); window.BarcodeDetectionAPI ? ok(window.BarcodeDetectionAPI) : falha(new Error('leitor de código de barras indisponível')); };
+    s.onerror = () => { clearTimeout(limite); s.remove(); falha(new Error('sem conexão com o servidor do leitor de código de barras')); };
+    document.head.appendChild(s);
+  }).catch((e) => { _leitorCamera = null; throw e; });
+  return _leitorCamera;
+}
+// O do navegador quando ele lê Code 128 (o mais comum em lacre); senão, o da biblioteca
+async function criarDetectorCamera() {
+  if (window.BarcodeDetector) {
+    try {
+      const suportados = await window.BarcodeDetector.getSupportedFormats();
+      const formatos = FORMATOS_CAMERA.filter((f) => suportados.includes(f));
+      if (formatos.includes('code_128')) return new window.BarcodeDetector({ formats: formatos });
+    } catch (e) {
+      console.warn('BarcodeDetector do navegador indisponível; usando a biblioteca.', e);
+    }
+  }
+  const api = await carregarLeitorCamera();
+  return new api.BarcodeDetector({ formats: FORMATOS_CAMERA });
+}
+function statusCamera(texto, tipo = '') {
+  const el = document.getElementById('camera-status');
+  el.textContent = texto;
+  el.className = 'camera-status' + (tipo ? ' ' + tipo : '');
+  const mira = document.getElementById('camera-mira');
+  mira.classList.toggle('ok', tipo === 'ok');
+  mira.classList.toggle('erro', tipo === 'erro');
+}
+// "Lacre 2 · NZU2G69 · CT 01" (no meio da frase: "lacre 2 · NZU2G69 · CT 01")
+function rotuloCampoCamera(el, { minusculo = false } = {}) {
+  const c = atd.comps[Number(el.dataset.i)];
+  const rotulo = el.closest('.campo').querySelector('.tl-rot').textContent;
+  return `${minusculo ? rotulo.toLowerCase() : rotulo} · ${c.placa} · CT ${pad2(c.indicePlaca)}`;
+}
+function atualizarCameraAlvo() {
+  document.getElementById('camera-alvo').textContent = CAM.alvo ? rotuloCampoCamera(CAM.alvo) : '';
+  document.getElementById('camera-progresso').textContent = document.getElementById('lacres-progresso').textContent;
+}
+async function abrirCamera() {
+  if (CAM.stream || !atd || Q.tela !== 'lacres') return;
+  if (document.activeElement) document.activeElement.blur(); // fecha o teclado do aparelho
+  const sessao = ++CAM.sessao;
+  Object.assign(CAM, { alvo: campoEsperandoLeitor(), ultimo: '', vezes: 0, pausaAte: 0, falhas: 0, luz: false });
+  document.getElementById('btn-camera-luz').classList.add('hidden');
+  atualizarCameraAlvo();
+  statusCamera('Abrindo a câmera…');
+  document.getElementById('camera-lacres').classList.add('aberta');
+  let stream = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+    });
+    if (sessao !== CAM.sessao) { stream.getTracks().forEach((t) => t.stop()); return; }
+    CAM.detector = CAM.detector || await criarDetectorCamera();
+    if (sessao !== CAM.sessao) { stream.getTracks().forEach((t) => t.stop()); return; }
+    CAM.stream = stream;
+    const video = document.getElementById('camera-video');
+    video.srcObject = stream;
+    await video.play().catch(() => {}); // autoplay + muted: o play explícito só garante no Safari
+    const trilha = stream.getVideoTracks()[0];
+    document.getElementById('btn-camera-luz').classList.toggle('hidden', !trilha?.getCapabilities?.().torch);
+    statusCamera('');
+    lerQuadroCamera(sessao);
+  } catch (e) {
+    console.error(e);
+    stream?.getTracks().forEach((t) => t.stop());
+    if (sessao !== CAM.sessao) return;
+    statusCamera(e?.name === 'NotAllowedError'
+      ? 'Sem permissão para usar a câmera. Libere a câmera para este site nas configurações do navegador e toque em "Ler com a câmera" de novo.'
+      : e?.name === 'NotFoundError' || e?.name === 'OverconstrainedError'
+        ? 'Nenhuma câmera encontrada neste aparelho. Digite os códigos nos campos.'
+        : `Não foi possível abrir a câmera (${e?.message || e}). Digite os códigos nos campos.`, 'erro');
+  }
+}
+function fecharCamera() {
+  CAM.sessao++;
+  clearTimeout(CAM.laco);
+  CAM.laco = null;
+  CAM.stream?.getTracks().forEach((t) => t.stop());
+  CAM.stream = null;
+  document.getElementById('camera-video').srcObject = null;
+  document.getElementById('camera-lacres').classList.remove('aberta');
+}
+async function alternarLanterna() {
+  const trilha = CAM.stream?.getVideoTracks()[0];
+  if (!trilha) return;
+  CAM.luz = !CAM.luz;
+  try {
+    await trilha.applyConstraints({ advanced: [{ torch: CAM.luz }] });
+  } catch (e) {
+    CAM.luz = false;
+  }
+  document.getElementById('btn-camera-luz').textContent = CAM.luz ? 'Apagar lanterna' : 'Lanterna';
+}
+async function lerQuadroCamera(sessao) {
+  if (sessao !== CAM.sessao || !CAM.stream) return;
+  const video = document.getElementById('camera-video');
+  if (!CAM.ocupado && video.readyState >= 2 && Date.now() >= CAM.pausaAte) {
+    CAM.ocupado = true;
+    try {
+      const codigos = await CAM.detector.detect(video);
+      CAM.falhas = 0;
+      if (sessao === CAM.sessao) tratarCodigosCamera(codigos, video);
+    } catch (e) {
+      console.warn(e);
+      if (++CAM.falhas === 10) statusCamera('O leitor de código de barras não está funcionando neste aparelho. Feche a câmera e digite os códigos.', 'erro');
+    } finally {
+      CAM.ocupado = false;
+    }
+  }
+  if (sessao === CAM.sessao) CAM.laco = setTimeout(() => lerQuadroCamera(sessao), INTERVALO_CAMERA_MS);
+}
+// Com mais de um código na imagem (dois lacres lado a lado), vale o mais perto do centro (a mira)
+function tratarCodigosCamera(codigos, video) {
+  const cx = video.videoWidth / 2, cy = video.videoHeight / 2;
+  const distancia = ({ boundingBox: b }) => Math.hypot(b.x + b.width / 2 - cx, b.y + b.height / 2 - cy);
+  const lido = codigos.filter((c) => String(c.rawValue || '').trim()).sort((a, b) => distancia(a) - distancia(b))[0];
+  if (!lido) return;
+  const bruto = String(lido.rawValue).replace(/\s/g, '');
+  if (bruto !== CAM.ultimo) { CAM.ultimo = bruto; CAM.vezes = 1; return; }
+  if (++CAM.vezes === 2) usarCodigoDaCamera(bruto);
+}
+function usarCodigoDaCamera(bruto) {
+  if (!atd || Q.tela !== 'lacres') { fecharCamera(); return; }
+  _ultimoToque = Date.now(); // ler pela câmera conta como uso: a pergunta de inatividade não aparece no meio
+  let el = CAM.alvo;
+  if (!el?.isConnected || el.disabled) el = proximoLacreVazio();
+  if (!el) { fecharCamera(); concluirLeituraLacres(); return; }
+  const i = Number(el.dataset.i), campo = el.dataset.campo;
+  const valor = TIPO_CODIGO(campo) === 'lacre' ? bruto.replace(/^0+(?=\d)/, '') : bruto;
+  // Igual a um código já lido em outro campo: é o anterior ainda na frente da câmera, não ocupa o campo da vez
+  for (const u of compartimentosUsados()) {
+    for (const [outro, rotulo] of camposDoCompartimento(u.c)) {
+      if ((u.i !== i || outro !== campo) && TIPO_CODIGO(outro) === TIPO_CODIGO(campo) && valorDoCampo(u.c, outro) === valor) {
+        statusCamera(`O código ${valor} já foi lido (${rotulo.toLowerCase()} · ${u.placa} · CT ${pad2(u.indicePlaca)}). Aponte para o próximo.`, 'aviso');
+        return;
+      }
+    }
+  }
+  el.value = bruto;
+  digitarLacre(el); // mesmo caminho do leitor USB: tira os zeros da frente do lacre e grava no compartimento
+  CAM.pausaAte = Date.now() + 700; // tempo de afastar a câmera do código lido
+  if (!conferirLacre(el)) {
+    sinalDeErro();
+    statusCamera(`${atd.erros[`${i}.${campo}`]}: ${el.value}. Leia de novo o ${rotuloCampoCamera(el, { minusculo: true })}.`, 'erro');
+    return;
+  }
+  sinalDeLeitura();
+  statusCamera(`✓ ${el.value} no ${rotuloCampoCamera(el, { minusculo: true })}`, 'ok');
+  const proximo = proximoLacreVazio(el);
+  if (!proximo) { fecharCamera(); concluirLeituraLacres(); return; }
+  CAM.alvo = proximo;
+  _campoDoLeitor = proximo; // sem foco (abriria o teclado do aparelho); fechando a câmera, o leitor USB segue daqui
+  atualizarCameraAlvo();
+}
+// A câmera não fica ligada fora da leitura dos lacres nem com a página escondida
+document.addEventListener('visibilitychange', () => { if (document.hidden) fecharCamera(); });
+navigator.mediaDevices?.addEventListener?.('devicechange', verificarCamera);
+verificarCamera();
 
 atualizarRelogio();
 setInterval(atualizarRelogio, 15000);
