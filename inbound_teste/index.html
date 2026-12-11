@@ -164,6 +164,9 @@
     align-items: center;
     gap: 0;
     box-shadow: var(--shadow);
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
   }
   .pipe-step {
     display: flex;
@@ -224,34 +227,124 @@
   .pipe-step.emandamento .pipe-count { color: var(--pet-indigo); }
   .pipe-step.finalizada .pipe-count { color: var(--pet-sky); }
 
-  /* ── TABS ── */
-  .tabs-bar {
-    background: var(--surface);
-    border-bottom: 2px solid var(--border);
-    padding: 0 32px;
-    display: flex;
-    gap: 0;
-    /* 11 abas não cabem em telas mais estreitas — rola na horizontal em vez de quebrar linha */
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
+  /* ── MENU LATERAL (pedido do usuário 11/12/2026) ──
+     Substitui a barra de abas do topo: seções que abrem/fecham, menu que recolhe para só os ícones.
+     body.menu-recolhido = só ícones; body.menu-flutuante = aberto por cima do conteúdo (clique num ícone
+     com o menu recolhido, ou a gaveta do celular); body.sem-menu = perfil com uma tela só.
+     Ver alternarMenu() e atualizarMenu(). */
+  body { --menu-w: 248px; padding-left: var(--menu-w); }
+  body.menu-recolhido { --menu-w: 64px; }
+  body.sem-menu { --menu-w: 0px; }
+  body.sem-menu .menu-lateral { display: none; }
+  .menu-lateral {
+    position: fixed; top: 0; bottom: 0; left: 0;
+    width: var(--menu-w);
+    z-index: 60; /* acima do conteúdo, abaixo dos modais (100+) */
+    display: flex; flex-direction: column;
+    background: linear-gradient(180deg, var(--pet-navy) 0%, var(--pet-navy-mid) 100%);
+    border-right: 1px solid var(--border);
+    overflow: hidden;
+    transition: width 0.16s ease;
   }
+  body.menu-flutuante .menu-lateral { width: 248px; box-shadow: var(--shadow-lg); }
+  .menu-fundo { display: none; position: fixed; inset: 0; z-index: 55; }
+  body.menu-flutuante .menu-fundo { display: block; }
+
+  /* mesma altura do cabeçalho (64px, já com a faixa amarela), para as duas faixas virarem uma linha só */
+  .menu-topo {
+    flex-shrink: 0; height: 64px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 14px 0 20px;
+    border-bottom: 3px solid #EEFE7A;
+  }
+  .menu-alternar {
+    width: 32px; height: 32px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(238,254,122,0.10); border: 1px solid rgba(238,254,122,0.48); border-radius: 50%;
+    color: #EEFE7A; cursor: pointer; transition: background 0.15s;
+  }
+  .menu-alternar:hover { background: rgba(238,254,122,0.22); }
+  .menu-alternar svg { width: 16px; height: 16px; }
+  .menu-alternar .ic-abrir { display: none; }
+  .menu-secoes {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px 0;
+    scrollbar-width: thin; scrollbar-color: var(--border-dk) transparent;
+  }
+  .menu-secao.aba-sem-acesso { display: none; }
+  .menu-secao-btn {
+    width: 100%; min-height: 46px;
+    display: flex; align-items: center; gap: 14px;
+    padding: 0 18px 0 19px;
+    background: none; border: none; border-left: 3px solid transparent;
+    font-family: var(--font-cond); font-size: 14px; font-weight: 700;
+    letter-spacing: 0.06em; text-transform: uppercase; text-align: left; white-space: nowrap;
+    color: var(--text-dim); cursor: pointer; transition: background 0.15s, color 0.15s;
+  }
+  .menu-secao-btn:hover { background: rgba(255,255,255,0.05); color: var(--text); }
+  .menu-secao.ativa > .menu-secao-btn { color: var(--accent); border-left-color: var(--accent); }
+  .menu-ic { width: 20px; height: 20px; flex-shrink: 0; }
+  .menu-rotulo { flex: 1; }
+  .menu-seta { width: 14px; height: 14px; flex-shrink: 0; transition: transform 0.16s; }
+  .menu-secao.aberta .menu-seta { transform: rotate(90deg); }
+  .menu-lateral svg, .btn-menu-celular svg { display: block; }
+  .menu-traco { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .menu-itens { display: none; padding: 4px 0 8px; background: rgba(141,200,48,0.07); }
+  .menu-secao.aberta > .menu-itens { display: block; }
   .tab {
-    padding: 14px 20px;
-    font-family: var(--font-cond);
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-muted);
-    cursor: pointer;
-    border-bottom: 2px solid transparent;
-    transition: all 0.2s;
-    white-space: nowrap;
+    display: block; width: 100%;
+    padding: 9px 16px 9px 53px;
+    background: none; border: none; border-left: 3px solid transparent;
+    font-family: var(--font); font-size: 13px; font-weight: 500; line-height: 1.3; text-align: left;
+    color: var(--text-dim); cursor: pointer; transition: background 0.15s, color 0.15s;
   }
-  .tab:hover { color: var(--text-dim); background: var(--bg); }
-  .tab.active { color: var(--accent); border-bottom-color: var(--accent); background: linear-gradient(to bottom, transparent 60%, var(--accent-dim)); }
+  .tab:hover { color: var(--text); background: rgba(255,255,255,0.05); }
+  .tab.active { color: var(--accent); font-weight: 700; border-left-color: var(--accent); background: var(--accent-dim); }
+  .menu-secao-btn:focus-visible, .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  /* seção com uma tela só para o transportador: o nome dela é o da tela e o clique abre direto */
+  .menu-secao.direta > .menu-itens, .menu-secao.direta .menu-seta { display: none; }
+  /* pendências de uma tela da seção (ex.: estadias em análise), no canto do ícone enquanto o nome da tela,
+     que já traz o número, não está à vista */
+  .menu-secao-btn, .btn-menu-celular { position: relative; }
+  .menu-secao-btn[data-pendentes]::after, .btn-menu-celular[data-pendentes]::after {
+    content: attr(data-pendentes);
+    position: absolute; top: 5px; left: 34px;
+    min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+    background: var(--accent2); color: #111B15;
+    font-family: var(--font); font-size: 10px; font-weight: 700; line-height: 16px; letter-spacing: 0; text-align: center;
+  }
+  .btn-menu-celular[data-pendentes]::after { top: -5px; left: auto; right: -5px; }
+  body:not(.menu-recolhido) .menu-secao:is(.aberta, .direta) > .menu-secao-btn::after,
+  body.menu-flutuante .menu-secao:is(.aberta, .direta) > .menu-secao-btn::after { display: none; }
+
+  /* recolhido: só o ícone de cada seção */
+  body.menu-recolhido:not(.menu-flutuante) .menu-topo { justify-content: center; padding: 0; }
+  body.menu-recolhido:not(.menu-flutuante) .menu-topo .nexta-logo-svg,
+  body.menu-recolhido:not(.menu-flutuante) .menu-alternar .ic-fechar,
+  body.menu-recolhido:not(.menu-flutuante) .menu-rotulo,
+  body.menu-recolhido:not(.menu-flutuante) .menu-seta,
+  body.menu-recolhido:not(.menu-flutuante) .menu-itens { display: none; }
+  body.menu-recolhido:not(.menu-flutuante) .menu-alternar .ic-abrir { display: block; }
+  body.menu-recolhido:not(.menu-flutuante) .menu-secao-btn { justify-content: center; padding: 0 3px 0 0; }
+  body.menu-recolhido:not(.menu-flutuante) .menu-secao.ativa > .menu-secao-btn { background: var(--accent-dim); }
+  /* com o menu aberto o logo fica nele; recolhido (ou sem menu) volta para o cabeçalho */
+  body:not(.menu-recolhido):not(.sem-menu) header .nexta-logo-svg { display: none; }
+
+  .btn-menu-celular { display: none; }
+  @media (max-width: 760px) {
+    body, body.menu-recolhido { --menu-w: 0px; }
+    .menu-lateral, body.menu-flutuante .menu-lateral { width: 260px; transform: translateX(-100%); visibility: hidden; transition: none; }
+    body.menu-flutuante .menu-lateral { transform: none; visibility: visible; }
+    body.menu-flutuante .menu-fundo { background: rgba(0,0,0,0.55); }
+    body:not(.menu-recolhido):not(.sem-menu) header .nexta-logo-svg { display: block; }
+    body:not(.sem-menu) .btn-menu-celular {
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+      width: 36px; height: 36px; border-radius: 8px;
+      background: rgba(238,254,122,0.10); border: 1px solid rgba(238,254,122,0.48); color: #EEFE7A; cursor: pointer;
+    }
+    .btn-menu-celular svg { width: 18px; height: 18px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .menu-lateral, .menu-seta { transition: none; } }
 
   /* ── MAIN ── */
   .main {
@@ -1729,7 +1822,6 @@
     body.transportador-mode .header-sub { display: none; }
     body.transportador-mode .semana-selector { margin-left: 0; width: 100%; justify-content: space-between; }
     body.transportador-mode .save-indicator { margin-left: 0; padding-left: 0; border-left: none; }
-    body.transportador-mode .tabs-bar { padding: 0 12px; }
     body.transportador-mode .stats-row { grid-template-columns: repeat(2, 1fr); }
     body.transportador-mode .table-toolbar { flex-wrap: wrap; padding: 12px; }
     body.transportador-mode .filter-bar { padding: 10px 12px; }
@@ -2972,14 +3064,90 @@
   </div>
 </div>
 
+<!-- MENU LATERAL: para criar uma tela nova, acrescente o botão tabBtn<N> na seção dela (N = índice em
+     ABAS_PORTAL e no id do tab-<N>); a ordem dos botões aqui é livre -->
+<div class="menu-fundo" id="menuFundo" onclick="fecharMenuFlutuante()"></div>
+<nav class="menu-lateral" id="menuLateral" aria-label="Menu do portal">
+  <div class="menu-topo">
+    <svg class="nexta-logo-svg" viewBox="0 0 242 45" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="NEXTA"><use href="#logoNextaTraco"/></svg>
+    <button type="button" class="menu-alternar" id="menuAlternar" onclick="alternarMenu()" aria-controls="menuLateral">
+      <svg class="menu-traco ic-fechar" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+      <svg class="menu-traco ic-abrir" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+  </div>
+  <div class="menu-secoes">
+    <div class="menu-secao ativa aberta" id="menuSecArquivos" data-nome="Arquivos">
+      <button type="button" class="menu-secao-btn" onclick="alternarSecaoMenu('menuSecArquivos')" title="Arquivos" aria-label="Arquivos" aria-expanded="true">
+        <svg class="menu-ic menu-traco" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span class="menu-rotulo">Arquivos</span>
+        <svg class="menu-seta menu-traco" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+      <div class="menu-itens">
+        <button type="button" class="tab active" id="tabBtn0" onclick="switchTab(0)">Importar Cadência</button>
+        <button type="button" class="tab" id="tabBtn2" onclick="switchTab(2)">Exportar para Monitoramento</button>
+      </div>
+    </div>
+    <div class="menu-secao" id="menuSecOperacoes" data-nome="Operações">
+      <button type="button" class="menu-secao-btn" onclick="alternarSecaoMenu('menuSecOperacoes')" title="Operações" aria-label="Operações" aria-expanded="false">
+        <svg class="menu-ic menu-traco" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 17.5H2V6h12.5v11.5H9.5M14.5 9.5H19l3 4v4h-2.5"/><circle cx="7" cy="17.5" r="2.2"/><circle cx="17" cy="17.5" r="2.2"/></svg>
+        <span class="menu-rotulo">Operações</span>
+        <svg class="menu-seta menu-traco" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+      <div class="menu-itens">
+        <button type="button" class="tab" id="tabBtn1" onclick="switchTab(1)">Gerir Viagens</button>
+        <button type="button" class="tab" id="tabBtn3" onclick="switchTab(3)">Monitoramento</button>
+        <button type="button" class="tab" id="tabBtn7" onclick="switchTab(7)">Veículos Dedicados</button>
+      </div>
+    </div>
+    <div class="menu-secao" id="menuSecCadastro" data-nome="Cadastro">
+      <button type="button" class="menu-secao-btn" onclick="alternarSecaoMenu('menuSecCadastro')" title="Cadastro" aria-label="Cadastro" aria-expanded="false">
+        <svg class="menu-ic menu-traco" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1zM9 11h6M9 15h6"/></svg>
+        <span class="menu-rotulo">Cadastro</span>
+        <svg class="menu-seta menu-traco" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+      <div class="menu-itens">
+        <button type="button" class="tab" id="tabBtn4" onclick="switchTab(4)">Transportadores</button>
+        <button type="button" class="tab" id="tabBtn5" onclick="switchTab(5)">Bases</button>
+        <button type="button" class="tab" id="tabBtn6" onclick="switchTab(6)">Fornecedores</button>
+        <button type="button" class="tab" id="tabBtn8" onclick="switchTab(8)">Leadtime</button>
+      </div>
+    </div>
+    <div class="menu-secao" id="menuSecIndicadores" data-nome="Indicadores">
+      <button type="button" class="menu-secao-btn" onclick="alternarSecaoMenu('menuSecIndicadores')" title="Indicadores" aria-label="Indicadores" aria-expanded="false">
+        <svg class="menu-ic menu-traco" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M7 20v-7M12 20V5M17 20v-10"/></svg>
+        <span class="menu-rotulo">Indicadores</span>
+        <svg class="menu-seta menu-traco" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+      <div class="menu-itens">
+        <button type="button" class="tab" id="tabBtn9" onclick="switchTab(9)">Performance</button>
+        <button type="button" class="tab" id="tabBtn11" onclick="switchTab(11)">Histórico de Recusas</button>
+      </div>
+    </div>
+    <div class="menu-secao" id="menuSecCustos" data-nome="Gestão de Custos">
+      <button type="button" class="menu-secao-btn" onclick="alternarSecaoMenu('menuSecCustos')" title="Gestão de Custos" aria-label="Gestão de Custos" aria-expanded="false">
+        <svg class="menu-ic menu-traco" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 9.3c-.5-1-1.6-1.6-3-1.6-1.7 0-3 .8-3 2.2 0 3 6 1.4 6 4.4 0 1.4-1.3 2.2-3 2.2-1.4 0-2.6-.6-3.1-1.6M12 6v12.2"/></svg>
+        <span class="menu-rotulo">Gestão de Custos</span>
+        <svg class="menu-seta menu-traco" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+      <div class="menu-itens">
+        <button type="button" class="tab" id="tabBtn10" onclick="switchTab(10)">Tabela de Frete</button>
+        <button type="button" class="tab" id="tabBtn12" onclick="switchTab(12)">Estadias</button>
+      </div>
+    </div>
+  </div>
+</nav>
+
 <header>
+  <button type="button" class="btn-menu-celular" id="btnMenuCelular" onclick="alternarMenu()" aria-label="Abrir o menu" aria-controls="menuLateral">
+    <svg class="menu-traco" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+  </button>
   <div class="logo">
     <svg class="nexta-logo-svg" viewBox="0 0 242 45" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="NEXTA">
-      <path d="M149.631 0.870612H138.515L127.579 14.6805L116.586 0.870612H105.356L121.715 21.6422L104.148 43.9406H114.999L127.078 28.421L139.156 43.7829L139.279 43.9406H150.833L133.011 21.5161L149.631 0.870612ZM67.2515 43.9437H97.073V35.4805H65.8352V26.5725H86.6225V18.1756H65.8352V9.26758H97.073V0.870612H56.9272V43.9437H67.2515ZM196.417 0.870612H155.382V9.26758H171.479V43.9406H180.324V9.27074H196.42V0.870612H196.417ZM224.4 0.870612H211.811L195.01 43.9437H204.426L208.498 33.1273H227.523L231.658 43.9437H241.2L224.4 0.870612ZM224.453 24.7304H211.618L217.892 8.75657L224.457 24.7304H224.453ZM36.8748 0.870612V34.8938C36.8748 35.2786 36.5719 35.6666 36.1019 35.6666C35.9127 35.6666 35.6729 35.6004 35.4963 35.3764L17.8759 4.82621C17.0305 3.35942 15.8508 2.0882 14.3777 1.25545C13.0718 0.517321 11.4504 1.75258e-06 9.54517 1.75258e-06C4.25526 -0.00315263 0 4.25211 0 9.86061V43.9437H8.93006V9.92054C8.93006 9.53571 9.23288 9.14772 9.70289 9.14772C9.89215 9.14772 10.1319 9.21396 10.3085 9.43792L26.5599 37.9031C27.2097 39.0387 27.8595 40.0828 28.503 40.9755C29.7774 42.7514 32.4586 44.8207 36.2691 44.8207C41.559 44.8207 45.8111 40.5654 45.8111 34.9569V0.870612H36.8811H36.8748Z" fill="currentColor"/>
+      <path id="logoNextaTraco" d="M149.631 0.870612H138.515L127.579 14.6805L116.586 0.870612H105.356L121.715 21.6422L104.148 43.9406H114.999L127.078 28.421L139.156 43.7829L139.279 43.9406H150.833L133.011 21.5161L149.631 0.870612ZM67.2515 43.9437H97.073V35.4805H65.8352V26.5725H86.6225V18.1756H65.8352V9.26758H97.073V0.870612H56.9272V43.9437H67.2515ZM196.417 0.870612H155.382V9.26758H171.479V43.9406H180.324V9.27074H196.42V0.870612H196.417ZM224.4 0.870612H211.811L195.01 43.9437H204.426L208.498 33.1273H227.523L231.658 43.9437H241.2L224.4 0.870612ZM224.453 24.7304H211.618L217.892 8.75657L224.457 24.7304H224.453ZM36.8748 0.870612V34.8938C36.8748 35.2786 36.5719 35.6666 36.1019 35.6666C35.9127 35.6666 35.6729 35.6004 35.4963 35.3764L17.8759 4.82621C17.0305 3.35942 15.8508 2.0882 14.3777 1.25545C13.0718 0.517321 11.4504 1.75258e-06 9.54517 1.75258e-06C4.25526 -0.00315263 0 4.25211 0 9.86061V43.9437H8.93006V9.92054C8.93006 9.53571 9.23288 9.14772 9.70289 9.14772C9.89215 9.14772 10.1319 9.21396 10.3085 9.43792L26.5599 37.9031C27.2097 39.0387 27.8595 40.0828 28.503 40.9755C29.7774 42.7514 32.4586 44.8207 36.2691 44.8207C41.559 44.8207 45.8111 40.5654 45.8111 34.9569V0.870612H36.8811H36.8748Z" fill="currentColor"/>
     </svg>
     <span class="logo-title">Programação Inbound</span>
   </div>
-  <div class="header-sub">Logística Inbound — Programação Semanal</div>
+  <div class="header-sub" id="headerSub">Logística Inbound — Programação Semanal</div>
   <div class="semana-selector" id="semanaSelectorWrap" style="display:none;position:relative">
     <span style="font-size:11px;color:var(--text-muted);white-space:nowrap">Seleção:</span>
     <span id="seletorModoLabel" style="font-size:12px;font-weight:600;color:var(--accent)">Padrão</span>
@@ -3113,23 +3281,6 @@
       <div class="pipe-label">Cancelado</div>
     </div>
   </div>
-</div>
-
-<!-- TABS -->
-<div class="tabs-bar">
-  <div class="tab active" id="tabBtn0" onclick="switchTab(0)">① Importar Cadência</div>
-  <div class="tab" id="tabBtn1" onclick="switchTab(1)">② Gerir Viagens</div>
-  <div class="tab" id="tabBtn2" onclick="switchTab(2)">③ Exportar para Monitoramento</div>
-  <div class="tab" id="tabBtn3" onclick="switchTab(3)">④ Monitoramento</div>
-  <div class="tab" id="tabBtn4" onclick="switchTab(4)">⑤ Transportadores</div>
-  <div class="tab" id="tabBtn5" onclick="switchTab(5)">⑥ Bases</div>
-  <div class="tab" id="tabBtn6" onclick="switchTab(6)">⑦ Fornecedores</div>
-  <div class="tab" id="tabBtn7" onclick="switchTab(7)">⑧ Veículos Dedicados</div>
-  <div class="tab" id="tabBtn8" onclick="switchTab(8)">⑨ Leadtime</div>
-  <div class="tab" id="tabBtn9" onclick="switchTab(9)">⑩ Performance</div>
-  <div class="tab" id="tabBtn10" onclick="switchTab(10)">⑪ Tabela de Frete</div>
-  <div class="tab" id="tabBtn11" onclick="switchTab(11)">⑫ Histórico de Recusas</div>
-  <div class="tab" id="tabBtn12" onclick="switchTab(12)">⑬ Estadias</div>
 </div>
 
 <div class="main">
@@ -5856,7 +6007,7 @@ function primeiraAbaPermitida() {
 }
 
 function nomeAba(i) {
-  return (document.getElementById('tabBtn' + i)?.textContent || '').replace(/^[^\wÀ-ÿ]+/, '').trim() || `aba ${i + 1}`;
+  return (document.getElementById('tabBtn' + i)?.textContent || '').replace(/^[^\wÀ-ÿ]+/, '').replace(/ \(\d+\)$/, '').trim() || `aba ${i + 1}`;
 }
 
 // Primeira linha das ações que editam algo da aba i: avisa e devolve false quando o acesso é só de visualização.
@@ -5884,6 +6035,7 @@ function aplicarAbasDoPerfil() {
   document.getElementById('modalHistoricoAnotacoes')?.classList.toggle('somente-leitura', !podeEditarAba(3));
   document.getElementById('modalFreteVinculo')?.classList.toggle('somente-leitura', !podeEditarAba(10));
   if (!podeVerAba(activeTab)) switchTab(primeiraAbaPermitida());
+  atualizarMenu();
 }
 
 // ── MOTIVO DO CANCELAMENTO ──
@@ -6346,7 +6498,7 @@ function aplicarRestricoesPorTipo(usuario) {
   const transportador = usuario?.tipo === 'transportador';
   document.body.classList.toggle('transportador-mode', transportador);
   const tabGerir = document.getElementById('tabBtn1');
-  if (tabGerir) tabGerir.textContent = transportador ? '🚚 Minhas Cargas' : '② Gerir Viagens';
+  if (tabGerir) tabGerir.textContent = transportador ? 'Minhas Cargas' : 'Gerir Viagens';
   aplicarRotulosEstadias(transportador);
 
   document.getElementById('lbl-vol-pendente').textContent = transportador ? '📦 Volume Total' : '📦 Volume Pendente';
@@ -6363,6 +6515,10 @@ function aplicarRestricoesPorTipo(usuario) {
     sincronizarChipsStatus();
   }
 
+  // Só duas telas: no primeiro acesso o menu já vem aberto, com o nome delas (ver iniciarMenu)
+  if (transportador && localStorage.getItem(MENU_RECOLHIDO_KEY) === null) {
+    document.body.classList.toggle('menu-recolhido', window.innerWidth < 1100);
+  }
   if (transportador) switchTab(1);
   aplicarAbasDoPerfil();
 }
@@ -7686,13 +7842,118 @@ function toggleKpisViagens() {
   aplicarEstadoKpisViagens();
 }
 
+// ── MENU LATERAL ──
+// Estado da tela fica em classes do <body> (ver o CSS "MENU LATERAL"); o que o usuário escolheu (menu
+// recolhido, seções abertas) fica no localStorage da máquina. Sem escolha: recolhido em tela estreita.
+const MENU_RECOLHIDO_KEY = 'nexta_inbound_menu_recolhido';
+const MENU_SECOES_KEY = 'nexta_inbound_menu_secoes';
+const HEADER_SUB_PADRAO = 'Logística Inbound — Programação Semanal';
+
+function iniciarMenu() {
+  const salvo = localStorage.getItem(MENU_RECOLHIDO_KEY);
+  document.body.classList.toggle('menu-recolhido', salvo === null ? window.innerWidth < 1500 : salvo === 'true');
+  const abertas = (localStorage.getItem(MENU_SECOES_KEY) || '').split(',');
+  document.querySelectorAll('.menu-secao').forEach(s => { if (abertas.includes(s.id)) abrirSecaoMenu(s, true); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharMenuFlutuante(); });
+  atualizarMenu();
+}
+
+// Botão do topo do menu (e o ☰ do cabeçalho no celular)
+function alternarMenu() {
+  const corpo = document.body.classList;
+  if (corpo.contains('menu-flutuante')) return fecharMenuFlutuante();
+  if (window.matchMedia('(max-width: 760px)').matches) corpo.add('menu-flutuante');
+  else localStorage.setItem(MENU_RECOLHIDO_KEY, String(corpo.toggle('menu-recolhido')));
+  atualizarMenu();
+}
+
+function fecharMenuFlutuante() {
+  if (!document.body.classList.contains('menu-flutuante')) return;
+  document.body.classList.remove('menu-flutuante');
+  atualizarMenu();
+}
+
+// Clique no nome da seção: abre/fecha. Com o menu recolhido, abre o menu por cima da tela já nessa seção —
+// ele volta a recolher ao escolher uma tela, clicar fora ou apertar Esc.
+function alternarSecaoMenu(id) {
+  const secao = document.getElementById(id);
+  const corpo = document.body.classList;
+  if (secao.classList.contains('direta')) return switchTab(abasVisiveisDaSecao(secao)[0]);
+  if (corpo.contains('menu-recolhido') && !corpo.contains('menu-flutuante')) {
+    corpo.add('menu-flutuante');
+    abrirSecaoMenu(secao, true);
+    atualizarMenu();
+    return;
+  }
+  abrirSecaoMenu(secao, !secao.classList.contains('aberta'));
+  localStorage.setItem(MENU_SECOES_KEY, [...document.querySelectorAll('.menu-secao.aberta')].map(s => s.id).join(','));
+}
+
+function abrirSecaoMenu(secao, abrir) {
+  if (!secao) return;
+  secao.classList.toggle('aberta', abrir);
+  secao.querySelector('.menu-secao-btn').setAttribute('aria-expanded', String(abrir));
+}
+
+function abasVisiveisDaSecao(secao) {
+  return [...secao.querySelectorAll('.tab')].map(t => Number(t.id.replace('tabBtn', ''))).filter(podeVerAba);
+}
+
+// Reflete no menu a tela atual e o que o perfil pode ver (seção sem nenhuma tela permitida some; perfil com
+// uma tela só fica sem menu) e mostra no cabeçalho "Seção › Tela". Para o transportador, que tem uma tela por
+// seção, a seção vira a própria tela ("Minhas Cargas", "Minhas Estadias"). O número entre parênteses no nome
+// da tela (pendências — ver atualizarRotuloAbaEstadias) aparece também no ícone da seção.
+function atualizarMenu() {
+  const atual = document.getElementById('tabBtn' + activeTab);
+  const secaoAtual = atual?.closest('.menu-secao');
+  let visiveis = 0, totalPendentes = 0;
+  const marcarPendentes = (el, n) => { if (n) el.dataset.pendentes = n; else delete el.dataset.pendentes; };
+  document.querySelectorAll('.menu-secao').forEach(s => {
+    const abas = abasVisiveisDaSecao(s);
+    const botoes = abas.map(i => document.getElementById('tabBtn' + i));
+    const direta = isTransportador() && abas.length === 1;
+    const pendentes = botoes.reduce((n, b) => n + Number(b.textContent.match(/\((\d+)\)$/)?.[1] || 0), 0);
+    const nome = direta ? botoes[0].textContent : s.dataset.nome;
+    visiveis += abas.length;
+    totalPendentes += pendentes;
+    s.classList.toggle('aba-sem-acesso', abas.length === 0);
+    s.classList.toggle('ativa', s === secaoAtual);
+    s.classList.toggle('direta', direta);
+    s.querySelector('.menu-rotulo').textContent = nome;
+    const botao = s.querySelector('.menu-secao-btn');
+    botao.title = nome;
+    botao.setAttribute('aria-label', !direta && pendentes ? `${nome} (${pendentes})` : nome);
+    marcarPendentes(botao, pendentes);
+  });
+  marcarPendentes(document.getElementById('btnMenuCelular'), totalPendentes);
+  document.querySelectorAll('.tab').forEach(t => {
+    if (t === atual) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
+  });
+  const semMenu = visiveis <= 1;
+  const corpo = document.body.classList;
+  corpo.toggle('sem-menu', semMenu);
+  document.getElementById('headerSub').textContent = semMenu || !secaoAtual ? HEADER_SUB_PADRAO
+    : secaoAtual.classList.contains('direta') ? nomeAba(activeTab)
+    : `${secaoAtual.dataset.nome} › ${nomeAba(activeTab)}`;
+  const soIcones = corpo.contains('menu-recolhido') && !corpo.contains('menu-flutuante');
+  const botao = document.getElementById('menuAlternar');
+  botao.title = soIcones ? 'Abrir o menu' : 'Recolher o menu';
+  botao.setAttribute('aria-label', botao.title);
+  botao.setAttribute('aria-expanded', String(!soIcones));
+}
+
+iniciarMenu();
+
 // ── TABS ──
 function switchTab(i) {
   if (isTransportador() && !ABAS_TRANSPORTADOR.includes(i)) i = 1;
   if (!podeVerAba(i)) i = primeiraAbaPermitida(); // aba fora do perfil (ver nivelAba) — inclusive os switchTab do código
-  document.querySelectorAll('.tab').forEach((t,j) => t.classList.toggle('active', j===i));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tabBtn' + i)); // pelo id: no menu a ordem é por seção
   document.querySelectorAll('.tab-content').forEach((c,j) => c.classList.toggle('active', j===i));
   activeTab = i;
+  abrirSecaoMenu(document.getElementById('tabBtn' + i)?.closest('.menu-secao'), true);
+  fecharMenuFlutuante();
+  atualizarMenu();
   // Status Frota não é mais aba própria — virou sub-modo da aba Veículos Dedicados (ver
   // mudarSubViewVeiculos) — recalcula aqui só porque activeTab mudou (entrar/sair da aba 7
   // também precisa ligar/desligar o "painel de report" se o sub-modo já estava em 'frota').
@@ -12034,7 +12295,7 @@ function mensagemBloqueioOferta(bloqueadas) {
   if (semFrete.size) {
     linhas.push('🔒 Oferta bloqueada: rota sem frete cadastrado para o transportador (tabela temporária só vale para carregamento dentro do período dela).', '');
     semFrete.forEach((lista, chave) => linhas.push(`• ${chave} (${ids(lista)})`));
-    linhas.push('', 'Realize a cotação do frete com a transportadora e cadastre o valor na aba "⑪ Tabela de Frete" antes de ofertar ou alocar a viagem.');
+    linhas.push('', 'Realize a cotação do frete com a transportadora e cadastre o valor em "Gestão de Custos › Tabela de Frete" antes de ofertar ou alocar a viagem.');
   }
   if (semCadastro.size) {
     if (linhas.length) linhas.push('');
@@ -23450,7 +23711,8 @@ function atualizarRotuloAbaEstadias(transportador = isTransportador()) {
   if (!btn) return;
   const alvo = transportador ? 'aguardando_transportador' : 'em_analise';
   const pendentes = Object.values(estadias).filter(r => r?.status === alvo).length;
-  btn.textContent = (transportador ? '⏱ Minhas Estadias' : '⑬ Estadias') + (pendentes ? ` (${pendentes})` : '');
+  btn.textContent = (transportador ? 'Minhas Estadias' : 'Estadias') + (pendentes ? ` (${pendentes})` : '');
+  atualizarMenu();
 }
 
 // ── Viagem e Herrlog para o modal ──
