@@ -6828,6 +6828,20 @@ async function importarDadosCadastrais(input) {
           const mapa = {}; novos.forEach(v => { mapa[chaveCadastro('veiculos', v)] = v; });
           try { await dbAdicionarCadastroItens('veiculos', mapa); } catch(e) { console.warn('[Firestore veiculos]', e); }
         }
+        // CNPJ Transportadora (2026-12-11): placa já cadastrada e SEM CNPJ recebe o da planilha (nunca sobrescreve).
+        const cnpjPorChave = new Map(mapeados.filter(v => v.cnpjTransportadora).map(v => [chaveCadastro('veiculos', v), v.cnpjTransportadora]));
+        const loteCnpj = {};
+        veiculos.forEach(v => {
+          const k = chaveCadastro('veiculos', v), c = cnpjPorChave.get(k);
+          if (!c || v.cnpjTransportadora || !chavesAtuais.has(k)) return;
+          v.cnpjTransportadora = c;
+          const kp = (typeof chavePersistenciaCadastro === 'function' ? chavePersistenciaCadastro('veiculos', v) : k);
+          loteCnpj[kp] = { campos: { cnpjTransportadora: c }, item: v };
+        });
+        if (Object.keys(loteCnpj).length) {
+          try { await dbAtualizarCadastroLote('veiculos', loteCnpj); msgs.push(`CNPJ da transportadora preenchido em ${Object.keys(loteCnpj).length} placa(s) já cadastrada(s)`); }
+          catch(e) { console.warn('[Firestore veiculos CNPJ]', e); }
+        }
         // Consulta imediata ao painel e cadastro Firestore para definir status real
         if (btnImport) btnImport.textContent = '⏳ Consultando painel...';
         const hoje = new Date();

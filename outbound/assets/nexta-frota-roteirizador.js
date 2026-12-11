@@ -785,6 +785,7 @@ function xlsxMapPlaca(r, i) {
     placa:            xlsxStr(r, 'Placa'),
     implemento:       xlsxStr(r, 'Implemento'),
     transportadora:   xlsxStr(r, 'Transportadora'),
+    cnpjTransportadora: (() => { const n = normalizarDocumento(r['CNPJ Transportadora'] ?? r['CNPJ da Transportadora'] ?? ''); return n.ok ? n.valor : ''; })(),
     tipo:             xlsxStr(r, 'Tipo') || 'Truck',
     eixos:            parseInt(eixosValue) || 3,
     terminal,
@@ -946,7 +947,7 @@ function baixarModeloExcel() {
     'Tempo Descarga (min)', 'Restrição Horário', 'Tipos Caminhão', 'Observações',
   ]);
   addSheet('Placas', [
-    'Placa', 'Implemento', 'Transportadora', 'Tipo', 'Terminal', 'Cidade Base', 'Turno',
+    'Placa', 'Implemento', 'Transportadora', 'CNPJ Transportadora', 'Tipo', 'Terminal', 'Cidade Base', 'Turno',
     'Jornada Início', 'Jornada Fim', 'Vel Carregado (km/h)', 'Vel Vazio (km/h)',
     'C1', 'C1 Produto', 'C2', 'C2 Produto', 'C3', 'C3 Produto', 'C4', 'C4 Produto',
   ]);
@@ -1030,7 +1031,7 @@ function exportarDadosPainel() {
       'Tempo Descarga (min)', 'Restrição Horário', 'Tipos Caminhão', 'Observações', 'Identidade Petronas',
     ];
     const placaHeaders = [
-      'Placa', 'Implemento', 'Transportadora', 'Tipo', 'Disponibilidade', 'Contrato',
+      'Placa', 'Implemento', 'Transportadora', 'CNPJ Transportadora', 'Tipo', 'Disponibilidade', 'Contrato',
       'Motorista Diurno', 'Motorista Noturno',
       'Terminal', 'Cidade Base', 'Turno',
       'Jornada Início', 'Jornada Fim', 'Vel Carregado (km/h)', 'Vel Vazio (km/h)',
@@ -1073,6 +1074,7 @@ function exportarDadosPainel() {
         'Placa': v.placa || '',
         'Implemento': v.implemento || '',
         'Transportadora': v.transportadora || '',
+        'CNPJ Transportadora': v.cnpjTransportadora || '',
         'Tipo': v.tipo || '',
         'Disponibilidade': v.disponibilidade || 'Disponível',
         'Contrato': v.contrato || 'Dedicado',
@@ -1470,6 +1472,7 @@ function limparFiltros(aba) {
     mapa: ['f-map-transp'],
   };
   (mapa[aba] || []).forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  if (aba === 'clientes') { _filtroCliIncompletos = false; _pintarFiltroIncompletos(); }
   if (aba === 'terminais') renderTerminais();
   if (aba === 'clientes') renderClientes();
   if (aba === 'pedidos') renderPedidos();
@@ -3742,17 +3745,35 @@ function _atualizarBannerCadastroIncompleto() {
   const texto = document.getElementById('banner-cadastro-incompleto-texto');
   if (!banner || !texto) return;
   const incompletos = clientes.filter(c => c.cadastroIncompleto);
+  _pintarFiltroIncompletos();
   if (!incompletos.length) { banner.style.display = 'none'; return; }
   texto.textContent = `${incompletos.length} cliente${incompletos.length === 1 ? '' : 's'} com cadastro incompleto (criado${incompletos.length === 1 ? '' : 's'} automaticamente ao subir um pedido) — falta revisar coordenada, tempo de descarga, segmento e/ou restrição.`;
   banner.style.display = 'flex';
 }
-// Clique no alerta — lista os nomes. Um alert() simples resolve bem aqui:
-// é só informativo, e a pessoa já sabe ir em "Editar" pelo nome depois.
+// Filtro "Só incompletos" (2026-12-11, trazido do roteirizador antigo — relatório do Natanael de 09/12): mostra só
+// os clientes criados a partir de um pedido que ainda precisam de revisão. Soma com os outros filtros; salvar o
+// cliente pelo formulário zera cadastroIncompleto, então ele sai da lista sozinho e o selo diminui.
+let _filtroCliIncompletos = false;
+function _pintarFiltroIncompletos() {
+  const botao = document.getElementById('f-cli-incompletos');
+  if (!botao) return;
+  botao.classList.toggle('ligado', _filtroCliIncompletos);
+  botao.setAttribute('aria-pressed', String(_filtroCliIncompletos));
+  const selo = document.getElementById('f-cli-incompletos-qtd');
+  const qtd = clientes.filter(c => c.cadastroIncompleto).length;
+  if (selo) { selo.textContent = qtd ? String(qtd) : ''; selo.title = `${qtd} cliente(s) para revisar`; }
+}
+function alternarFiltroIncompletos(ligar) {
+  _filtroCliIncompletos = typeof ligar === 'boolean' ? ligar : !_filtroCliIncompletos;
+  _pintarFiltroIncompletos();
+  renderClientes();
+}
+window.alternarFiltroIncompletos = alternarFiltroIncompletos;
+// Clique no aviso amarelo: liga o filtro "Só incompletos" (antes abria um alert() com a lista de nomes).
 function mostrarClientesIncompletos() {
-  const incompletos = clientes.filter(c => c.cadastroIncompleto);
-  if (!incompletos.length) return;
-  const nomes = incompletos.map(c => `• ${c.nome}${c.codigoSAP ? ` (SAP ${c.codigoSAP})` : ''}`).join('\n');
-  alert(`Clientes com cadastro incompleto (${incompletos.length}):\n\n${nomes}\n\nForam criados automaticamente a partir de um pedido, sem cadastro prévio. Revise coordenada, tempo de descarga, segmento e restrição de cada um em "Editar".`);
+  if (!clientes.some(c => c.cadastroIncompleto)) return;
+  alternarFiltroIncompletos(true);
+  document.getElementById('clientes-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 // Filtro de Clientes — extraído de renderClientes() pra ser reaproveitado
 // também pelo mapa (toggleClientesMapa/renderClientesMapa), que precisa
@@ -3772,7 +3793,8 @@ function _clientesFiltrados() {
     containsFiltro(c.assessor, filtroAssessor) &&
     (!filtroOperacao || c.operacao === filtroOperacao) &&
     _bateFiltroExato(c.bandeira, filtroBandeira) &&
-    _bateFiltroExato(c.tipoContrato, filtroContrato)
+    _bateFiltroExato(c.tipoContrato, filtroContrato) &&
+    (!_filtroCliIncompletos || c.cadastroIncompleto)
   );
 }
 // ── Km da origem (cidade de operação do cliente → lat/lon do cliente) ──────
@@ -4014,7 +4036,8 @@ function _clientesFiltradosAtualmente() {
     containsFiltro(c.assessor, filtroAssessor) &&
     (!filtroOperacao || c.operacao === filtroOperacao) &&
     _bateFiltroExato(c.bandeira, filtroBandeira) &&
-    _bateFiltroExato(c.tipoContrato, filtroContrato)
+    _bateFiltroExato(c.tipoContrato, filtroContrato) &&
+    (!_filtroCliIncompletos || c.cadastroIncompleto)
   );
 }
 function _descricaoFiltroClientesAtual() {
@@ -4026,6 +4049,7 @@ function _descricaoFiltroClientesAtual() {
   const fo = valId('f-cli-operacao'); if (fo) partes.push(`Operação: ${fo}`);
   const fb = valId('f-cli-bandeira'); if (fb) partes.push(`Bandeira: ${fb === '__vazio__' ? 'Não informado' : fb}`);
   const ft = valId('f-cli-contrato'); if (ft) partes.push(`Contrato: ${ft === '__vazio__' ? 'Não informado' : ft}`);
+  if (_filtroCliIncompletos) partes.push('Só cadastros incompletos');
   return partes.length ? partes.join(' · ') : 'Todos os clientes cadastrados';
 }
 
@@ -6582,6 +6606,76 @@ async function _travaFiltrarPlanilha(rows, conferencia, { silencioso = false } =
   if (!c.ok && !confirm(`⚠️ Não deu para conferir se os pedidos já foram roteirizados: ${c.motivo}.\n\nImportar mesmo assim?`)) return null;
   return livres;
 }
+// ─── Conferência das ordens SAP ao salvar (Amanda, 09/12/2026) ──────────────
+// Caso P1226334: o S10 do Jardim Indaiá foi salvo com a ordem da gasolina (985787 em vez de 985822) e a trava passou a
+// mostrar 5 m³ como pendentes. Ao salvar, compara cada produto roteirizado com os pedidos do SAP das mesmas datas (a
+// mesma consulta do botão 📥) e devolve avisos em texto: ordem de outro produto/cliente e ordem do SAP do mesmo cliente
+// e dia que não está em nenhuma viagem (nem nesta, nem salva no Histórico). Sem SAP (erro/demora) → sem avisos.
+const _confSapMaterial = t => (/^\s*(\d{5,})/.exec(String(t ?? '')) || [])[1] || '';
+const _confSapIso = d => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(d || '')); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
+async function _conferirOrdensComSap() {
+  if (!ultimoResultado || !_pedidosSapLiberado()) return [];
+  // Produtos roteirizados nesta programação
+  const itens = [];
+  veiculos.forEach(v => (ultimoResultado[v.id] || []).forEach(vi => {
+    if (!vi || vi._vazio) return;
+    (vi.paradas || []).forEach(pa => {
+      const ped = pa.pedido || {};
+      const iso = _confSapIso(ped.dataEntregaLogistica);
+      _herrItensDaParada(pa).forEach(it => itens.push({
+        ...it, ordem: _travaNorm(it.ordem), iso, cliCod: _travaNorm(ped.codigoSAP), cliente: ped.cliente || '', petId: vi.petId || '',
+      }));
+    });
+  }));
+  const dias = [...new Set(itens.map(i => i.iso).filter(Boolean))];
+  if (!dias.length) return [];
+  const comPrazo = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('demorou')), ms))]);
+  const respostas = await Promise.all(dias.map(dia => comPrazo(_buscarPedidosSap(dia), 20000)
+    .catch(e => { console.warn('[conferência ordens SAP]', dia, e); return null; })));
+  // ordem → linhas do SAP (pedido × produto)
+  const sap = new Map();
+  respostas.forEach(r => r && [...(r.linhas || []), ...(r.bloqueados || [])].forEach(l => {
+    const o = _travaOrdemDaLinha(l);
+    if (!o) return;
+    if (!sap.has(o)) sap.set(o, []);
+    sap.get(o).push({ cliCod: _travaNorm(l['Clientes Id ERP']), cliente: l['Clientes Razão Social'] || '', material: _confSapMaterial(l['Material']),
+      produto: l['Produto'] || '', m3: Number(l['Volume Pedido (m³)']) || 0, iso: String(l['Data Entrega Portal'] || '').slice(0, 10) });
+  }));
+  if (!sap.size) return [];
+  const descr = ls => ls.map(l => `${l.produto || l.material} ${_numSap(l.m3)} m³`).join(' + ');
+  const usadas = new Set(itens.map(i => i.ordem).filter(Boolean));
+  // Ordem certa sugerida: a do mesmo cliente/dia/produto que ninguém usou nesta programação
+  const sugerir = it => {
+    for (const [o, ls] of sap) if (!usadas.has(o) && ls.some(l => l.cliCod === it.cliCod && l.iso === it.iso && l.material === _confSapMaterial(it.produto))) return o;
+    return '';
+  };
+  const avisos = [];
+  const vistos = new Set();
+  itens.forEach(it => {
+    if (!it.ordem || !sap.has(it.ordem)) return; // sem ordem ou ordem de outra data/FOB: não dá para conferir
+    const ls = sap.get(it.ordem);
+    const mat = _confSapMaterial(it.produto);
+    const chave = `${it.ordem}|${mat}|${it.cliCod}`;
+    if (vistos.has(chave)) return;
+    vistos.add(chave);
+    if (it.cliCod && !ls.some(l => l.cliCod === it.cliCod)) {
+      avisos.push(`${it.petId} · ${it.cliente}: a ordem ${it.ordem} no SAP é de ${ls[0].cliente} (${descr(ls)}).`);
+    } else if (mat && !ls.some(l => l.material === mat)) {
+      const s = sugerir(it);
+      avisos.push(`${it.petId} · ${it.cliente} · ${it.produto} ${_numSap(it.volume)} m³: a ordem ${it.ordem} no SAP é ${descr(ls)}.${s ? ` A ordem deste produto no SAP é ${s}.` : ''}`);
+    }
+  });
+  // Ordens do SAP do mesmo cliente e dia que não estão em viagem nenhuma
+  let jaSalvas = new Map();
+  try { jaSalvas = (await _ordensJaRoteirizadas({ pedir: false })).ordens; } catch (_) { /* sem Histórico: confere só esta */ }
+  const clientesDia = new Set(itens.filter(i => i.cliCod && i.iso).map(i => `${i.cliCod}|${i.iso}`));
+  for (const [o, ls] of sap) {
+    if (usadas.has(o) || jaSalvas.has(o)) continue;
+    const doCliente = ls.filter(l => clientesDia.has(`${l.cliCod}|${l.iso}`));
+    if (doCliente.length) avisos.push(`${doCliente[0].cliente}: a ordem ${o} (${descr(doCliente)}) de ${_fmtDiaSap(doCliente[0].iso)} não está em nenhuma viagem — vai continuar aparecendo como pendente.`);
+  }
+  return avisos;
+}
 function xlsxMapPedidosLiberadosRows(rows) {
   const groups = {};
   const order  = [];
@@ -7168,6 +7262,7 @@ function limparFormVeiculo() {
   document.getElementById('v-compartimentos').innerHTML = '<div class="sec-title">Compartimentos (m³)</div>';
   document.getElementById('v-placa').value = '';
   document.getElementById('v-transportadora').value = '';
+  { const e = document.getElementById('v-cnpj-transp'); if (e) { e.value = ''; e.dataset.auto = ''; } }
   document.getElementById('v-tipo').value = 'Truck';
   document.getElementById('v-eixos').value = '2';
   document.getElementById('v-terminal').innerHTML = optsTerminais('');
@@ -7194,6 +7289,8 @@ function abrirFormVeiculo(id=null) {
     document.getElementById('v-placa').value = v.placa || '';
     document.getElementById('v-implemento').value = v.implemento || '';
     document.getElementById('v-transportadora').value = v.transportadora || '';
+    { const e = document.getElementById('v-cnpj-transp'); if (e) { e.value = v.cnpjTransportadora || ''; e.dataset.auto = ''; } }
+    if (!v.cnpjTransportadora) _autoCnpjTransportadora();
     document.getElementById('v-tipo').value = v.tipo || 'Bitrem';
     // Garante que existe uma <option> pro valor vindo da planilha antes de
     // selecionar — sem isso, veículos com 4, 7, 9 eixos (comuns na frota e
@@ -7263,6 +7360,10 @@ function salvarVeiculo() {
   const jornadaFim = document.getElementById('v-jornada-fim').value;
   const jornadaMin = duracaoJornadaMin(jornadaInicio, jornadaFim);
   const tempoPerdidoMin = parseHoraMin(document.getElementById('v-tempo-perdido').value) || 0;
+  const _cnpjRawV = document.getElementById('v-cnpj-transp')?.value.trim() || '';
+  const _cnpjV = normalizarDocumento(_cnpjRawV);
+  if (_cnpjRawV && !_cnpjV.ok) { alert(`CNPJ da transportadora inválido (${_cnpjV.motivo}). Corrija ou deixe em branco.`); return; }
+  const cnpjTransportadora = _cnpjV.ok ? _cnpjV.valor : '';
   if (isNaN(velMediaCarregado) || velMediaCarregado <= 0) { alert('Informe a velocidade média carregado.'); return; }
   if (isNaN(velMediaVazio) || velMediaVazio <= 0) { alert('Informe a velocidade média vazio.'); return; }
   if (!jornadaInicio || !jornadaFim || jornadaMin <= 0) { alert('Informe início e fim válidos para a jornada do veículo.'); return; }
@@ -7270,6 +7371,7 @@ function salvarVeiculo() {
     placa: document.getElementById('v-placa').value || 'SEM-PLACA',
     implemento: document.getElementById('v-implemento').value.trim(),
     transportadora: document.getElementById('v-transportadora').value.trim(),
+    cnpjTransportadora,
     tipo:  document.getElementById('v-tipo').value,
     eixos: parseInt(document.getElementById('v-eixos').value) || 3,
     terminal,
@@ -7302,8 +7404,90 @@ function salvarVeiculo() {
     veiculos.push(novo);
     _persistirCadastroManual('veiculos', novo);
   }
+  const espalhadas = _espalharCnpjTransportadora(dados.transportadora, cnpjTransportadora, dados.placa);
+  if (espalhadas) showToast(`CNPJ da transportadora aplicado também em ${espalhadas} outra(s) placa(s) de ${dados.transportadora} que estavam sem CNPJ.`, true);
   renderVeiculos();
   cancelarFormVeiculo();
+}
+// ── CNPJ da transportadora (2026-12-11, trazido do roteirizador antigo — relatório do Natanael de 09/12) ──
+// Fica por placa (v.cnpjTransportadora), mas digita-se uma vez por transportadora: ao digitar o nome, o campo é
+// preenchido com o CNPJ de outra placa dela; ao salvar, o CNPJ vai para as outras placas dela SEM CNPJ, numa
+// gravação só (dbAtualizarCadastroLote). Nunca sobrescreve um CNPJ já preenchido.
+function _nomeTranspNorm(s) {
+  return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+}
+function _cnpjDaTransportadora(nome, ignorarPlaca) {
+  const alvo = _nomeTranspNorm(nome);
+  if (!alvo) return '';
+  const v = veiculos.find(x => x.cnpjTransportadora && _nomeTranspNorm(x.transportadora) === alvo && x.placa !== ignorarPlaca);
+  return v ? v.cnpjTransportadora : '';
+}
+function _autoCnpjTransportadora() {
+  const campo = document.getElementById('v-cnpj-transp');
+  if (!campo || (campo.value.trim() && campo.dataset.auto !== '1')) return;   // não troca o que a pessoa digitou
+  const c = _cnpjDaTransportadora(document.getElementById('v-transportadora')?.value, document.getElementById('v-placa')?.value);
+  campo.value = c;
+  campo.dataset.auto = c ? '1' : '';
+}
+window._autoCnpjTransportadora = _autoCnpjTransportadora;
+function _espalharCnpjTransportadora(nome, cnpj, placaOrigem) {
+  const alvo = _nomeTranspNorm(nome);
+  if (!alvo || !cnpj) return 0;
+  const alteracoes = {};
+  veiculos.forEach(v => {
+    if (v.placa === placaOrigem || v.cnpjTransportadora || _nomeTranspNorm(v.transportadora) !== alvo) return;
+    v.cnpjTransportadora = cnpj;
+    const chave = _chavePersistCadastro('veiculos', v);
+    if (chave) alteracoes[chave] = { campos: { cnpjTransportadora: cnpj }, item: v };
+  });
+  const qtd = Object.keys(alteracoes).length;
+  if (qtd && typeof window.dbAtualizarCadastroLote !== 'function') return 0;
+  if (qtd)
+    window.dbAtualizarCadastroLote('veiculos', alteracoes).catch(e => { console.warn('[Firestore veiculos CNPJ]', e); showToast('Não consegui gravar o CNPJ nas outras placas. Tente salvar de novo.', false); });
+  return qtd;
+}
+// ── Histórico: CNPJs, origem/destino e cópia por duplo clique (2026-12-11, do roteirizador antigo) ──
+// Cada valor fica num bloco próprio (rótulo numa linha, valor na de baixo); o duplo clique seleciona e copia SÓ o
+// valor (rótulo com user-select:none), sem levar a linha inteira junto.
+function _histEsc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function _histCampoCopiavel(rotulo, valor, faltando = 'não cadastrado') {
+  const rot = `<div style="font-size:9.5px;font-weight:800;letter-spacing:.06em;color:var(--text-3);user-select:none;-webkit-user-select:none;">${_histEsc(rotulo)}</div>`;
+  const val = valor
+    ? `<div class="hist-copia" ondblclick="_copiarValorHist(this)" title="Duplo clique copia só este valor" style="font-size:11px;font-weight:600;color:var(--text);cursor:copy;user-select:all;-webkit-user-select:all;white-space:normal;">${_histEsc(valor)}</div>`
+    : `<div style="font-size:11px;font-weight:600;color:#F97316;user-select:none;-webkit-user-select:none;">${_histEsc(faltando)}</div>`;
+  return `<div style="margin-top:4px;font-family:var(--font);letter-spacing:0;">${rot}${val}</div>`;
+}
+function _copiarValorHist(el) {
+  const texto = (el?.textContent || '').trim();
+  if (!texto) return;
+  try { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } catch (e) {}
+  const ok = () => showToast(`Copiado: ${texto}`, true);
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(texto).then(ok).catch(() => { try { document.execCommand('copy'); ok(); } catch (e) {} });
+  else { try { document.execCommand('copy'); ok(); } catch (e) {} }
+}
+window._copiarValorHist = _copiarValorHist;
+// CNPJ da transportadora da viagem: cadastro ATUAL da placa tem prioridade (vale para programação antiga); depois o
+// gravado na programação; por fim, outra placa da mesma transportadora.
+// Terminal da viagem no cadastro: o pedido às vezes traz só a cidade ("SARANDI") e o cadastro tem o nome completo
+// ("Sarandi CPA SIM", cidade "Sarandi / PR"). Tenta: nome exato → terminal gravado na viagem → nome normalizado →
+// o ÚNICO terminal daquela cidade (se a cidade tiver mais de um, não chuta).
+function _terminalDaViagemHist(base, vi) {
+  const lista = terminaisCad || [];
+  const n = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const cidadeSemUf = s => n(String(s || '').split(/\s*[-/]\s*/)[0]);
+  for (const nome of [base, vi?.terminalOrigem]) {
+    if (!nome || nome === '—') continue;
+    const t = lista.find(x => x.nome === nome) || lista.find(x => n(x.nome) === n(nome));
+    if (t) return t;
+  }
+  const alvo = cidadeSemUf(base);
+  if (!alvo) return null;
+  const daCidade = lista.filter(x => cidadeSemUf(x.cidade) === alvo);
+  return daCidade.length === 1 ? daCidade[0] : null;
+}
+function _cnpjTranspDaViagem(v) {
+  const cad = (veiculos || []).find(x => x.placa && x.placa === v?.placa);
+  return cad?.cnpjTransportadora || v?.cnpjTransportadora || _cnpjDaTransportadora(v?.transportadora || cad?.transportadora || '') || '';
 }
 function removerVeiculo(id) {
   const alvo = veiculos.find(v => v.id === id);
@@ -9256,14 +9440,16 @@ function utilTagStyle(pct) {
   const h = _utilHue(pct);
   return `background:hsl(${h},80%,86%);color:hsl(${h},80%,22%);border-color:hsl(${h},70%,62%);`;
 }
-// Estilo dinâmico do route-header baseado na % de ocupação
+// Estilo dinâmico do route-header baseado na % de ocupação.
+// Tema escuro (Amanda, 09/12/2026: "essa cor em branco, realmente nao da pra ler"): antes era degradê pastel claro e
+// as etiquetas do tema (texto claro) sumiam. Agora fundo escuro tingido + barra lateral forte na cor da ocupação.
 function utilEstilo(pct) {
-  if (pct > 90) return 'border-left:5px solid #5E9A18;background:linear-gradient(to right,#86EFAC,#4ADE80);';
+  if (pct > 90) return 'border-left:5px solid #8DC830;background:linear-gradient(to right,rgba(141,200,48,.30),rgba(141,200,48,.10));';
   if (pct > 50) {
     const h = _utilHue(pct);
-    return `border-left:5px solid hsl(${h},85%,45%);background:linear-gradient(to right,hsl(${h},90%,68%),hsl(${h},90%,56%));`;
+    return `border-left:5px solid hsl(${h},85%,55%);background:linear-gradient(to right,hsl(${h},60%,24%),hsl(${h},50%,15%));`;
   }
-  return 'border-left:5px solid #DC2626;background:linear-gradient(to right,#FCA5A5,#F87171);';
+  return 'border-left:5px solid #FF6B5F;background:linear-gradient(to right,rgba(255,107,95,.32),rgba(255,107,95,.12));';
 }
 // ── Exportação Herrlog ────────────────────────────────────────────────────────
 // `dados` permite gerar o Herrlog a partir de um snapshot do Histórico (ver
@@ -9545,9 +9731,10 @@ async function exportarHerrlogHistorico(filename) {
 }
 // Cor da placa-badge baseada na % de ocupação
 function utilPlacaBg(pct) {
-  if (pct > 90) return '#1A2A0D';
-  if (pct > 50) return `hsl(${_utilHue(pct)},75%,25%)`;
-  return               '#991B1B';
+  // Mais forte que o fundo escuro do cabeçalho (09/12/2026), senão a placa some nele
+  if (pct > 90) return '#4D7C0F';
+  if (pct > 50) return `hsl(${_utilHue(pct)},80%,34%)`;
+  return               '#B91C1C';
 }
 // Tons ESCUROS (tema Nextoques, 2026-11-19): mesma logica de cor por ocupacao (verde > 90%, ambar/laranja 50-90%,
 // vermelho < 50%), mas em fundo escuro — antes eram pasteis claros e o texto ficava apagado.
@@ -9931,10 +10118,10 @@ function renderTemplateOperacao() {
             const _titulo = nome => String(nome || '').toLowerCase().replace(/(^|[\s(/-])([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase())
               .replace(/\s(E|De|Da|Do|Das|Dos)\s/g, m => m.toLowerCase());
             const blocoSequencia = sequencia.length ? `
-              <div style="flex:0 1 auto;min-width:220px;max-width:46%;margin-left:auto;padding-left:16px;border-left:1px solid #FDE68A;">
-                <div style="font-size:9.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#92400E;margin-bottom:5px;">Sequência de entrega</div>
+              <div style="flex:0 1 auto;min-width:220px;max-width:46%;margin-left:auto;padding-left:16px;border-left:1px solid var(--border);">
+                <div style="font-size:9.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);margin-bottom:5px;">Sequência de entrega</div>
                 <div style="display:flex;flex-direction:column;gap:3px;">
-                  ${sequencia.map((p, i) => `<div style="font-size:12px;line-height:1.35;"><span style="font-weight:700;color:#92400E;">Entrega ${i + 1}:</span> <span style="font-weight:600;">${_titulo(p.pedido.cliente)}</span></div>`).join('')}
+                  ${sequencia.map((p, i) => `<div style="font-size:12px;line-height:1.35;"><span style="font-weight:700;color:var(--text-3);">Entrega ${i + 1}:</span> <span style="font-weight:600;">${_titulo(p.pedido.cliente)}</span></div>`).join('')}
                 </div>
               </div>` : '';
             if (!paradasComJanelaUnicas.length && !blocoSequencia) return '';
@@ -9948,9 +10135,10 @@ function renderTemplateOperacao() {
                 ${obs ? `<span style="font-size:11px;color:#4A6535;font-style:italic;">${obs}</span>` : ''}
               </div>`;
             }).join('');
-            return `<div style="padding:8px 14px;border-top:1px solid var(--border);background:#FFFDF0;display:flex;gap:12px;align-items:flex-start;">
+            // Sem o bege (#FFFDF0) — Amanda, 09/12/2026: fundo/rotulos pelas variaveis do tema (branco no PDF/PNG)
+            return `<div style="padding:8px 14px;border-top:1px solid var(--border);background:var(--surface);display:flex;gap:12px;align-items:flex-start;">
               ${paradasComJanelaUnicas.length ? `<div style="flex:1 1 auto;min-width:0;">
-                <div style="font-size:9.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#92400E;margin-bottom:5px;">Janelas de recebimento</div>
+                <div style="font-size:9.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);margin-bottom:5px;">Janelas de recebimento</div>
                 <div style="display:flex;flex-direction:column;gap:4px;">${linhasJanela}</div>
               </div>` : ''}
               ${blocoSequencia}
@@ -11969,8 +12157,8 @@ function _renderResultadoInterno(resultado, controleTempo={}) {
             <span class="tag tag-blue" style="font-size:9px;">Jornada: ${v.jornadaInicio||'06:00'}–${v.jornadaFim||'18:00'}</span>
           </div>
           <div style="display:flex;align-items:center;gap:6px;">
-            <span style="font-size:11px;color:#4A6535;">${volDia.toFixed(1)} m³</span>
-            <span style="font-size:11px;color:#4A6535;">${(tempoUsadoVeic/60).toFixed(1)}/${(tempoDispVeic/60).toFixed(1)} h</span>
+            <span style="font-size:11px;font-weight:600;color:var(--text-2,#D7E5C6);">${volDia.toFixed(1)} m³</span>
+            <span style="font-size:11px;font-weight:600;color:var(--text-2,#D7E5C6);">${(tempoUsadoVeic/60).toFixed(1)}/${(tempoDispVeic/60).toFixed(1)} h</span>
             ${excessoJornadaVeicMin > 0.001 ? `<span class="tag tag-red">+${(excessoJornadaVeicMin/60).toFixed(1)}h</span>` : ''}
             <span class="tag ${utilTag(utilDia)}" style="${utilTagStyle(utilDia)}">${utilDia}%</span>
             ${totalViolacoes > 0 ? `<span class="tag tag-red" style="font-size:9px;letter-spacing:0.04em;" title="Existem restrições violadas — veja os alertas ⚠ nas entregas">⚠ ${totalViolacoes} restrição${totalViolacoes > 1 ? 'ões' : ''}</span>` : ''}
@@ -12563,6 +12751,16 @@ async function salvarNoHistorico(silencioso = false) {
     if (!dirHandleHistorico) return;
   }
   if (!await _histGarantirPermissao()) { if (!silencioso) alert('Permissão de escrita negada.'); return; }
+  // Ordem SAP x cliente x produto (Amanda, 09/12/2026): só avisa, quem decide é a pessoa.
+  if (!silencioso) {
+    let avisosOrdens = [];
+    try { avisosOrdens = await _conferirOrdensComSap(); } catch (e) { console.warn('[conferência ordens SAP]', e); }
+    if (avisosOrdens.length) {
+      const lista = avisosOrdens.slice(0, 12).map(a => `• ${a}`).join('\n\n');
+      const mais = avisosOrdens.length > 12 ? `\n\n… e mais ${avisosOrdens.length - 12}` : '';
+      if (!confirm(`⚠️ Conferência com o SAP — ${avisosOrdens.length} ponto(s) para revisar:\n\n${lista}${mais}\n\nSe a ordem ficar errada, a trava de "já roteirizados" mostra o pedido como pendente.\n\nOK = salvar assim mesmo · Cancelar = voltar e corrigir`)) return false;
+    }
+  }
   // Nº de viagem: confere com o histórico + contador compartilhado antes de
   // gravar — se outro computador usou o mesmo nº nesse meio tempo, troca.
   try {
@@ -13214,8 +13412,9 @@ async function abrirDetalheHistorico(filename) {
         // (o dado de origem, "o que vem no pedido") — só cai pro terminal já
         // resolvido da viagem se o pedido não tiver essa informação.
         const baseCarregamento = paradas[0]?.pedido?.terminal || vi.terminalOrigem || '—';
-        const terminalObjHrr = (terminaisCad || []).find(t => t.nome === baseCarregamento);
-        const operacaoHrr = terminalObjHrr?.cidade || baseCarregamento;
+        const terminalObjHrr = _terminalDaViagemHist(baseCarregamento, vi);
+        // Operação das ocorrências: mantém a regra de antes (só nome exato), pra não mudar o que já é gravado.
+        const operacaoHrr = (terminaisCad || []).find(t => t.nome === baseCarregamento)?.cidade || baseCarregamento;
         // Rota em cidades (origem x destino x destino...) — unifica cidades
         // repetidas (2 pedidos na mesma cidade aparecem uma vez só), na
         // ordem em que aparecem na viagem. Formata com capitalização
@@ -13242,6 +13441,7 @@ async function abrirDetalheHistorico(filename) {
           }).join(' ');
         };
         const cidadesRotaHrr = [];
+        const destinosHrr = [];   // cidades das entregas, sem tirar a da base (entrega na mesma cidade repete a cidade)
         if (terminalObjHrr?.cidade) cidadesRotaHrr.push(_formatarCidadeHrr(terminalObjHrr.cidade));
         paradas.forEach(pa => {
           let cidBruta = pa.pedido?.cidade || '';
@@ -13275,8 +13475,12 @@ async function abrirDetalheHistorico(filename) {
           }
           const cid = _formatarCidadeHrr(cidCompleta);
           if (cid && !cidadesRotaHrr.includes(cid)) cidadesRotaHrr.push(cid);
+          if (cid && !destinosHrr.includes(cid)) destinosHrr.push(cid);
         });
         const rotaCidadesTxt = cidadesRotaHrr.join(' x ');
+        // Origem e destino em duas linhas, maiúsculas, cada uma copiável por duplo clique (2026-12-11).
+        const origemHrrTxt = terminalObjHrr?.cidade ? _formatarCidadeHrr(terminalObjHrr.cidade).toUpperCase() : '';
+        const destinoHrrTxt = destinosHrr.map(c => c.toUpperCase()).join(' X ') || origemHrrTxt;
         // Detecção de pedágio — aproximação rápida por coordenadas (raio
         // largo, 3km) em vez do traçado real do OSRM: aqui é só um lembrete
         // simples de "compra no Sem Parar", não precisa da precisão total
@@ -13294,8 +13498,8 @@ async function abrirDetalheHistorico(filename) {
           : '';
         // Origem x destino entra LOGO ABAIXO do aviso de pedágio (dentro da
         // célula do cliente), não mais na célula do ID da viagem.
-        const rotaCidadesHtml = rotaCidadesTxt
-          ? `<div style="font-size:11px;color:#000;font-weight:600;margin-top:${temPedagio ? '6' : '4'}px;">${rotaCidadesTxt}</div>`
+        const rotaCidadesHtml = (origemHrrTxt || destinoHrrTxt)
+          ? `<div style="margin-top:${temPedagio ? '4' : '2'}px;">${_histCampoCopiavel('ORIGEM', origemHrrTxt, 'cidade da base não cadastrada')}${_histCampoCopiavel('DESTINO', destinoHrrTxt, '—')}</div>`
           : '';
         paradas.forEach((pa, i) => {
           const cliente  = pa.pedido?.cliente || '—';
@@ -13326,13 +13530,15 @@ async function abrirDetalheHistorico(filename) {
                    const tr = v.transportadora || (veiculos || []).find(x => x.placa && x.placa === v.placa)?.transportadora || '';
                    return tr ? `<div style="font-weight:700;color:var(--text-2);font-family:var(--font);font-size:11px;letter-spacing:0;white-space:normal;max-width:150px;margin:1px 0;">${String(tr).replace(/</g, '&lt;')}</div>` : '';
                  })()}
+                 <div style="max-width:170px;white-space:normal;margin-bottom:3px;">${_histCampoCopiavel('CNPJ TRANSPORTADORA', _cnpjTranspDaViagem(v))}</div>
                  <span style="font-weight:500;color:var(--text-3);font-family:var(--font);font-size:11px;letter-spacing:0;">${v.placa || '—'}${(() => {
                    // Eixos: do veículo gravado na programação; se o arquivo for
                    // antigo e não tiver, usa o cadastro atual da mesma placa.
                    const ex = Number(v.eixos) || Number((veiculos || []).find(x => x.placa && x.placa === v.placa)?.eixos) || 0;
                    return ex ? ` · <b style="color:var(--text-2);">${ex} eixos</b>` : '';
                  })()}</span>
-                 <div style="margin:5px 0;white-space:normal;max-width:150px;font-weight:500;color:var(--text-2);font-family:var(--font);font-size:11px;letter-spacing:0;user-select:text;">${baseCarregamento}</div>
+                 <div style="margin:5px 0 0;white-space:normal;max-width:150px;font-weight:500;color:var(--text-2);font-family:var(--font);font-size:11px;letter-spacing:0;user-select:text;">${baseCarregamento}</div>
+                 <div style="max-width:170px;white-space:normal;margin-bottom:5px;">${_histCampoCopiavel('CNPJ TERMINAL', terminalObjHrr?.cnpj || cnpjDoTerminal(terminalObjHrr?.nome || baseCarregamento))}</div>
                  <div style="margin:0 0 4px;font-weight:800;color:var(--text-3);font-family:var(--font);font-size:10px;letter-spacing:.08em;">OUTBOUND</div>
                  <span style="font-weight:700;font-family:var(--font);font-size:11.5px;letter-spacing:0;">${volViagem.toFixed(1)} m³</span>
                  ${(() => {
@@ -16425,8 +16631,11 @@ window.popularSeletorResumoDia = popularSeletorResumoDia;
  * garantindo renderização fiel sem depender das classes CSS da página.
  */
 function _clonarBlocoParaExport(blocoEl, larguraPx = 1050) {
-  // Coleta as folhas de estilo relevantes como texto inline
+  // Coleta as folhas de estilo relevantes como texto inline.
+  // Sem o tema escuro (tema-nextoques.css): o PDF/PNG é documento claro para a transportadora — com o tema, o
+  // cabeçalho saía escuro e o texto das janelas ficava claro em fundo claro (Amanda, 09/12/2026).
   const cssTexto = Array.from(document.styleSheets)
+    .filter(ss => !/tema-nextoques/i.test(ss.href || ''))
     .flatMap(ss => {
       try { return Array.from(ss.cssRules).map(r => r.cssText); }
       catch(e) { return []; }
@@ -16434,7 +16643,8 @@ function _clonarBlocoParaExport(blocoEl, larguraPx = 1050) {
 
   // Cria iframe temporário fora da viewport
   const iframe = document.createElement('iframe');
-  iframe.style.cssText = `position:fixed;top:-9999px;left:-9999px;width:${larguraPx}px;height:auto;border:none;visibility:hidden;`;
+  // Altura grande já de início; _capturarCanvas ajusta largura/altura ao conteúdo antes da foto.
+  iframe.style.cssText = `position:fixed;top:-20000px;left:-20000px;width:${larguraPx}px;height:4000px;border:none;visibility:hidden;`;
   document.body.appendChild(iframe);
 
   const doc = iframe.contentDocument;
@@ -16473,6 +16683,10 @@ function _clonarBlocoParaExport(blocoEl, larguraPx = 1050) {
       .op-ocup-vermelho{ background: var(--red-bg);   color: var(--red-text);   border-color: var(--red-border); }
       /* Oculta botões de exportação no clone */
       button { display: none !important; }
+      /* Fonte do sistema no PDF/PNG (09/12/2026): a "foto" (foreignObject) não carrega fonte da web; com DM Sans na
+         montagem e outra fonte na foto, as linhas quebravam diferente e o texto se sobrepunha. */
+      .op-bloco, .op-bloco * { font-family: Arial, Helvetica, sans-serif !important; }
+      .op-bloco .op-prod-codigo { font-family: Consolas, 'Courier New', monospace !important; }
     </style>
   </head><body><div id="roteirizador-shell">${blocoEl.outerHTML}</div></body></html>`);
   doc.close();
@@ -16483,13 +16697,47 @@ function _clonarBlocoParaExport(blocoEl, larguraPx = 1050) {
  * Usa html2canvas para capturar um elemento como canvas.
  */
 async function _capturarCanvas(el, escala = 2) {
-  return html2canvas(el, {
+  // Conferência de tamanho (Amanda, 09/12/2026: "nao podemos ter erros"): espera as fontes, alarga/alonga o iframe
+  // até caber o conteúdo inteiro, fotografa o tamanho REAL do bloco e confere se a imagem saiu inteira.
+  const doc = el.ownerDocument;
+  const frame = doc.defaultView && doc.defaultView.frameElement;
+  try { if (doc.fonts && doc.fonts.ready) await Promise.race([doc.fonts.ready, new Promise(r => setTimeout(r, 3000))]); } catch (_) { /* segue */ }
+  if (frame) {
+    const corpo = doc.body;
+    // Bloco encostado no canto (0,0): no modo foreignObject qualquer margem desloca a foto e corta a borda
+    // Folga só à direita/embaixo (não desloca o canto), para a borda do quadro não cair no último pixel e sumir
+    corpo.style.margin = '0'; corpo.style.padding = '0 8px 8px 0';
+    if (el.parentElement) { el.parentElement.style.margin = '0'; el.parentElement.style.padding = '0'; }
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    // Conteúdo mais largo que o quadro (tabela larga): alarga a área até caber tudo
+    const sobra = el.scrollWidth - el.clientWidth;
+    if (sobra > 0) frame.style.width = `${frame.offsetWidth + sobra + 2}px`;
+    frame.style.height = `${Math.ceil(Math.max(corpo.scrollHeight, el.scrollHeight)) + 40}px`;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  }
+  // +2 px: inclui a linha da borda direita/inferior do quadro
+  const w = Math.ceil(Math.max(el.scrollWidth, el.getBoundingClientRect().width)) + 2;
+  const h = Math.ceil(Math.max(el.scrollHeight, el.getBoundingClientRect().height)) + 2;
+  const canvas = await html2canvas(el, {
     scale: escala,
     useCORS: true,
     backgroundColor: '#ffffff',
     logging: false,
     allowTaint: false,
+    // O navegador desenha o texto (SVG foreignObject): no modo padrão o html2canvas remonta palavra por palavra e
+    // comia/duplicava espaços ("AUTOPOSTOORIONALTDA", "10 /12 11 :00") — 09/12/2026.
+    foreignObjectRendering: true,
+    width: w,
+    height: h,
+    windowWidth: doc.documentElement.scrollWidth,
+    windowHeight: doc.documentElement.scrollHeight,
   });
+  // Algum pedaço ficou para fora (texto/tabela mais larga que o bloco)? Melhor avisar do que mandar cortado.
+  const sobraLarg = el.scrollWidth - el.clientWidth;
+  if (canvas.width < Math.floor(w * escala) - 2 || canvas.height < Math.floor(h * escala) - 2 || sobraLarg > 2) {
+    throw new Error(`a imagem sairia cortada (conteúdo ${el.scrollWidth}×${el.scrollHeight}px, imagem ${Math.round(canvas.width / escala)}×${Math.round(canvas.height / escala)}px). Nada foi gerado — avise o suporte.`);
+  }
+  return canvas;
 }
 
 /**
