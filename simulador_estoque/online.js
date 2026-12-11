@@ -21,7 +21,7 @@ function errorText(error) {
 }
 // Versao dos arquivos do site (2026-10-19): preparar_site.py troca 'dev' por um codigo que muda a cada
 // alteracao; o ?v=<codigo> obriga o navegador a baixar o arquivo novo (antes ficava com o antigo em cache).
-const VERSAO_SITE = '5bc0f90465';
+const VERSAO_SITE = 'f5c8fa471d';
 function script(name) {
   return new Promise((resolve, reject) => {
     const tag = document.createElement('script');
@@ -31,6 +31,64 @@ function script(name) {
   });
 }
 const hex = text => Array.from(new TextEncoder().encode(text), b => b.toString(16).padStart(2, '0')).join('');
+
+// VIRADA DO DIA SEM O ROBO (usuaria, 2026-12-11: o PC da logistica desligou e a tela ficou com a data de ontem — "queria
+// que vc trouxesse sempre os dados do dia atual, mesmo que o pc esteja desligado e que os dados estejam em branco").
+// Se a carga publicada for de um dia anterior a hoje (Brasilia), o proprio site monta o dia: data da abertura = hoje,
+// abertura de cada base/produto = o que a base salvou HOJE no portal (aberturas/<hoje>, em litros); quem nao salvou
+// fica 0 (mesma regra do atualizar_dados.py: "se nao salvarem e' 0"). Vendas, VMD, LE, pedidos, politica e capacidade
+// seguem da ultima carga (ela ja' traz os proximos dias). A abertura da carga antiga vira o historico de ontem.
+// Quando o robo publicar a carga de hoje, a tela pede pra recarregar (aoMudarMeta).
+const hojeBrasilia = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Sao_Paulo'}).format(new Date());
+const normNome = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const dataBr = iso => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '';
+async function virarDiaSemRobo(data, hoje = hojeBrasilia()) {
+  if (!data.date || data.date >= hoje) return null;
+  // Carga velha demais (sem os dias de hoje em diante): nao ha' o que projetar; segue com a carga como esta'.
+  if (!data.records.some(r => r.bi?.days?.[hoje])) return null;
+  const de = data.date;
+  const [layout, portal] = await Promise.all([
+    get(ref(db, 'cadastros/aberturas')).then(s => s.val()).catch(() => null),
+    get(ref(db, `aberturas/${hoje}`)).then(s => s.val() || {}).catch(() => ({})),
+  ]);
+  const edDoTerminal = new Map();
+  for (const c of layout?.cidades || []) for (const t of c?.terminais || [])
+    if (t?.nome && t.empDep) edDoTerminal.set(normNome(t.nome), String(t.empDep));
+  const lancado = (base, produto, edPadrao) => {
+    const ed = edDoTerminal.get(normNome(base)) || edPadrao;
+    const v = ed ? portal[ed]?.[hex(produto)] : null;
+    return v && typeof v === 'object' ? v : null;
+  };
+  const historico = {};
+  let comPortal = 0;
+  for (const r of data.records) {
+    historico[`${r.base}|${r.product}`] = {opening: r.opening ?? null, received: r.received ?? null, planned: r.planned ?? null};
+    // Base unificada (deposito compartilhado): soma o que cada empresa lancou, como no atualizar_dados.py.
+    const unificada = Array.isArray(r.componentes);
+    const bases = [...new Set([r.base, ...(r.componentes || []).map(c => c.base)])];
+    let opening = 0, efetuado = 0, programado = 0;
+    const componentes = [];
+    for (const base of bases) {
+      const v = lancado(base, r.product, base === r.base ? r.bi?.emp_dep : null);
+      if (!v) continue;
+      const parte = (Number(v.abertura) || 0) / 1000;
+      opening += parte; efetuado += (Number(v.recebEfetuado) || 0) / 1000; programado += (Number(v.recebProgramado) || 0) / 1000;
+      componentes.push({base, opening: parte, aberturaEm: hoje, origem: 'PORTAL'});
+    }
+    const achou = componentes.length > 0;
+    if (achou) comPortal++;
+    Object.assign(r, {opening, received: efetuado, planned: programado, sheet: achou ? 'PORTAL' : 'SEM LANCAMENTO',
+      aberturaEm: hoje, missing: achou ? [] : ['received', 'planned']});
+    if (unificada) r.componentes = componentes;
+    const diaHoje = r.bi?.days?.[hoje];
+    if (diaHoje) diaHoje.bombeioPortal = efetuado + programado > 0
+      ? {efetuado: +efetuado.toFixed(3), programado: +programado.toFixed(3), informativo: true} : null;
+  }
+  data.history[de] = {...historico, ...(data.history[de] || {})};
+  data.date = hoje;
+  data.contingencia = {de, hoje, comPortal, total: data.records.length};
+  return data.contingencia;
+}
 
 // Login pela tela inicial do site (login unico dos portais, 2026-11-03): a pessoa entra uma vez la' e
 // central/sso.js troca aquela sessao por uma deste projeto, com o mesmo uid de sempre. Senha, troca de senha,
@@ -152,6 +210,7 @@ async function aoMudarSessao(user) {
     }
     if (!data.records.length || !data.date || !data.bi || !data.revision)
       throw new Error('A carga de estoque está incompleta ou não há dados para a sua região.');
+    try { await virarDiaSemRobo(data); } catch (e) { console.warn('[virada do dia sem o robô]', e); }
     if (version !== generation || auth.currentUser?.uid !== user.uid) return;
     window.ESTOQUE_DATA = data;
     window.SIM_AUTH = {uid: user.uid, email: user.email, profile, podeVerTelao};
@@ -213,7 +272,8 @@ async function aoMudarSessao(user) {
       async carregarExtensao() {
         const partes = await Promise.all(visibleRegions.map(r => get(ref(db, `fontes/extensao/${r}`)).then(s => s.val()).catch(() => null)));
         const saida = {};
-        for (const p of partes) if (p?.conteudo && p.data === data.date) Object.assign(saida, JSON.parse(p.conteudo));
+        const diaCarga = data.contingencia?.de || data.date;   // na virada sem o robo, a extensao e' da carga antiga
+        for (const p of partes) if (p?.conteudo && p.data === diaCarga) Object.assign(saida, JSON.parse(p.conteudo));
         return saida;
       },
       // Varias datas em paralelo (visao semanal) — cada dia falho vira {} em vez de derrubar a semana toda.
@@ -225,7 +285,10 @@ async function aoMudarSessao(user) {
     for (const name of ['motor.js', 'sugestao.js', 'app.js', 'editor.js', 'automatico.js', 'cenarios.js', 'compartilhado.js', 'dia.js', 'aberturas.js', 'usuarios.js', 'duvidas.js', 'log_minimo.js']) await script(name);
     window.dispatchEvent(new Event('simulador:pronto'));
     await concluirEntrada();
-    el('auto-status').textContent = `Fontes de ${data.date}. A tela atualiza sozinha quando sai uma carga nova.`;
+    const cont = data.contingencia;
+    el('auto-status').textContent = cont
+      ? `⚠️ O robô ainda não atualizou hoje. Aberturas: o que as bases salvaram hoje no portal (${cont.comPortal} de ${cont.total}; o resto fica 0). Vendas, LE, pedidos e trânsito da carga de ${dataBr(cont.de)}. Quando o robô publicar, aparece o aviso para recarregar.`
+      : `Fontes de ${data.date}. A tela atualiza sozinha quando sai uma carga nova.`;
     const sync = el('sync-status');
     const telao = document.body.classList.contains('modo-telao');
     const textoSync = () => {
@@ -245,9 +308,11 @@ async function aoMudarSessao(user) {
           return item;
         }));
       } else {
-        sync.textContent = 'Sincronizado ' + quando.toLocaleString('pt-BR', dataHora)
+        sync.textContent = (data.contingencia ? `⚠️ Robô sem atualizar hoje · carga de ${dataBr(data.contingencia.de)} · ` : '')
+          + 'Sincronizado ' + quando.toLocaleString('pt-BR', dataHora)
           + (transitoEm ? ` · trânsito ${hm(transitoEm)}` : '');
       }
+      sync.classList.toggle('contingencia', !!data.contingencia);
       sync.title = 'Dados das fontes lidos em ' + quando.toLocaleString('pt-BR')
         + (transitoEm ? `\nTrânsito FOB/CIF atualizado em tempo real às ${transitoEm.toLocaleTimeString('pt-BR')}` : '');
     };
@@ -297,7 +362,8 @@ async function aoMudarSessao(user) {
       baixandoCarga = true;
       try {
         const nova = JSON.parse(meta.conteudo);
-        if (nova.date !== data.date) {
+        // Na virada sem o robo, qualquer carga nova (mesmo a de hoje) troca a base inteira: pede pra recarregar.
+        if (nova.date !== data.date || data.contingencia) {
           if (sync) { sync.textContent = '⟳ Carga de um novo dia publicada · clique para atualizar'; sync.style.cursor = 'pointer'; sync.onclick = () => location.reload(); }
           return;
         }

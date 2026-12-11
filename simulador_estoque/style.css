@@ -470,3 +470,5 @@ button.ranking-linha.selecionada{background:#EEFE7A1a;box-shadow:inset 0 0 0 1px
 .logmin-sit-sugerido{background:rgba(34,197,94,.2);color:#86EFAC}
 .logmin-sit-nao-cabe{background:rgba(239,68,68,.2);color:#FCA5A5}
 #log-minimo-view .table-scroll{max-height:70vh;overflow:auto}
+/* Virada do dia sem o robo (2026-12-11): selo ambar no topo enquanto a carga e' de um dia anterior. */
+#sync-status.contingencia{background:#4a3410;color:#FCD34D;border:1px solid #B45309}
