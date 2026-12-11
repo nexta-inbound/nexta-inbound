@@ -491,7 +491,7 @@ function calcularFrotaParada(allPTodas, mapa, hojeIso, { ops = null, carrier = '
       let previsao = '';
       for (let i = i0; i <= ini; i++) { const r = rec(i); if (r && statusParado(r.status) && r.previsaoRetorno) { previsao = r.previsaoRetorno; break; } }
       linhas.push({
-        carrier: c, placa: p.placa, operacao: p.operacao || '', capacidade: Number(p.capacidade) || 0,
+        carrier: c, placa: p.placa, operacao: p.operacao || '', contrato: p.contrato || '', capacidade: Number(p.capacidade) || 0,
         status: rec(i0).status, desde: dias[ini], dias: nDias, maisDe: !quebrou && ini === dias.length - 1,
         previsao, situacao: !previsao ? 'sem' : previsao < hojeIso ? 'vencida' : 'aguardando',
         ult7: dias.slice(0, 7).reverse().map((d, j) => { const r = mapa.get(`${c}||${p.placa}||${d}`); return { d, s: r ? r.status : null }; }),
@@ -513,10 +513,11 @@ function renderFrotaParada(R){
   const kpi = (n, rot, cor) => `<div style="display:flex;flex-direction:column;min-width:90px"><b style="font-size:22px;line-height:1;color:${cor}">${n}</b><span style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-top:3px">${rot}</span></div>`;
   const quad = q => { const cor = q.s ? getSt(q.s).color : 'transparent'; return `<span title="${attr(fmtDateStr(q.d) + ' · ' + (q.s ? getSt(q.s).label : 'não preenchido'))}" style="display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:2px;background:${cor};border:1px solid ${q.s ? cor : 'var(--border2)'}"></span>`; };
   const corpo = linhas.length ? `<div class="tscroll"><table class="table" style="min-width:900px">
-      <thead><tr><th>PLACA</th><th>TRANSPORTADORA</th><th>OPERAÇÃO</th><th>CAPAC.</th><th>STATUS</th><th>PARADA HÁ</th><th>ÚLTIMOS 7 DIAS ÚTEIS</th><th>PREVISÃO DE RETORNO</th><th>SITUAÇÃO</th></tr></thead>
+      <thead><tr><th>PLACA</th><th>TRANSPORTADORA</th><th>CONTRATO</th><th>OPERAÇÃO</th><th>CAPAC.</th><th>STATUS</th><th>PARADA HÁ</th><th>ÚLTIMOS 7 DIAS ÚTEIS</th><th>PREVISÃO DE RETORNO</th><th>SITUAÇÃO</th></tr></thead>
       <tbody>${linhas.map(l => { const st = getSt(l.status), [sit, sitCor] = _PARADA_SIT[l.situacao]; return `<tr>
         <td style="font-weight:500;font-family:'DM Mono',monospace">${esc(l.placa)}</td>
         <td style="font-size:12px">${esc(l.carrier)}</td>
+        <td>${l.contrato ? `<span class="badge ${l.contrato === 'Dedicado' ? 'b-ded' : 'b-spot'}">${esc(l.contrato)}</span>` : '<span style="color:var(--muted)">—</span>'}</td>
         <td style="font-size:12px">${esc(l.operacao)}</td>
         <td><span class="cap-tag">${esc(l.capacidade)}m³</span></td>
         <td><span class="badge ${st.badge}">${esc(st.label)}</span></td>
@@ -2267,6 +2268,7 @@ function _telaoTelaParadas(D) {
   const trs = linhas.slice(0, max).map(l => `<tr>
     <td class="tl-b tl-num">${esc(l.placa)}</td>
     <td class="tl-ell" style="max-width:14em">${esc(l.carrier)}</td>
+    <td class="tl-t2">${esc(l.contrato || '—')}</td>
     <td class="tl-t2 tl-ell" style="max-width:11em">${esc(l.operacao)}</td>
     <td class="tl-r tl-num tl-t2">${_tlNum(l.capacidade)} m³</td>
     <td><span class="tl-tag"><i style="background:${(_TL_ST.find(x => x[0] === l.status) || [, , '#999'])[2]}"></i>${esc(getSt(l.status).label)}</span></td>
@@ -2283,7 +2285,7 @@ function _telaoTelaParadas(D) {
       ${_tlKpi('Capacidade parada', `${_tlNum(tot.capacidade)}<small> m³</small>`, { sub: 'soma das placas paradas' })}
     </div>
     ${_tlPainel('Placas paradas', `mais antigas primeiro · sábado e domingo não contam${resto > 0 ? ` · +${resto} não exibida(s)` : ''}`,
-      `<table class="tl-tab"><thead><tr><th>Placa</th><th>Transportadora</th><th>Operação</th><th class="tl-r">Capac.</th><th>Status</th><th class="tl-r">Parada há</th><th>Últimos 7 dias úteis</th><th>Previsão</th><th>Situação</th></tr></thead><tbody>${trs}</tbody></table>`, 'tl-grow')}
+      `<table class="tl-tab"><thead><tr><th>Placa</th><th>Transportadora</th><th>Contrato</th><th>Operação</th><th class="tl-r">Capac.</th><th>Status</th><th class="tl-r">Parada há</th><th>Últimos 7 dias úteis</th><th>Previsão</th><th>Situação</th></tr></thead><tbody>${trs}</tbody></table>`, 'tl-grow')}
   </div>`;
 }
 const _TELAO_TELAS = [

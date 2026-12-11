@@ -10133,8 +10133,8 @@ function renderTemplateOperacao() {
               const _etq = 'display:inline-block;flex:0 0 auto;white-space:nowrap;line-height:1.45;font-size:11px;border-radius:4px;padding:1px 7px;';
               return `<div style="display:flex;gap:6px 8px;align-items:center;flex-wrap:wrap;">
                 <span style="font-weight:600;font-size:12px;line-height:1.45;">${p.pedido.cliente}</span>
-                ${p.pedido.restricao ? `<span style="${_etq}color:#92400E;background:#FEF3C7;border:1px solid #FCD34D;">${dataEnt}${p.pedido.restricao}</span>` : ''}
-                ${p.pedido.turnoEntrega ? `<span style="${_etq}font-weight:600;color:#9A3412;background:#FFF7ED;border:1px solid #FDBA74;">${iconeTurnoEntrega(p.pedido.turnoEntrega)} ${p.pedido.restricao ? '' : dataEnt}Turno: ${p.pedido.turnoEntrega}</span>` : ''}
+                ${p.pedido.restricao ? `<span data-nowrap style="${_etq}color:#92400E;background:#FEF3C7;border:1px solid #FCD34D;">${dataEnt}${p.pedido.restricao}</span>` : ''}
+                ${p.pedido.turnoEntrega ? `<span data-nowrap style="${_etq}font-weight:600;color:#9A3412;background:#FFF7ED;border:1px solid #FDBA74;">${iconeTurnoEntrega(p.pedido.turnoEntrega)} ${p.pedido.restricao ? '' : dataEnt}Turno: ${p.pedido.turnoEntrega}</span>` : ''}
                 ${obs ? `<span style="font-size:11px;color:#4A6535;font-style:italic;">${obs}</span>` : ''}
               </div>`;
             }).join('');
@@ -16735,16 +16735,22 @@ async function _capturarCanvas(el, escala = 2) {
     onclone: (docClone, ref) => {
       const raiz = ref || docClone.querySelector('.op-bloco');
       if (!raiz) return;
-      raiz.style.height = 'auto';
+      // Com !important e também nas propriedades "lógicas" (block-size/inline-size): a cópia de estilos do html2canvas
+      // grava as duas formas, e em alguns navegadores a medida congelada vencia o "auto" (12/12/2026: etiqueta da
+      // janela ainda quebrava dentro da caixa no PDF da Amanda).
+      const _solta = (n, ...props) => props.forEach(p => n.style.setProperty(p, 'auto', 'important'));
+      _solta(raiz, 'height', 'block-size');
       raiz.querySelectorAll('*').forEach(n => {
         if (n.closest('svg') || /^(IMG|CANVAS|INPUT|COL|COLGROUP)$/i.test(n.tagName)) return;
         if (!(n.textContent || '').trim()) return; // barras, bolinhas e afins mantêm a medida
-        n.style.height = 'auto';
+        _solta(n, 'height', 'block-size', 'min-height', 'max-height');
+        // Etiqueta marcada como "não quebra" (janelas de recebimento): reforça na foto
+        if (n.hasAttribute('data-nowrap')) n.style.setProperty('white-space', 'nowrap', 'important');
         // Dentro da tabela as colunas seguem o <colgroup>: só os trechos em linha se soltam
-        if (n.closest('table')) { if (n.tagName === 'SPAN') n.style.width = 'auto'; return; }
+        if (n.closest('table')) { if (n.tagName === 'SPAN') _solta(n, 'width', 'inline-size'); return; }
         // Fora da tabela (cabeçalho, janelas, sequência): largura livre e grade com colunas "auto"
         // (a foto congelava as colunas da grade em px: "Transportes Cavalinho" caía em cima da placa).
-        n.style.width = 'auto';
+        _solta(n, 'width', 'inline-size');
         if (/grid/.test(n.style.display || '')) {
           const nCols = (n.style.gridTemplateColumns || '').trim().split(/\s+/).filter(Boolean).length || 1;
           n.style.gridTemplateColumns = Array(nCols).fill('auto').join(' ');
