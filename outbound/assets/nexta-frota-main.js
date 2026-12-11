@@ -348,7 +348,7 @@ async function dbGetStatus(carrier, plate, dateStr) {
     const id = `${carrier}__${plate}__${dateStr}`;
     const snap = await getDoc(doc(db, "availability", id));
     const value = snap.exists()
-      ? { status: snap.data().status, time: snap.data().time||"", motoristaDiurno: snap.data().motoristaDiurno||"", motoristaNoturno: snap.data().motoristaNoturno||"", hodometro: snap.data().hodometro!==undefined?snap.data().hodometro:null, hodometroFotoUrl: snap.data().hodometroFotoUrl||null }
+      ? { status: snap.data().status, time: snap.data().time||"", motoristaDiurno: snap.data().motoristaDiurno||"", motoristaNoturno: snap.data().motoristaNoturno||"", hodometro: snap.data().hodometro!==undefined?snap.data().hodometro:null, hodometroFotoUrl: snap.data().hodometroFotoUrl||null, previsaoRetorno: snap.data().previsaoRetorno||"" }
       : null;
     cacheSet(cKey, value);
     return value;
@@ -435,20 +435,127 @@ async function uploadFotoGenerica(file, publicIdBase) {
   }
 }
 window.uploadFotoGenerica = uploadFotoGenerica;
-async function dbSaveStatus(carrier, plate, dateStr, status, time, motoristaDiurno, motoristaNoturno, hodometro, hodometroFotoUrl) {
+// previsaoRetorno (AAAA-MM-DD): só para Manutenção/Indisponível — base do quadro "Frota parada"
+// (proposta do Natanael, 09/12/2026). Nos outros status grava vazio.
+function statusParado(v){ return v==='indisponivel'||v==='manutencao'; }
+// Histórico curto de disponibilidade (últimos dias úteis) para o quadro "Frota parada" — Painel e Telão.
+// Sábado e domingo não contam (decisão de 11/12/2026). Lê por dia (índice dateStr, até 10 dias por consulta).
+const FROTA_PARADA_JANELA = 20; // dias úteis olhados para trás
+const _paradaCache = { em: 0, chave: '', mapa: null, prom: null };
+function _diasUteisAte(hojeIso, n){
+  const out = [], d = new Date(hojeIso + 'T12:00:00');
+  while (out.length < n) { const w = d.getDay(); if (w !== 0 && w !== 6) out.push(localDateStr(d)); d.setDate(d.getDate() - 1); }
+  return out; // do mais recente para o mais antigo
+}
+async function carregarHistoricoParadas(hojeIso, forcar = false){
+  if (!forcar && _paradaCache.mapa && _paradaCache.chave === hojeIso && Date.now() - _paradaCache.em < 120000) return _paradaCache.mapa;
+  if (_paradaCache.prom && _paradaCache.chave === hojeIso) return _paradaCache.prom;
+  const dias = _diasUteisAte(hojeIso, FROTA_PARADA_JANELA);
+  _paradaCache.chave = hojeIso;
+  _paradaCache.prom = (async () => {
+    const mapa = new Map();
+    for (let i = 0; i < dias.length; i += 10) {
+      const snap = await getDocs(query(collection(db, 'availability'), where('dateStr', 'in', dias.slice(i, i + 10))));
+      snap.forEach(d => { const x = d.data(); if (x && x.status && x.carrier && x.plate) mapa.set(`${x.carrier}||${x.plate}||${x.dateStr}`, { status: x.status, previsaoRetorno: x.previsaoRetorno || '' }); });
+    }
+    _paradaCache.mapa = mapa; _paradaCache.em = Date.now();
+    return mapa;
+  })().finally(() => { _paradaCache.prom = null; });
+  return _paradaCache.prom;
+}
+// Placa parada = o lançamento mais recente (até hoje) é Manutenção/Indisponível. A sequência conta para trás
+// até achar outro status; dia sem preenchimento no meio NÃO quebra (decisão de 11/12/2026).
+// dias = dias úteis do primeiro dia parado até hoje. Entra no quadro a partir do 2º dia.
+function calcularFrotaParada(allPTodas, mapa, hojeIso, { ops = null, carrier = '', op = '' } = {}){
+  const dias = _diasUteisAte(hojeIso, FROTA_PARADA_JANELA);
+  const allP = _semSobDemanda(allPTodas || {});
+  const linhas = [];
+  for (const c of CARRIERS) {
+    if (carrier && c !== carrier) continue;
+    for (const p of (allP[c] || [])) {
+      if (p.ativo === false) continue;
+      if (ops && !ops.includes(p.operacao)) continue;
+      if (op && p.operacao !== op) continue;
+      const rec = i => mapa.get(`${c}||${p.placa}||${dias[i]}`);
+      let i0 = -1;
+      for (let i = 0; i < dias.length; i++) if (rec(i)) { i0 = i; break; }
+      if (i0 < 0 || !statusParado(rec(i0).status)) continue;
+      let ini = i0, quebrou = false;
+      for (let i = i0 + 1; i < dias.length; i++) {
+        const r = rec(i);
+        if (!r) continue;
+        if (statusParado(r.status)) ini = i; else { quebrou = true; break; }
+      }
+      const nDias = ini + 1;
+      if (nDias < 2) continue;
+      let previsao = '';
+      for (let i = i0; i <= ini; i++) { const r = rec(i); if (r && statusParado(r.status) && r.previsaoRetorno) { previsao = r.previsaoRetorno; break; } }
+      linhas.push({
+        carrier: c, placa: p.placa, operacao: p.operacao || '', capacidade: Number(p.capacidade) || 0,
+        status: rec(i0).status, desde: dias[ini], dias: nDias, maisDe: !quebrou && ini === dias.length - 1,
+        previsao, situacao: !previsao ? 'sem' : previsao < hojeIso ? 'vencida' : 'aguardando',
+        ult7: dias.slice(0, 7).reverse().map((d, j) => { const r = mapa.get(`${c}||${p.placa}||${d}`); return { d, s: r ? r.status : null }; }),
+      });
+    }
+  }
+  linhas.sort((a, b) => b.dias - a.dias || a.carrier.localeCompare(b.carrier) || a.placa.localeCompare(b.placa));
+  const tot = { placas: linhas.length, quatro: linhas.filter(l => l.dias >= 4).length, sete: linhas.filter(l => l.dias >= 7).length,
+    semPrev: linhas.filter(l => l.situacao === 'sem').length, vencida: linhas.filter(l => l.situacao === 'vencida').length,
+    capacidade: linhas.reduce((s, l) => s + l.capacidade, 0) };
+  return { hoje: hojeIso, linhas, tot };
+}
+function _paradaCorDias(n){ return n >= 4 ? 'var(--red)' : 'var(--amber)'; }
+const _PARADA_SIT = { sem: ['Sem previsão', 'var(--amber)'], vencida: ['Previsão vencida', 'var(--red)'], aguardando: ['Aguardando retorno', 'var(--muted)'] };
+function renderFrotaParada(R){
+  if (!R) return '';
+  const { linhas, tot } = R;
+  const dd = iso => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+  const kpi = (n, rot, cor) => `<div style="display:flex;flex-direction:column;min-width:90px"><b style="font-size:22px;line-height:1;color:${cor}">${n}</b><span style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-top:3px">${rot}</span></div>`;
+  const quad = q => { const cor = q.s ? getSt(q.s).color : 'transparent'; return `<span title="${attr(fmtDateStr(q.d) + ' · ' + (q.s ? getSt(q.s).label : 'não preenchido'))}" style="display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:2px;background:${cor};border:1px solid ${q.s ? cor : 'var(--border2)'}"></span>`; };
+  const corpo = linhas.length ? `<div class="tscroll"><table class="table" style="min-width:900px">
+      <thead><tr><th>PLACA</th><th>TRANSPORTADORA</th><th>OPERAÇÃO</th><th>CAPAC.</th><th>STATUS</th><th>PARADA HÁ</th><th>ÚLTIMOS 7 DIAS ÚTEIS</th><th>PREVISÃO DE RETORNO</th><th>SITUAÇÃO</th></tr></thead>
+      <tbody>${linhas.map(l => { const st = getSt(l.status), [sit, sitCor] = _PARADA_SIT[l.situacao]; return `<tr>
+        <td style="font-weight:500;font-family:'DM Mono',monospace">${esc(l.placa)}</td>
+        <td style="font-size:12px">${esc(l.carrier)}</td>
+        <td style="font-size:12px">${esc(l.operacao)}</td>
+        <td><span class="cap-tag">${esc(l.capacidade)}m³</span></td>
+        <td><span class="badge ${st.badge}">${esc(st.label)}</span></td>
+        <td style="white-space:nowrap"><b style="color:${_paradaCorDias(l.dias)}">${l.maisDe ? '+' : ''}${l.dias} dias úteis</b><div style="font-size:10px;color:var(--muted)">desde ${dd(l.desde)}</div></td>
+        <td style="white-space:nowrap">${l.ult7.map(quad).join('')}</td>
+        <td style="font-size:12px;white-space:nowrap">${l.previsao ? fmtDateStr(l.previsao) : '<span style="color:var(--muted)">—</span>'}</td>
+        <td><span style="font-size:12px;font-weight:600;color:${sitCor}">${sit}</span></td>
+      </tr>`; }).join('')}</tbody></table></div>`
+    : `<div style="padding:.9rem 1rem;font-size:13px;color:var(--muted)">✓ Nenhuma placa em Manutenção/Indisponível há 2 dias úteis ou mais.</div>`;
+  return `<details class="frota-parada" ${linhas.length ? 'open' : ''} style="background:var(--card);border:1px solid ${tot.quatro ? 'rgba(240,96,96,.45)' : 'var(--border)'};border-radius:var(--radius-lg);margin:0 0 1rem">
+    <summary style="cursor:pointer;padding:.85rem 1rem;display:flex;align-items:center;gap:1.4rem;flex-wrap:wrap;list-style:none">
+      <div style="flex:1;min-width:220px"><div style="font-weight:600;font-size:14px">🛑 Frota parada</div>
+        <div style="font-size:11px;color:var(--muted)">Manutenção/Indisponível há 2+ dias úteis · até ${fmtDateStr(R.hoje)} · sábado e domingo não contam · dia sem lançamento não interrompe</div></div>
+      ${kpi(tot.placas, 'placas paradas', tot.placas ? 'var(--amber)' : 'var(--green)')}
+      ${kpi(tot.quatro, '4+ dias úteis', tot.quatro ? 'var(--red)' : 'var(--muted)')}
+      ${kpi(tot.semPrev, 'sem previsão', tot.semPrev ? 'var(--amber)' : 'var(--muted)')}
+      ${kpi(tot.vencida, 'previsão vencida', tot.vencida ? 'var(--red)' : 'var(--muted)')}
+      ${kpi(`${tot.capacidade.toLocaleString('pt-BR')}<small style="font-size:11px"> m³</small>`, 'capacidade parada', 'var(--text)')}
+    </summary>
+    ${corpo}
+  </details>`;
+}
+async function dbSaveStatus(carrier, plate, dateStr, status, time, motoristaDiurno, motoristaNoturno, hodometro, hodometroFotoUrl, previsaoRetorno) {
   const id = `${carrier}__${plate}__${dateStr}`;
+  const prev = statusParado(status) ? (previsaoRetorno||"") : "";
   const data = {
     carrier, plate, dateStr, status, time: time||"", filled: true,
     motoristaDiurno: motoristaDiurno||"",
     motoristaNoturno: motoristaNoturno||"",
     hodometro: hodometro!==undefined?hodometro:null,
     hodometroFotoUrl: hodometroFotoUrl!==undefined?hodometroFotoUrl:null,
+    previsaoRetorno: prev,
     updatedAt: new Date().toISOString()
   };
   await setDoc(doc(db, "availability", id), data);
+  _paradaCache.em = 0; // quadro "Frota parada" relê na próxima abertura
   // Atualiza cache imediatamente após salvar
   const cKey = `status||${carrier}||${plate}||${dateStr}`;
-  cacheSet(cKey, { status, time: time||"", motoristaDiurno: motoristaDiurno||"", motoristaNoturno: motoristaNoturno||"", hodometro: hodometro!==undefined?hodometro:null, hodometroFotoUrl: hodometroFotoUrl!==undefined?hodometroFotoUrl:null });
+  cacheSet(cKey, { status, time: time||"", motoristaDiurno: motoristaDiurno||"", motoristaNoturno: motoristaNoturno||"", hodometro: hodometro!==undefined?hodometro:null, hodometroFotoUrl: hodometroFotoUrl!==undefined?hodometroFotoUrl:null, previsaoRetorno: prev });
 }
 async function dbGetPreviousHodometro(carrier, plate, currentDateStr) {
   // Retorna o último hodômetro lançado ANTES de currentDateStr, ou null se
@@ -919,6 +1026,7 @@ async function dbLoadStatusBulk(pairs) {
             motoristaNoturno:d.motoristaNoturno|| "",
             hodometro:       d.hodometro !== undefined ? d.hodometro : null,
             hodometroFotoUrl: d.hodometroFotoUrl || null,
+            previsaoRetorno: d.previsaoRetorno || '',
             oferta: !!d.oferta, baseOferta: d.baseOferta || '', obsOferta: d.obsOferta || '',
             ofertadoPor: d.ofertadoPor || '', ofertadoEm: d.ofertadoEm || ''
           };
@@ -1754,6 +1862,18 @@ function _telaoDisponibilidade(ds, allPTodas) {
   fechar(tot);
   return { ds, porTransp, tot, porOp: [...porOp.values()].map(fechar).sort((a, b) => b.total - a.total) };
 }
+// Frota parada no telão: histórico relido a cada 10 min + status de HOJE ao vivo (escuta de availability).
+function _telaoParadas(hoje) {
+  const F = _telaoFonte;
+  if (!F.paradasMapa || !F.plates) return null;
+  const mapa = new Map(F.paradasMapa);
+  F.avail.forEach((st, k) => {
+    if (!k.endsWith(`||${hoje}`)) return;
+    const ant = mapa.get(k);
+    mapa.set(k, { status: st, previsaoRetorno: ant?.previsaoRetorno || '' });
+  });
+  return calcularFrotaParada(F.plates, mapa, hoje);
+}
 function _telaoMontarDados() {
   const F = _telaoFonte;
   if (!F.plates) return null; // ainda chegando
@@ -1764,7 +1884,7 @@ function _telaoMontarDados() {
   return { hoje, amanha, mes: hoje.slice(0, 7),
     dispHoje: _telaoDisponibilidade(hoje, F.plates), dispAmanha: _telaoDisponibilidade(amanha, F.plates),
     progHoje: porData.get(hoje) || null, progAmanha: porData.get(amanha) || null,
-    progs, ocorr: [...F.ocorr.values()],
+    progs, ocorr: [...F.ocorr.values()], paradas: _telaoParadas(hoje), erroParadas: F.erros.paradas ? String(F.erros.paradas.code || F.erros.paradas.message) : null,
     semPermProg: semPerm(F.erros.progs), erroOcorr: F.erros.ocorr ? String(F.erros.ocorr.code || F.erros.ocorr.message) : null };
 }
 let _telaoMontarTimer = null;
@@ -1787,7 +1907,7 @@ function _telaoAssinar() {
   const hoje = dateStr(0), amanha = dateStr(1), mes = hoje.slice(0, 7), mesAnt = _tlMesAnterior(mes);
   const ini = new Date(+mesAnt.slice(0, 4), +mesAnt.slice(5, 7) - 1, 1).toISOString();
   _telao.dia = hoje; _telao.diaAmanha = amanha; _telao.erro = null;
-  F.avail.clear(); F.locks.clear(); F.progs.clear(); F.ocorr.clear(); F.erros = {};
+  F.avail.clear(); F.locks.clear(); F.progs.clear(); F.ocorr.clear(); F.erros = {}; F.paradasMapa = null;
   const erro = chave => e => {
     console.error(`[telão] escuta "${chave}" falhou:`, e);
     F.erros[chave] = e;
@@ -1813,6 +1933,12 @@ function _telaoAssinar() {
       F.ocorr.clear(); s.forEach(d => F.ocorr.set(d.id, { id: d.id, ...d.data() })); delete F.erros.ocorr; _telaoMarcarMudanca();
     }, erro('ocorr')),
   ];
+  const lerParadas = () => carregarHistoricoParadas(hoje, true)
+    .then(m => { F.paradasMapa = m; delete F.erros.paradas; _telaoMarcarMudanca(); })
+    .catch(e => { console.error('[telão] frota parada:', e); F.erros.paradas = e; _telaoMarcarMudanca(); });
+  lerParadas();
+  const tParadas = setInterval(lerParadas, 10 * 60000);
+  _telao.subs.push(() => clearInterval(tParadas));
 }
 // Liga/desliga as escutas conforme o horário e troca de dia (meia-noite).
 function _telaoVerificarEscutas() {
@@ -2130,8 +2256,39 @@ function _telaoTelaOcorrencias(D) {
     </div>
   </div>`;
 }
+function _telaoTelaParadas(D) {
+  if (!D.paradas) return D.erroParadas ? _tlVazio('Não consegui ler o histórico de disponibilidade', esc(D.erroParadas), '!') : _tlVazio('Carregando histórico…', '', '◷');
+  const { linhas, tot } = D.paradas;
+  if (!linhas.length) return `<div class="tl-col">${_tlVazio('Nenhuma placa parada há 2 dias úteis ou mais', 'Manutenção/Indisponível por 2+ dias úteis seguidos aparece aqui. Sábado e domingo não contam.', '✓')}</div>`;
+  const corSit = { sem: _TL_ATENCAO, vencida: _TL_CRITICO, aguardando: 'var(--tl-t3)' };
+  const rotSit = { sem: 'Sem previsão', vencida: 'Previsão vencida', aguardando: 'Aguardando retorno' };
+  const quad = q => { const c = q.s ? (_TL_ST.find(x => x[0] === q.s) || [, , '#3a463c'])[2] : 'transparent'; return `<span style="display:inline-block;width:.85em;height:.85em;border-radius:2px;margin-right:.2em;background:${c};border:1px solid ${q.s ? c : 'var(--tl-bd)'}"></span>`; };
+  const max = 12, resto = linhas.length - max;
+  const trs = linhas.slice(0, max).map(l => `<tr>
+    <td class="tl-b tl-num">${esc(l.placa)}</td>
+    <td class="tl-ell" style="max-width:14em">${esc(l.carrier)}</td>
+    <td class="tl-t2 tl-ell" style="max-width:11em">${esc(l.operacao)}</td>
+    <td class="tl-r tl-num tl-t2">${_tlNum(l.capacidade)} m³</td>
+    <td><span class="tl-tag"><i style="background:${(_TL_ST.find(x => x[0] === l.status) || [, , '#999'])[2]}"></i>${esc(getSt(l.status).label)}</span></td>
+    <td class="tl-r tl-num tl-big" style="color:${l.dias >= 4 ? _TL_CRITICO : _TL_ATENCAO}">${l.maisDe ? '+' : ''}${l.dias}<small class="tl-t3"> dias · desde ${_tlDataBr(l.desde)}</small></td>
+    <td>${l.ult7.map(quad).join('')}</td>
+    <td class="tl-num">${l.previsao ? _tlDataBr(l.previsao) : '<span class="tl-t3">—</span>'}</td>
+    <td class="tl-b" style="color:${corSit[l.situacao]}">${rotSit[l.situacao]}</td>
+  </tr>`).join('');
+  return `<div class="tl-col">
+    <div class="tl-kpis">
+      ${_tlKpi('Placas paradas', _tlNum(tot.placas), { cor: _TL_ATENCAO, sub: 'Manutenção/Indisponível há 2+ dias úteis' })}
+      ${_tlKpi('4 dias ou mais', _tlNum(tot.quatro), { cor: tot.quatro ? _TL_CRITICO : _TL_BOM, sub: tot.sete ? `${tot.sete} com 7 dias ou mais` : 'escalonar para a gestão' })}
+      ${_tlKpi('Sem previsão', _tlNum(tot.semPrev), { cor: tot.semPrev ? _TL_ATENCAO : _TL_BOM, sub: tot.vencida ? `${tot.vencida} com previsão vencida` : 'previsão de retorno não informada' })}
+      ${_tlKpi('Capacidade parada', `${_tlNum(tot.capacidade)}<small> m³</small>`, { sub: 'soma das placas paradas' })}
+    </div>
+    ${_tlPainel('Placas paradas', `mais antigas primeiro · sábado e domingo não contam${resto > 0 ? ` · +${resto} não exibida(s)` : ''}`,
+      `<table class="tl-tab"><thead><tr><th>Placa</th><th>Transportadora</th><th>Operação</th><th class="tl-r">Capac.</th><th>Status</th><th class="tl-r">Parada há</th><th>Últimos 7 dias úteis</th><th>Previsão</th><th>Situação</th></tr></thead><tbody>${trs}</tbody></table>`, 'tl-grow')}
+  </div>`;
+}
 const _TELAO_TELAS = [
   { nome: 'Frota hoje', kicker: 'Frota', titulo: D => `Disponibilidade · hoje, ${_tlDataBr(D.hoje)}`, render: _telaoTelaDisponibilidade },
+  { nome: 'Frota parada', kicker: 'Frota', titulo: D => `Frota parada · até ${_tlDataBr(D.hoje)}`, render: _telaoTelaParadas },
   { nome: 'Preenchimento', kicker: 'Frota', titulo: D => `Preenchimento de amanhã · ${_tlDiaSemana(D.amanha)}, ${_tlDataBr(D.amanha)}`, render: _telaoTelaPreenchimento },
   { nome: 'Entregas hoje', kicker: 'Programação', titulo: D => `Entregas de hoje · ${_tlDataBr(D.hoje)}`, render: _telaoTelaHoje },
   { nome: 'Entregas amanhã', kicker: 'Programação', titulo: D => `Entregas de amanhã · ${_tlDiaSemana(D.amanha)}, ${_tlDataBr(D.amanha)}`, render: _telaoTelaAmanha },
@@ -2709,7 +2866,8 @@ async function renderCarrier(carrier){
     const st=cur?getSt(cur):null;
     const isIndisp=statusSemHorario(cur);
     if(lock){
-      const stBadge=cur?`<span class="badge ${st.badge}">${esc(st.label)}</span>`:`<span class="badge b-blank">—</span>`;
+      const stBadge=(cur?`<span class="badge ${st.badge}">${esc(st.label)}</span>`:`<span class="badge b-blank">—</span>`)
+        +(statusParado(cur)&&rec.previsaoRetorno?`<div style="font-size:10px;color:var(--muted);margin-top:3px">volta ${fmtDateStr(rec.previsaoRetorno)}</div>`:'');
       const timeBadge=isIndisp?`<span style="font-size:11px;color:var(--muted)">N/A</span>`:curTime?`<span style="font-size:12px;color:var(--lime);font-family:'DM Mono',monospace">${fmtTimeValue(curTime)}</span>`:`<span style="color:var(--muted)">—</span>`;
       const motD=(rec&&rec.motoristaDiurno)||p.motoristaDiurno||'—';
       const motN=(rec&&rec.motoristaNoturno)||p.motoristaNoturno||'—';
@@ -2767,7 +2925,9 @@ async function renderCarrier(carrier){
       <td style="font-weight:500;font-family:'DM Mono',monospace;font-size:12px">${esc(p.placa)}</td>
       <td style="font-size:11px;color:var(--muted)">${esc(p.operacao)}</td>
       <td><span class="badge b-lime">${esc(p.tipo)}</span></td>
-      <td><select class="${selCls}" style="width:128px;box-sizing:border-box;font-size:11px" onchange="onStChange(this)">${sOpts}</select></td>
+      <td><select class="${selCls}" style="width:128px;box-sizing:border-box;font-size:11px" onchange="onStChange(this)">${sOpts}</select>
+        <label class="prev-ret-wrap" style="display:${statusParado(cur)?'block':'none'};margin-top:4px;font-size:10px;color:var(--muted)">Previsão de retorno
+          <input type="date" class="prev-ret" min="${attr(ds)}" value="${attr(rec&&rec.previsaoRetorno||'')}" style="display:block;width:128px;box-sizing:border-box;font-size:11px;padding:4px 6px;border-radius:6px;background:var(--dark);border:1px solid var(--border2);color:var(--text);color-scheme:dark;font-family:inherit"></label></td>
       <td>${isCarrierUser?`<input class="odo-input" type="number" min="0" placeholder="Ex: 251000" value="${rec&&rec.hodometro!==undefined&&rec.hodometro!==null?rec.hodometro:''}" style="width:96px;box-sizing:border-box;font-size:11px;padding:5px 8px;border-radius:6px;background:var(--dark);border:1px solid var(--border2);color:var(--text);font-family:'DM Mono',monospace">`:`<span style="font-size:11px;font-family:'DM Mono',monospace;color:var(--muted)">${rec&&rec.hodometro!==undefined&&rec.hodometro!==null?rec.hodometro:'—'}</span>`}</td>
       <td>${renderHodFotoCell(p, rec, ds, isCarrierUser)}</td>
       <td><select class="${timeCls}" ${timeDisabled} onchange="onTimeChange(this)" style="width:96px;box-sizing:border-box;font-size:11px">${isIndisp?`<option value="">N/A</option>`:buildTimeOpts(curTime,cur==='manutencao')}</select></td>
@@ -2812,6 +2972,8 @@ async function renderCarrier(carrier){
 function onStChange(sel){
   const row=sel.closest('tr');
   const timeSel=row?row.querySelector('.time-sel, .time-na, .time-blank, .time-filled'):null;
+  const prevWrap=row?row.querySelector('.prev-ret-wrap'):null;
+  if(prevWrap) prevWrap.style.display=statusParado(sel.value)?'block':'none';
   if(!sel.value){
     sel.className='st-sel st-blank';
     if(timeSel){ timeSel.disabled=true; timeSel.value=''; timeSel.className='time-sel time-blank'; }
@@ -2851,6 +3013,7 @@ async function saveAll(carrier, ds, btnEl=null){
     return;
   }
   let missing=[];
+  const semPrevisao=[];
   const hojeEhSegunda = isMonday(ds);
   rows.forEach(row=>{
     const plate=row.dataset.placa||row.cells[0]?.textContent.trim()||"";
@@ -2868,10 +3031,23 @@ async function saveAll(carrier, ds, btnEl=null){
     const temFotoNova = !!(fotoInput && fotoInput.files && fotoInput.files[0]);
     const temFotoSalva = row.dataset.temFoto === '1';
     const hasFotoSeNecessaria = !isCarrierUser || !hojeEhSegunda || temFotoNova || temFotoSalva;
-    if(!hasStatus||(!isIndisp&&!hasTime)||!hasOdo||!hasFotoSeNecessaria) missing.push(plate);
+    // Previsão de retorno: obrigatória para a transportadora em Manutenção/Indisponível, e não pode ser antes do dia.
+    const prevInp=row.querySelector('.prev-ret');
+    const prevVal=prevInp?prevInp.value:'';
+    const prevRuim=hasStatus&&statusParado(statusSel.value)&&((isCarrierUser&&!prevVal)||(prevVal&&prevVal<ds));
+    if(prevRuim) semPrevisao.push(plate);
+    if(!hasStatus||(!isIndisp&&!hasTime)||!hasOdo||!hasFotoSeNecessaria||prevRuim) missing.push(plate);
   });
   if(missing.length>0){
-    showToast(hojeEhSegunda
+    if(semPrevisao.length && semPrevisao.length===missing.length){
+      showToast(`Informe a previsão de retorno (a partir de ${fmtDateStr(ds)}) das placas em Manutenção/Indisponível: ${semPrevisao.join(', ')}`, false);
+      rows.forEach(row=>{
+        const plate=row.dataset.placa||row.cells[0]?.textContent.trim()||"";
+        row.style.background=missing.includes(plate)?"rgba(240,96,96,.08)":"";
+      });
+      return;
+    }
+    showToast(semPrevisao.length ? "Preencha status, hodômetro, horário quando aplicável e a PREVISÃO DE RETORNO das placas paradas antes de salvar." : hojeEhSegunda
       ? "Preencha status, hodômetro, horário quando aplicável e a FOTO do hodômetro (obrigatória às segundas-feiras) antes de salvar."
       : "Preencha status, hodômetro e horário quando aplicável antes de salvar.", false);
     rows.forEach(row=>{
@@ -2958,7 +3134,8 @@ async function saveAll(carrier, ds, btnEl=null){
           throw new Error(`Falha ao enviar a foto de ${plate}: ${eFoto.message}`);
         }
       }
-      return dbSaveStatus(carrier,plate,ds,statusSel.value,timeValue,motDiurno,motNoturno,hodometro,hodometroFotoUrl);
+      const previsaoRetorno = row.querySelector('.prev-ret')?.value || '';
+      return dbSaveStatus(carrier,plate,ds,statusSel.value,timeValue,motDiurno,motNoturno,hodometro,hodometroFotoUrl,previsaoRetorno);
     });
     const results=await Promise.allSettled(saves);
     const failed=results.filter(r=>r.status==="rejected");
@@ -3889,6 +4066,18 @@ async function renderToday(body){
       (!placaFilter||String(p.placa||'').toUpperCase().includes(placaFilter)||c.toUpperCase().includes(placaFilter)));
   }
   const ofertasHtml=(_uRoleToday==='admin'||_uRoleToday==='operacional') ? await renderOfertasSobDemanda(allPOfertas, ds) : '';
+  // Quadro "Frota parada" (sempre em relação a HOJE, independente do dia navegado)
+  let frotaParadaHtml='';
+  if(_uRoleToday==='admin'||_uRoleToday==='operacional'){
+    try{
+      const hojeIso=dateStr(0);
+      const mapaParadas=await carregarHistoricoParadas(hojeIso);
+      frotaParadaHtml=renderFrotaParada(calcularFrotaParada(allPTodas, mapaParadas, hojeIso, { ops:_uOps2, carrier:carrierFilter, op:opFilter }));
+    }catch(e){
+      console.warn('[frota parada] não consegui montar o quadro', e);
+      frotaParadaHtml=`<div style="font-size:12px;color:var(--muted);margin:0 0 1rem">⚠️ Não consegui montar o quadro "Frota parada" agora.</div>`;
+    }
+  }
   let counts={disponivel:0,indisponivel:0,manutencao:0,folga:0,total:0};
   const allPairs=[];
   for(const carrier of CARRIERS){
@@ -3976,6 +4165,7 @@ async function renderToday(body){
       ${renderContratoFilterUI()}
     </div>
     ${pendingAlerts}
+    ${frotaParadaHtml}
     ${ofertasHtml}
     <div class="summary-grid">
       <div class="sum-card"><div class="sum-num" style="color:var(--green)">${counts.disponivel}</div><div class="sum-label">Disponíveis</div></div>
@@ -5512,6 +5702,7 @@ async function abrirEdicaoDisponibilidade(carrier, plate, ds){
       <div style="display:grid;gap:10px">
         <label style="font-size:12px;color:var(--dim)">Status<select id="ed-st" style="${campo};margin-top:4px" onchange="_editDispStatusMudou()">${stOpts}</select></label>
         <label style="font-size:12px;color:var(--dim)" id="ed-time-wrap">Horário<select id="ed-time" style="${campo};margin-top:4px"></select></label>
+        <label style="font-size:12px;color:var(--dim)" id="ed-prev-wrap">Previsão de retorno<input type="date" id="ed-prev" min="${attr(ds)}" value="${attr(rec&&rec.previsaoRetorno||'')}" style="${campo};margin-top:4px;color-scheme:dark"></label>
         <label style="font-size:12px;color:var(--dim)">☀ Motorista diurno<select id="ed-motd" style="${campo};margin-top:4px">${drvOpts('Diurno', motD)}</select></label>
         <label style="font-size:12px;color:var(--dim)">🌙 Motorista noturno<select id="ed-motn" style="${campo};margin-top:4px">${drvOpts('Noturno', motN)}</select></label>
       </div>
@@ -5532,6 +5723,8 @@ function _editDispStatusMudou(horarioInicial){
   const st = document.getElementById('ed-st')?.value || '';
   const sel = document.getElementById('ed-time');
   const wrap = document.getElementById('ed-time-wrap');
+  const prevWrap = document.getElementById('ed-prev-wrap');
+  if(prevWrap) prevWrap.style.display = statusParado(st) ? '' : 'none';
   if(!sel || !wrap) return;
   const anterior = typeof horarioInicial === 'string' ? horarioInicial : sel.value;
   if(!st || statusSemHorario(st)){ wrap.style.display='none'; sel.innerHTML=`<option value="">N/A</option>`; return; }
@@ -5548,17 +5741,19 @@ async function salvarEdicaoDisponibilidade(){
   const motN = document.getElementById('ed-motn').value || '';
   if(!status){ showToast('Escolha o status.', false); return; }
   if(!statusSemHorario(status) && !time){ showToast('Escolha o horário.', false); return; }
+  const prevRet = statusParado(status) ? (document.getElementById('ed-prev')?.value || '') : '';
+  if(prevRet && prevRet < ctx.ds){ showToast('A previsão de retorno não pode ser antes do dia lançado.', false); return; }
   const btn = document.getElementById('ed-salvar');
   if(btn){ btn.disabled = true; btn.textContent = 'Salvando...'; }
   const a = ctx.antes;
   try{
     await dbSaveStatus(ctx.carrier, ctx.plate, ctx.ds, status, time, motD, motN,
       a && a.hodometro!==undefined ? a.hodometro : null,
-      a && a.hodometroFotoUrl!==undefined ? a.hodometroFotoUrl : null);
+      a && a.hodometroFotoUrl!==undefined ? a.hodometroFotoUrl : null, prevRet);
     cacheLimparTudo();
-    const resumo = r => r ? { status: r.status||'', time: r.time||'', motoristaDiurno: r.motoristaDiurno||'', motoristaNoturno: r.motoristaNoturno||'' } : null;
+    const resumo = r => r ? { status: r.status||'', time: r.time||'', motoristaDiurno: r.motoristaDiurno||'', motoristaNoturno: r.motoristaNoturno||'', previsaoRetorno: r.previsaoRetorno||'' } : null;
     await dbAddAudit('admin_edit_status', { carrier: ctx.carrier, plate: ctx.plate, date: ctx.ds,
-      antes: resumo(a), depois: { status, time, motoristaDiurno: motD, motoristaNoturno: motN } });
+      antes: resumo(a), depois: { status, time, motoristaDiurno: motD, motoristaNoturno: motN, previsaoRetorno: prevRet } });
     const quem = USERS_DB[S.user]?.name || 'Admin';
     await dbAddNotif(`${quem} editou a disponibilidade da placa ${ctx.plate} de ${ctx.carrier} — ${fmtDateStr(ctx.ds)}`);
     document.getElementById('edit-disp-modal')?.remove();

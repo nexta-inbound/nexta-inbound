@@ -10128,10 +10128,13 @@ function renderTemplateOperacao() {
             const linhasJanela = paradasComJanelaUnicas.map(p => {
               const dataEnt = p.pedido.dataEntregaLogistica ? `${p.pedido.dataEntregaLogistica} ` : '';
               const obs = encontrarClienteDoPedido(p.pedido)?.observacoes || p.pedido?.observacoes || '';
-              return `<div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;">
-                <span style="font-weight:600;font-size:12px;">${p.pedido.cliente}</span>
-                ${p.pedido.restricao ? `<span style="font-size:11px;color:#92400E;background:#FEF3C7;border:1px solid #FCD34D;border-radius:4px;padding:1px 7px;">${dataEnt}${p.pedido.restricao}</span>` : ''}
-                ${p.pedido.turnoEntrega ? `<span style="font-size:11px;font-weight:600;color:#9A3412;background:#FFF7ED;border:1px solid #FDBA74;border-radius:4px;padding:1px 7px;">${iconeTurnoEntrega(p.pedido.turnoEntrega)} ${p.pedido.restricao ? '' : dataEnt}Turno: ${p.pedido.turnoEntrega}</span>` : ''}
+              // Etiquetas em inline-block + nowrap (Amanda, 11/12/2026): no PDF/PNG o texto quebrava DENTRO da
+              // etiqueta ("08:00-" / "18:00") e a caixa não crescia junto — ficava sobreposto à linha de baixo.
+              const _etq = 'display:inline-block;flex:0 0 auto;white-space:nowrap;line-height:1.45;font-size:11px;border-radius:4px;padding:1px 7px;';
+              return `<div style="display:flex;gap:6px 8px;align-items:center;flex-wrap:wrap;">
+                <span style="font-weight:600;font-size:12px;line-height:1.45;">${p.pedido.cliente}</span>
+                ${p.pedido.restricao ? `<span style="${_etq}color:#92400E;background:#FEF3C7;border:1px solid #FCD34D;">${dataEnt}${p.pedido.restricao}</span>` : ''}
+                ${p.pedido.turnoEntrega ? `<span style="${_etq}font-weight:600;color:#9A3412;background:#FFF7ED;border:1px solid #FDBA74;">${iconeTurnoEntrega(p.pedido.turnoEntrega)} ${p.pedido.restricao ? '' : dataEnt}Turno: ${p.pedido.turnoEntrega}</span>` : ''}
                 ${obs ? `<span style="font-size:11px;color:#4A6535;font-style:italic;">${obs}</span>` : ''}
               </div>`;
             }).join('');
@@ -16717,13 +16720,38 @@ async function _capturarCanvas(el, escala = 2) {
   }
   // +2 px: inclui a linha da borda direita/inferior do quadro
   const w = Math.ceil(Math.max(el.scrollWidth, el.getBoundingClientRect().width)) + 2;
-  const h = Math.ceil(Math.max(el.scrollHeight, el.getBoundingClientRect().height)) + 2;
+  // +24 px de folga embaixo: com as medidas soltas (abaixo) o bloco pode crescer um pouco na foto
+  const h = Math.ceil(Math.max(el.scrollHeight, el.getBoundingClientRect().height)) + 2 + 24;
   const canvas = await html2canvas(el, {
     scale: escala,
     useCORS: true,
     backgroundColor: '#ffffff',
     logging: false,
     allowTaint: false,
+    // Texto sobreposto no PDF/PNG (Amanda, 11/12/2026: janelas de recebimento): no modo "foto" o html2canvas congela
+    // largura/altura medidas de cada elemento; em algumas máquinas o texto sai mais largo na foto do que na medida,
+    // quebra dentro da caixa congelada e transborda por cima da linha de baixo. Solta altura (e largura dos trechos
+    // em linha) de tudo que tem texto, para cada caixa se ajustar ao texto na hora da foto.
+    onclone: (docClone, ref) => {
+      const raiz = ref || docClone.querySelector('.op-bloco');
+      if (!raiz) return;
+      raiz.style.height = 'auto';
+      raiz.querySelectorAll('*').forEach(n => {
+        if (n.closest('svg') || /^(IMG|CANVAS|INPUT|COL|COLGROUP)$/i.test(n.tagName)) return;
+        if (!(n.textContent || '').trim()) return; // barras, bolinhas e afins mantêm a medida
+        n.style.height = 'auto';
+        // Dentro da tabela as colunas seguem o <colgroup>: só os trechos em linha se soltam
+        if (n.closest('table')) { if (n.tagName === 'SPAN') n.style.width = 'auto'; return; }
+        // Fora da tabela (cabeçalho, janelas, sequência): largura livre e grade com colunas "auto"
+        // (a foto congelava as colunas da grade em px: "Transportes Cavalinho" caía em cima da placa).
+        n.style.width = 'auto';
+        if (/grid/.test(n.style.display || '')) {
+          const nCols = (n.style.gridTemplateColumns || '').trim().split(/\s+/).filter(Boolean).length || 1;
+          n.style.gridTemplateColumns = Array(nCols).fill('auto').join(' ');
+          n.style.gridTemplateRows = 'none';
+        }
+      });
+    },
     // O navegador desenha o texto (SVG foreignObject): no modo padrão o html2canvas remonta palavra por palavra e
     // comia/duplicava espaços ("AUTOPOSTOORIONALTDA", "10 /12 11 :00") — 09/12/2026.
     foreignObjectRendering: true,
