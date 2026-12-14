@@ -252,7 +252,7 @@
     <div class="mensagem info" id="sem-sistemas" hidden>Você ainda não tem acesso a nenhum sistema. Fale com o key user do sistema que você precisa usar.</div>
 
     <div id="secao-tablet">
-      <div class="secao-titulo">Tablet da base</div>
+      <div class="secao-titulo" id="tablet-titulo">Tablet da base</div>
       <div class="grade">
         <a class="card compacto" href="autoatendimento/" data-sistema="autoatendimento" style="--cor: var(--pet-teal)">
           <span class="selo-ultimo">Último acesso</span>
@@ -261,7 +261,7 @@
           </div>
           <div class="card-texto">
             <div class="card-nome">Autoatendimento</div>
-            <div class="card-desc">Check-in do motorista no quiosque da base.</div>
+            <div class="card-desc" id="tablet-desc">Check-in do motorista no quiosque da base.</div>
           </div>
         </a>
       </div>
@@ -401,8 +401,12 @@
     document.querySelectorAll('.card[data-sistema]').forEach(card => {
       if (visiveis > 1) card.target = '_blank'; else card.removeAttribute('target');
     });
-    // O quiosque tem login próprio do tablet; o atalho fica para quem configura os tablets
-    $('secao-tablet').hidden = !(cadastro.adminGeral === true || cadastro.keyUser?.agendamento === true);
+    // Autoatendimento: atalho para quem configura os totens e para quem tem o autoatendimento remoto liberado
+    const remoto = cadastro.autoatendimento === 'remoto' && temSistema('agendamento');
+    $('secao-tablet').hidden = !(remoto || cadastro.adminGeral === true || cadastro.keyUser?.agendamento === true);
+    $('tablet-titulo').textContent = remoto ? 'Autoatendimento' : 'Tablet da base';
+    $('tablet-desc').textContent = remoto ? 'Check-in e faturamento do motorista pelo celular ou computador.'
+      : 'Check-in do motorista no quiosque da base.';
     const primeiroNome = String(cadastro.nome || '').split(' ')[0];
     $('titulo').textContent = primeiroNome ? `Olá, ${primeiroNome}` : 'Acesse um sistema';
     $('descricao').textContent = visiveis ? 'Escolha o sistema que você quer usar.' : '';
@@ -434,8 +438,10 @@
 
   // Depois do login: confere o cadastro central e segue para o destino
   async function abrirSessao() {
-    if (!cliente.vigiarInatividade(encerrarPorInatividade)) return;
     try { cadastro = await cliente.meuCadastro(); } catch (erro) { console.error(erro); cadastro = null; }
+    // Totem do autoatendimento: não sai por falta de uso (cadastro lido antes do relógio)
+    if (cadastro?.autoatendimento === 'totem') cliente.dispensarInatividade();
+    if (!cliente.vigiarInatividade(encerrarPorInatividade)) return;
     if (!cadastro || cadastro.ativo === false) {
       await cliente.sair();
       mostrarLogin('Seu login ainda não foi liberado no portal. Fale com o key user do sistema que você usa.');
@@ -453,16 +459,24 @@
     const sistemas = Object.keys(SISTEMAS).filter(temSistema);
     if (voltar) {
       const sistema = Object.keys(SISTEMAS).find(s => voltar.startsWith(SISTEMAS[s].caminho));
-      if ((sistema && temSistema(sistema)) || (voltar === '/outbound/' && temSistema('outbound')) || (voltar.startsWith('/usuarios/') && administra())) {
+      // Autoatendimento usa o acesso ao Agendamento; a própria página confere se é totem ou remoto
+      const autoatendimento = voltar.startsWith('/autoatendimento') && temSistema('agendamento');
+      if (autoatendimento || (sistema && temSistema(sistema)) || (voltar === '/outbound/' && temSistema('outbound')) || (voltar.startsWith('/usuarios/') && administra())) {
         location.replace(voltar);
         return true;
       }
       toast('Você não tem acesso ao endereço que tentou abrir.', true);
       return false;
     }
+    // Totem: o computador da base só usa o autoatendimento
+    if (!pedirMenu && cadastro.autoatendimento === 'totem' && temSistema('agendamento')) {
+      location.replace('/autoatendimento/');
+      return true;
+    }
     // Quem só usa um sistema (ex.: transportador) vai direto para ele, sem o menu. Sair e Trocar senha ficam
-    // dentro do sistema; replace para o "Voltar" do navegador não cair aqui e ser levado de novo
-    if (!pedirMenu && sistemas.length === 1 && !administra()) {
+    // dentro do sistema; replace para o "Voltar" do navegador não cair aqui e ser levado de novo. Com o
+    // autoatendimento remoto, o menu fica: ele tem o card do Agendamento e o do Autoatendimento
+    if (!pedirMenu && sistemas.length === 1 && !administra() && cadastro.autoatendimento !== 'remoto') {
       location.replace(SISTEMAS[sistemas[0]].caminho);
       return true;
     }
