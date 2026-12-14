@@ -21,7 +21,7 @@ function errorText(error) {
 }
 // Versao dos arquivos do site (2026-10-19): preparar_site.py troca 'dev' por um codigo que muda a cada
 // alteracao; o ?v=<codigo> obriga o navegador a baixar o arquivo novo (antes ficava com o antigo em cache).
-const VERSAO_SITE = 'f5c8fa471d';
+const VERSAO_SITE = 'caaca1bd7a';
 function script(name) {
   return new Promise((resolve, reject) => {
     const tag = document.createElement('script');

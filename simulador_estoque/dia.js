@@ -225,8 +225,61 @@
   function renderCenario() {
     ranking.innerHTML = '';
     const itens = calcular();
-    renderRanking(itens, colunasDe(itens), matriz(itens));
+    const colunas = colunasDe(itens);
+    renderRanking(itens, colunas, matriz(itens));
+    renderConsolidado(itens, colunas);
   }
+
+  // Visao consolidada por cidade (pedido da usuaria, 2026-12-14, no lugar dos filtros + politica que
+  // ficavam embaixo da aba Cenario; modelo = "Dashboard de Estoques" da SIM): linha = cidade, para cada
+  // produto o estoque de hoje (abertura inteira, com lastro) e a % de ocupacao do tanque, com o transito
+  // embaixo. Linha "Total geral" no topo; cidades agrupadas por regional como nos Alertas.
+  const campoConsAlertas = $('cons-alertas'), tabelaCons = $('cons-tabela');
+  const faixaOcupacao = p => (p <= 0.2 ? 'cons-baixa' : p <= 0.5 ? 'cons-media' : p <= 0.9 ? 'cons-boa' : 'cons-alta');
+  const ehAlerta = p => p != null && (p <= 0.2 || p > 0.9);
+  function renderConsolidado(itens, colunas) {
+    const capacidade = it => it.registro.capacidadeFisica ?? it.registro.policy?.capacity ?? 0;
+    const soma = lista => lista.reduce((t, it) => ({estoque: t.estoque + Math.max(it.aberturaHoje, 0), tanque: t.tanque + capacidade(it), transito: t.transito + (it.transitoFuturo || 0)}),
+      {estoque: 0, tanque: 0, transito: 0});
+    const ocupacao = c => (c.tanque > 0 ? c.estoque / c.tanque : null);
+    const porCidade = new Map();
+    for (const it of itens) {
+      const chave = `${it.cidade}|${it.produto}`;
+      if (!porCidade.has(chave)) porCidade.set(chave, []);
+      porCidade.get(chave).push(it);
+    }
+    const celula = new Map([...porCidade].map(([k, lista]) => [k, soma(lista)]));
+    const soAlertas = campoConsAlertas.checked;
+    const cidades = [...new Set(itens.map(it => it.cidade))].sort((a, b) => a.localeCompare(b, 'pt-BR'))
+      .filter(cid => !soAlertas || colunas.some(([p]) => celula.has(`${cid}|${p}`) && ehAlerta(ocupacao(celula.get(`${cid}|${p}`)))));
+    const pares = (c, destaque) => {
+      if (!c) return '<td class="cons-vazio">—</td><td class="cons-vazio"></td>';
+      const p = ocupacao(c), apagado = soAlertas && !destaque && !ehAlerta(p);
+      const est = `<td class="cons-estoque${apagado ? ' cons-apagado' : ''}">${fmt(c.estoque)}${c.transito ? `<small title="Em trânsito (FOB em andamento ou finalizada, de hoje em diante)">🚚 ${fmt(c.transito)}</small>` : ''}</td>`;
+      if (p == null) return est + `<td class="cons-ocup cons-sem${apagado ? ' cons-apagado' : ''}" title="Sem capacidade estabelecida"><span>—</span></td>`;
+      const pct = Math.round(p * 100), faixa = faixaOcupacao(p);
+      return est + `<td class="cons-ocup${apagado ? ' cons-apagado' : ''}" title="${esc(`${fmt(c.estoque)} m³ de ${fmt(c.tanque)} m³ de tanque`)}"><span class="cons-pct ${faixa}">${pct}%</span><span class="cons-trilho"><span class="cons-barra ${faixa}" style="width:${Math.min(100, Math.max(2, pct))}%"></span></span></td>`;
+    };
+    if (!cidades.length) { tabelaCons.innerHTML = `<tbody><tr><td class="cons-vazio">${soAlertas ? 'Nenhuma cidade com ocupação até 20% ou acima de 90%.' : 'Sem dados para montar a visão.'}</td></tr></tbody>`; return; }
+    const totalProduto = p => soma(itens.filter(it => it.produto === p));
+    const regiaoDaCidade = new Map(itens.map(it => [it.cidade, cloud.regionOf(it.registro.base) || 'OUTRAS']));
+    const linhaCidade = cid => `<tr><th><button type="button" class="cons-cidade${cid === cidadeRanking ? ' selecionada' : ''}" data-cons-cidade="${esc(cid)}">${esc(cid)}</button></th>${colunas.map(([p]) => pares(celula.get(`${cid}|${p}`))).join('')}</tr>`;
+    tabelaCons.innerHTML = `<thead><tr><th rowspan="2">Cidade</th>${colunas.map(([, rotulo]) => `<th colspan="2" class="cons-produto">${esc(rotulo)}</th>`).join('')}</tr>
+      <tr>${colunas.map(() => '<th>Estoque</th><th>% ocupação</th>').join('')}</tr></thead>
+      <tbody><tr class="cons-total"><th>Total geral</th>${colunas.map(([p]) => pares(totalProduto(p), true)).join('')}</tr>`
+      + REGIONAIS.map(([codigo, rotulo]) => {
+        const doGrupo = cidades.filter(cid => regiaoDaCidade.get(cid) === codigo || (codigo === 'OUTRAS' && !REGIONAIS.some(([r]) => r === regiaoDaCidade.get(cid))));
+        if (!doGrupo.length) return '';
+        return `<tr class="cons-regiao"><th colspan="${colunas.length * 2 + 1}">${esc(rotulo)} <small>${doGrupo.length} cidade(s)</small></th></tr>` + doGrupo.map(linhaCidade).join('');
+      }).join('') + '</tbody>';
+  }
+  campoConsAlertas.onchange = renderCenario;
+  tabelaCons.addEventListener('click', event => {
+    const b = event.target.closest('[data-cons-cidade]'); if (!b) return;
+    cidadeRanking = cidadeRanking === b.dataset.consCidade ? null : b.dataset.consCidade;
+    renderCenario();
+    $('ranking-dias-bloco').scrollIntoView({behavior: 'smooth', block: 'start'});
+  });
   campoProdutoRanking.onchange = renderCenario;
   // Sempre abre marcado, sem lembrar do navegador (usuaria, 2026-10-28: tudo no padrao a cada acesso).
   campoTransito.checked = true;
@@ -420,10 +473,11 @@
   const rotaAlertas = new URL('alertas/', raiz);
   view.dataset.aba = 'alertas'; historicoView.dataset.aba = 'historico';
   marcar('main > .title', 'simulacao');
-  marcar('section.filters', 'simulacao cenario');
-  // Editor do dia continua escondido (cenarios.js): a usuaria preferiu a aba Cenario so' com a politica.
-  marcar('section.editor-panel', 'cenario');
-  marcar('section.assumptions', 'cenario');
+  // Filtros e politica de estoque sairam da aba Cenario (usuaria, 2026-12-14: "excluir essa parte de baixo"),
+  // no lugar entrou a visao consolidada por cidade (renderConsolidado). Continuam no HTML porque o app.js usa.
+  marcar('section.filters', 'simulacao');
+  marcar('section.editor-panel', 'nenhuma');
+  marcar('section.assumptions', 'nenhuma');
   // "Pontos de atencao" saiu da tela (usuaria, 2026-10-14: "pode tirar"): fica fora de todas as abas.
   marcar('#alerts', 'nenhuma');
   for (const filho of main.children) if (!filho.dataset.aba) filho.dataset.aba = 'simulacao';

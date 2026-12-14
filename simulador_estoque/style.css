@@ -472,3 +472,35 @@ button.ranking-linha.selecionada{background:#EEFE7A1a;box-shadow:inset 0 0 0 1px
 #log-minimo-view .table-scroll{max-height:70vh;overflow:auto}
 /* Virada do dia sem o robo (2026-12-11): selo ambar no topo enquanto a carga e' de um dia anterior. */
 #sync-status.contingencia{background:#4a3410;color:#FCD34D;border:1px solid #B45309}
+/* Visao consolidada por cidade (aba Cenario, 2026-12-14) */
+.cons-bloco{margin-top:14px}
+.cons-scroll{overflow-x:auto}
+.cons-tabela{border-collapse:collapse;font-size:12px;min-width:100%;font-variant-numeric:tabular-nums}
+.cons-tabela th,.cons-tabela td{padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+.cons-tabela thead th{color:var(--dim);font-weight:600;font-size:11px;text-align:center;background:#1c2d20}
+.cons-tabela thead th.cons-produto{color:#EEFE7A;font-size:12px;letter-spacing:.4px;text-transform:uppercase;background:#8dc83026;border-left:2px solid #0f1a12}
+.cons-tabela thead tr:last-child th:nth-child(odd){border-left:2px solid #0f1a12}
+.cons-tabela td.cons-estoque{text-align:right;border-left:2px solid #0f1a12;color:var(--text)}
+.cons-tabela td.cons-estoque small{display:block;color:#F59E0B;font-size:10px;margin-top:1px}
+.cons-tabela td.cons-ocup{min-width:108px}
+.cons-tabela td.cons-ocup{display:table-cell}
+.cons-pct{display:inline-block;width:38px;text-align:right;font-weight:700;margin-right:6px;vertical-align:middle}
+.cons-trilho{display:inline-block;width:58px;height:7px;background:#ffffff14;border-radius:4px;vertical-align:middle;overflow:hidden}
+.cons-barra{display:block;height:100%;border-radius:4px}
+.cons-baixa{color:#FF6B5F}.cons-barra.cons-baixa{background:#FF6B5F}
+.cons-media{color:#FACC15}.cons-barra.cons-media{background:#FACC15}
+.cons-boa{color:#8DC830}.cons-barra.cons-boa{background:#8DC830}
+.cons-alta{color:#60A5FA}.cons-barra.cons-alta{background:#60A5FA}
+.cons-tabela td.cons-sem{color:var(--dim);text-align:center}
+.cons-tabela td.cons-vazio{color:var(--dim);text-align:center}
+.cons-tabela td.cons-vazio+td.cons-vazio{border-left:0}
+.cons-tabela .cons-apagado{opacity:.25}
+.cons-tabela tbody th{text-align:left;position:sticky;left:0;background:#17251B;z-index:1}
+.cons-tabela thead th:first-child{position:sticky;left:0;z-index:2;text-align:left}
+.cons-tabela tr.cons-total th,.cons-tabela tr.cons-total td{background:#22352a;font-weight:700;border-bottom:2px solid var(--border)}
+.cons-tabela tr.cons-total th{color:#EEFE7A;text-transform:uppercase;letter-spacing:.4px}
+.cons-tabela tr.cons-regiao th{background:#8dc8301f;color:#EEFE7A;font-size:12px;font-weight:700;padding:7px 10px;position:static}
+.cons-tabela tr.cons-regiao th small{color:var(--muted);font-weight:400;margin-left:8px}
+.cons-tabela tbody tr:not(.cons-regiao):not(.cons-total):hover td,.cons-tabela tbody tr:not(.cons-regiao):not(.cons-total):hover th{background:#1f3125}
+.cons-cidade{background:none;border:0;padding:0;color:var(--text);font:inherit;font-weight:600;cursor:pointer;text-align:left}
+.cons-cidade:hover,.cons-cidade.selecionada{color:#EEFE7A;text-decoration:underline}
