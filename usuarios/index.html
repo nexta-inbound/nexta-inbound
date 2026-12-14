@@ -217,6 +217,8 @@
             <label class="marcacao" data-se="interno"><input type="checkbox" id="ag-admin"> Admin do Agendamento</label>
             <label class="marcacao" data-se="pessoa"><input type="checkbox" id="ag-remoto"> Autoatendimento remoto</label>
             <p class="nota" data-se="pessoa">Faz o check-in e o faturamento pelo celular ou computador, fora do totem, só dos agendamentos que a pessoa já vê no portal. No fim, escolhe se quer abrir os documentos para imprimir.</p>
+            <label class="campo" data-se="remoto"><span>Base do autoatendimento</span><select id="ag-base-remoto"></select></label>
+            <p class="nota" data-se="remoto">O autoatendimento já abre nesta base. Se o agendamento for de outra base, troca sozinho; a pessoa também pode trocar no topo da tela. Sem base, pergunta na primeira vez em cada aparelho.</p>
             <p class="mensagem alerta" data-aviso hidden></p>
           </div>
         </section>
@@ -338,7 +340,7 @@
   const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
   const PADRAO = {
     inbound: { tipo: 'staff', transportadorNome: '', admin: false, abas: null, estornoPedagio: false },
-    agendamento: { tipo: 'interno', clientes: [], admin: false, baseId: '', autoatendimentoRemoto: false },
+    agendamento: { tipo: 'interno', clientes: [], admin: false, baseId: '', autoatendimentoRemoto: false, baseAutoatendimento: '' },
     solicitacoes: { papeis: [], admin: false, telefone: '' },
     simulador: { perfil: '', regiao: '', bases: [], editaAberturas: false },
     outbound: { perfil: '', transportadorNome: '' },
@@ -441,7 +443,7 @@
     if (sistema === 'agendamento') {
       listaClientes.definirItens((opcoes.clientes || []).map(c => ({
         id: c.id, nome: c.nome || c.id, detalhe: [c.id, c.cidade, c.ativo ? '' : 'inativo'].filter(Boolean).join(' · '), inativo: !c.ativo })));
-      preencherBasesAgendamento($('ag-base').value);
+      preencherBasesAgendamento($('ag-base').value, $('ag-base-remoto').value);
     }
     if (sistema === 'simulador') {
       listaTerminais.definirItens((opcoes.terminais || []).map(t => ({ id: t.empDep, nome: t.nome, detalhe: [t.empDep, t.cidade].filter(Boolean).join(' · ') })));
@@ -457,14 +459,17 @@
     if (atual && !nomes.includes(atual)) select.append(el('option', { value: atual, text: `${atual} (não cadastrada)` }));
     select.value = atual || '';
   }
-  // Bases do agendamento, para o totem (vazio = a equipe escolhe no próprio aparelho)
-  function preencherBasesAgendamento(atual) {
-    const select = $('ag-base');
+  // Bases do agendamento, para o totem e para o autoatendimento remoto (vazio = escolhe no próprio aparelho)
+  function preencherBasesAgendamento(baseTotem, baseRemoto) {
     const bases = E.opcoes.agendamento?.bases || [];
-    select.replaceChildren(el('option', { value: '', text: 'Escolher no próprio totem' }),
-      ...bases.map(b => el('option', { value: b.id, text: b.ativo ? b.nome : `${b.nome} (inativa)` })));
-    if (atual && !bases.some(b => b.id === atual)) select.append(el('option', { value: atual, text: `${atual} (não cadastrada)` }));
-    select.value = atual || '';
+    const preencher = (select, atual, vazio) => {
+      select.replaceChildren(el('option', { value: '', text: vazio }),
+        ...bases.map(b => el('option', { value: b.id, text: b.ativo ? b.nome : `${b.nome} (inativa)` })));
+      if (atual && !bases.some(b => b.id === atual)) select.append(el('option', { value: atual, text: `${atual} (não cadastrada)` }));
+      select.value = atual || '';
+    };
+    preencher($('ag-base'), baseTotem, 'Escolher no próprio totem');
+    preencher($('ag-base-remoto'), baseRemoto, 'Perguntar no aparelho');
   }
   function preencherTransportadores(atual) {
     const select = $('inb-transportador');
@@ -576,6 +581,7 @@
       mostrarSe('interno', tipo === 'interno');
       mostrarSe('quiosque', tipo === 'quiosque');
       mostrarSe('pessoa', tipo !== 'quiosque');
+      mostrarSe('remoto', tipo !== 'quiosque' && $('ag-remoto').checked);
       $('ag-clientes-rotulo').textContent = tipo === 'transportadora' ? 'Clientes atendidos por esta transportadora' : 'Clientes (filiais) desta pessoa';
     } else if (sistema === 'simulador') {
       const perfil = $('sim-perfil').value;
@@ -600,7 +606,7 @@
       $('ag-tipo').value = ['interno', 'cliente', 'transportadora', 'quiosque'].includes(p.tipo) ? p.tipo : 'interno';
       listaClientes.definir(p.clientes);
       $('ag-admin').checked = p.admin;
-      preencherBasesAgendamento(p.baseId);
+      preencherBasesAgendamento(p.baseId, p.baseAutoatendimento);
       $('ag-remoto').checked = p.autoatendimentoRemoto === true;
       // Login usado pelo robô: segue Interno e com acesso (o servidor também recusa)
       const robo = perfil?.robo === true;
@@ -634,7 +640,9 @@
     if (sistema === 'agendamento') {
       const tipo = $('ag-tipo').value;
       if (tipo === 'quiosque') return { tipo, baseId: $('ag-base').value };
-      return { tipo, clientes: listaClientes.valores(), admin: $('ag-admin').checked, autoatendimentoRemoto: $('ag-remoto').checked };
+      const remoto = $('ag-remoto').checked;
+      return { tipo, clientes: listaClientes.valores(), admin: $('ag-admin').checked, autoatendimentoRemoto: remoto,
+        baseAutoatendimento: remoto ? $('ag-base-remoto').value : '' };
     }
     if (sistema === 'solicitacoes') {
       return { papeis: [...$('sol-papeis').querySelectorAll('input:checked')].map(c => c.value),
