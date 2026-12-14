@@ -1369,8 +1369,10 @@ async function onSessaoFirebase(user) {
       : 'Seu login ainda não tem perfil neste portal. Fale com o key user do Agendamento.');
     return;
   }
+  // Totem (login do tipo Quiosque, cuidado pela tela de Usuários do central): só usa o autoatendimento
   if (perfil.tipo === 'quiosque') {
-    mostrarFalhaLogin('Este login é do quiosque de autoatendimento (tablet do guichê), não do portal de agendamento.');
+    mostrarCarregandoLogin('Este login é do totem: abrindo o autoatendimento…');
+    location.replace('/autoatendimento/');
     return;
   }
   entrarNoApp({
@@ -3737,8 +3739,11 @@ function textoFaseAutoatendimento(f, i, registro, ordemFrete) {
     }
     if (i === FASE_IMPRESSAO) {
       const qtd = Number(impressao.documentos) || 0;
-      detalhe = `${qtd} documento${qtd === 1 ? '' : 's'} enviado${qtd === 1 ? '' : 's'} à impressora${impressao.reimpressao ? ' (reimpressão)' : ''}`;
-      return { estado: 'Impresso', hora: `às ${horaCurtaBR(f.fim)}`, detalhe };
+      // Autoatendimento remoto: os documentos abrem no aparelho da pessoa, que escolhe a impressora (não dá para saber se imprimiu)
+      detalhe = impressao.remoto
+        ? `${qtd} documento${qtd === 1 ? '' : 's'} aberto${qtd === 1 ? '' : 's'} para imprimir no aparelho da pessoa${impressao.reimpressao ? ' (de novo)' : ''}`
+        : `${qtd} documento${qtd === 1 ? '' : 's'} enviado${qtd === 1 ? '' : 's'} à impressora${impressao.reimpressao ? ' (reimpressão)' : ''}`;
+      return { estado: impressao.remoto ? 'Aberto para imprimir' : 'Impresso', hora: `às ${horaCurtaBR(f.fim)}`, detalhe };
     }
     return { estado: 'Concluído', hora, duracao: duracao ? `${i === 0 ? 'esperou' : 'levou'} ${duracao}` : '', detalhe };
   }
@@ -3841,7 +3846,7 @@ function renderHistoricoAutoatendimento() {
     ${quadroFasesAutoatendimento(registro, eventos)}
     <div class="info-row">
       <div class="info-item"><div class="info-lbl">Situação atual</div><div class="info-val"><span class="badge ${info.badge}">${esc(info.rotulo)}</span></div></div>
-      <div class="info-item"><div class="info-lbl">Quiosque</div><div class="info-val">${esc(registro.quiosqueNome) || '—'}</div></div>
+      <div class="info-item"><div class="info-lbl">${registro.remoto ? 'Autoatendimento remoto' : 'Quiosque'}</div><div class="info-val">${esc(registro.quiosqueNome) || '—'}</div></div>
       <div class="info-item"><div class="info-lbl">Runner</div><div class="info-val placa">${esc(p.runnerId) || '—'}</div></div>
       <div class="info-item"><div class="info-lbl">Início</div><div class="info-val">${esc(p.iniciadoEm ? dataHoraBR(p.iniciadoEm) : registro.criadoEm ? dataHoraBR(registro.criadoEm) : '—')}</div></div>
       ${registro.alocacaoAgendamento ? `<div class="info-item"><div class="info-lbl">Alocação</div><div class="info-val">${esc(TEXTO_ALOCACAO_AGENDAMENTO[registro.alocacaoAgendamento.situacao] || 'Feita no quiosque')}</div></div>` : ''}
