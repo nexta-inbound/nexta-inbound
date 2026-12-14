@@ -2404,7 +2404,9 @@ function mostrarEscolhaTerminal() {
   const remoto = ehRemoto();
   document.getElementById('terminal-titulo').textContent = remoto ? 'Qual base?' : 'Qual terminal?';
   document.getElementById('terminal-sub').textContent = remoto
-    ? 'Escolha a base onde o caminhão vai carregar. A escolha fica salva neste aparelho; dá para trocar no topo da tela.'
+    ? Q.usuario?.basePadrao
+      ? 'Escolha a base onde o caminhão vai carregar. Ao abrir de novo, começa pela base do seu cadastro.'
+      : 'Escolha a base onde o caminhão vai carregar. A escolha fica salva neste aparelho; dá para trocar no topo da tela.'
     : 'Escolha o terminal onde este tablet fica. A escolha fica salva neste aparelho.';
   document.getElementById('btn-terminal-voltar').textContent = remoto ? 'Manter a base atual' : 'Manter o terminal atual';
   const lista = Object.entries(Q.bases).filter(([id]) => terminalAtivo(id))
@@ -2481,15 +2483,19 @@ async function onSessaoFirebase(user) {
   Q.usuario = {
     uid: user.uid, email: user.email || perfil.email || '', nome: perfil.nome || user.email || '', modo,
     tipo: perfil.tipo, baseId: modo === 'totem' ? perfil.baseId || '' : '',
+    // remoto: base em que abre (cadastro na tela de Usuários); só o ponto de partida, a pessoa troca no topo
+    basePadrao: modo === 'remoto' ? perfil.baseAutoatendimento || '' : '',
     // remoto de cliente: os clientes (filiais) do cadastro, para achar os agendamentos dele (índice por cliente)
     clientes: [...new Set([perfil.clienteCodigo, ...Object.keys(perfil.clientes || {})].filter(Boolean))],
   };
   let basesLidas = true;
   try { Q.bases = await window._fb.carregarBases(); } catch (e) { console.error(e); Q.bases = {}; basesLidas = false; }
-  // Terminal: a base do cadastro do quiosque; sem ela, a escolhida neste tablet (de novo se a base foi desativada;
-  // se a leitura das bases falhou, mantém a escolha salva em vez de prender o tablet na tela de configuração)
+  // Terminal: a base do cadastro do quiosque; no remoto, a base do cadastro da pessoa, se ainda ativa; sem ela, a
+  // escolhida neste aparelho (de novo se a base foi desativada; se a leitura das bases falhou, mantém a escolha
+  // salva em vez de prender o aparelho na tela de configuração)
+  const valida = (id) => !!id && (!basesLidas || terminalAtivo(id));
   const salvo = terminalSalvo();
-  Q.terminal = Q.usuario.baseId || (salvo && (!basesLidas || terminalAtivo(salvo)) ? salvo : '');
+  Q.terminal = Q.usuario.baseId || (valida(Q.usuario.basePadrao) ? Q.usuario.basePadrao : '') || (valida(salvo) ? salvo : '');
   atualizarTopo();
   if (Q.terminal) reiniciar(); else mostrarEscolhaTerminal();
 }
