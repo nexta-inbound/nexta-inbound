@@ -92,6 +92,9 @@
       // Igual ao BI ('Abertura Estoque' = abertura - lastro; 'Estoque total' = isso + em transito de hoje em diante).
       lastroHoje: content.lastro || 0,
       transitoFuturo: transitoBI(r, iso(inicio)),
+      // Visao consolidada (usuaria, 2026-12-14): o mesmo transito da tabela de simulacao ("Trânsito real": FOB + CIF
+      // com placa), de hoje ate' o fim da janela carregada — o transitoBI acima (so' Em Andamento/Finalizada) nao batia.
+      transitoGrade: (() => { let t = 0; for (let i = inicio; i < resultado.length; i++) t += (content.movements.fob?.[i] || 0) + (content.movements.cif?.[i] || 0); return t; })(),
       menor, diaMenor: iso(diaMenor), primeiroCritico: primeiroCritico === null ? null : iso(primeiroCritico),
       ruptura: ruptura === null ? null : iso(ruptura), inicio: iso(inicio), fim: iso(fim)};
   }
@@ -245,7 +248,7 @@
   const CIDADES_FORA_CONS = ['Paulinia OPLA', 'Paulínia OPLA'];
   function renderConsolidado(itens, colunas) {
     const capacidade = it => it.registro.capacidadeFisica ?? it.registro.policy?.capacity ?? 0;
-    const soma = lista => lista.reduce((t, it) => ({estoque: t.estoque + Math.max(it.aberturaHoje, 0), tanque: t.tanque + capacidade(it), transito: t.transito + (it.transitoFuturo || 0)}),
+    const soma = lista => lista.reduce((t, it) => ({estoque: t.estoque + Math.max(it.aberturaHoje, 0), tanque: t.tanque + capacidade(it), transito: t.transito + (it.transitoGrade || 0)}),
       {estoque: 0, tanque: 0, transito: 0});
     const ocupacao = c => (c.tanque > 0 ? c.estoque / c.tanque : null);
     const porCidade = new Map();
@@ -263,7 +266,7 @@
     const pares = (c, destaque) => {
       if (!c) return '<td class="cons-vazio">—</td><td class="cons-vazio"></td>';
       const p = ocupacao(c), apagado = soAlertas && !destaque && !ehAlerta(p);
-      const est = `<td class="cons-estoque${apagado ? ' cons-apagado' : ''}">${fmt(c.estoque)}${c.transito ? `<small title="Em trânsito (FOB em andamento ou finalizada, de hoje em diante)">🚚 ${fmt(c.transito)}</small>` : ''}</td>`;
+      const est = `<td class="cons-estoque${apagado ? ' cons-apagado' : ''}">${fmt(c.estoque)}${c.transito ? `<small title="Em trânsito de hoje em diante (FOB + CIF com placa, o mesmo da simulação)">🚚 ${fmt(c.transito)} · ${carretas(c.transito)} cts</small>` : ''}</td>`;
       if (p == null) return est + `<td class="cons-ocup cons-sem${apagado ? ' cons-apagado' : ''}" title="Sem capacidade estabelecida"><span>—</span></td>`;
       const pct = Math.round(p * 100), faixa = faixaOcupacao(p);
       return est + `<td class="cons-ocup${apagado ? ' cons-apagado' : ''}" title="${esc(`${fmt(c.estoque)} m³ de ${fmt(c.tanque)} m³ de tanque`)}"><span class="cons-pct ${faixa}">${faixa === 'cons-acima' ? '<span class="cons-aviso" title="Acima da capacidade do tanque">⚠</span>' : ''}${pct}%</span><span class="cons-trilho"><span class="cons-barra ${faixa}" style="width:${Math.min(100, Math.max(2, pct))}%"></span></span></td>`;
@@ -290,7 +293,7 @@
       return `<tr><th><button type="button" class="cons-mais" data-cons-abrir="${esc(cid)}" aria-expanded="${aberta}" title="${aberta ? 'Fechar' : 'Abrir por depósito e empresa'}">${aberta ? '−' : '+'}</button><button type="button" class="cons-cidade${cid === cidadeRanking ? ' selecionada' : ''}" data-cons-cidade="${esc(cid)}">${esc(cid)}</button></th>${colunas.map(([p]) => pares(celula.get(`${cid}|${p}`))).join('')}</tr>`
         + (aberta ? linhasDeposito(cid) : '');
     };
-    tabelaCons.innerHTML = `<thead><tr><th rowspan="2">Cidade</th>${colunas.map(([, rotulo]) => `<th colspan="2" class="cons-produto">${esc(rotulo)}</th>`).join('')}</tr>
+    tabelaCons.innerHTML = `<colgroup><col class="cons-col-cidade">${colunas.map(() => '<col><col>').join('')}</colgroup><thead><tr><th rowspan="2">Cidade</th>${colunas.map(([, rotulo]) => `<th colspan="2" class="cons-produto">${esc(rotulo)}</th>`).join('')}</tr>
       <tr>${colunas.map(() => '<th>Estoque</th><th>% ocupação</th>').join('')}</tr></thead>
       <tbody><tr class="cons-total"><th>Total geral</th>${colunas.map(([p]) => pares(totalProduto(p), true)).join('')}</tr>`
       + REGIONAIS.map(([codigo, rotulo]) => {
