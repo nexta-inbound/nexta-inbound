@@ -20,7 +20,8 @@ export const LOGIN_OBRIGATORIO = true;
 export const REGIAO_FUNCOES = 'southamerica-east1';
 
 // Horas sem uso (em nenhum sistema) até a sessão ser encerrada em todos; padronizado em 03/11/2026, como já era
-// no Inbound e no Nextoques. O autoatendimento fica fora: o tablet usa o login próprio do quiosque.
+// no Inbound e no Nextoques. O totem do autoatendimento (tipo Quiosque no Agendamento) fica fora; quem faz o
+// autoatendimento remoto segue o prazo como nos outros sistemas.
 export const HORAS_INATIVIDADE = 2;
 
 // Nome do app no SDK. A sessão fica salva no navegador por domínio + apiKey + este nome: a tela

@@ -9,7 +9,7 @@
 // qualquer versão do SDK; quem usa outra versão (Nextoques, 12.x) passa a própria signInWithCustomToken.
 import { signInWithCustomToken } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { auth as authCentral, usuarioAtual, meuCadastro, chamar, sair as sairDoCentral, mensagemErro,
-  inativoHaMuitoTempo, vigiarInatividade } from './cliente.js';
+  inativoHaMuitoTempo, vigiarInatividade, dispensarInatividade, confirmarSenha } from './cliente.js';
 import { SISTEMAS } from './config.js';
 
 // Falha que a página do sistema mostra para a pessoa (sem acesso, desativado, servidor fora...)
@@ -72,9 +72,11 @@ export async function entrarPeloCentral(sistema, authSistema, opcoes = {}) {
   const nome = SISTEMAS[sistema]?.nome || 'este sistema';
   const pessoa = await usuarioAtual();
   if (!pessoa) return irPara(enderecoLogin());
-  if (!vigiarInatividade(() => sairPorInatividade(authSistema))) return new Promise(() => {});
   let cadastro;
   try { cadastro = await meuCadastro(); } catch (erro) { throw new ErroAcesso(mensagemErro(erro)); }
+  // Totem do autoatendimento: o computador da base não sai por falta de uso (cadastro lido antes do relógio)
+  if (cadastro?.autoatendimento === 'totem') dispensarInatividade();
+  if (!vigiarInatividade(() => sairPorInatividade(authSistema))) return new Promise(() => {});
   if (!cadastro || cadastro.ativo === false) {
     throw new ErroAcesso('Seu login não está liberado. Fale com o key user do sistema que você usa.');
   }
@@ -102,12 +104,19 @@ export async function entrarPeloCentral(sistema, authSistema, opcoes = {}) {
   }
 }
 
-// "Sair" no sistema: encerra o sistema e o central e volta ao login da tela inicial
-export async function sairDeTudo(authSistema) {
+// "Sair" no sistema: encerra o sistema e o central e volta ao login da tela inicial. voltarPara (ex.:
+// '/autoatendimento/'): depois do próximo login, a tela inicial leva de volta para lá (totem)
+export async function sairDeTudo(authSistema, voltarPara = '') {
   estaSaindo = true;
   await Promise.allSettled([authSistema.signOut(), sairDoCentral()]);
-  location.replace('/?entrar');
+  location.replace(voltarPara ? `/?entrar&voltar=${encodeURIComponent(voltarPara)}` : '/?entrar');
 }
+
+// Confere a senha de quem está logado no central (menu da equipe no totem), sem sair do sistema
+export const confirmarSenhaCentral = senha => confirmarSenha(senha);
+
+// Cadastro central de quem entrou (depois de entrarPeloCentral): nome, autoatendimento ('totem'/'remoto')...
+export const cadastroDoCentral = () => cadastroCentral;
 
 // Sessão do sistema encerrada por fora (ex.: acesso desativado): volta ao login central
 export function irParaLogin() {

@@ -32,6 +32,7 @@ const CHAVE_ATIVIDADE = 'nextaUltimaAtividade';
 let atividadeGravada = 0;
 let vigiando = false;
 let expirou = false;
+let semPrazo = false;
 
 function registrarAtividade() {
   atividadeGravada = Date.now();
@@ -52,7 +53,7 @@ export function vigiarInatividade(aoExpirar) {
   if (vigiando) return !expirou;
   vigiando = true;
   const conferir = () => {
-    if (expirou || !inativoHaMuitoTempo()) return false;
+    if (semPrazo || expirou || !inativoHaMuitoTempo()) return false;
     expirou = true;
     aoExpirar();
     return true;
@@ -70,6 +71,23 @@ export function vigiarInatividade(aoExpirar) {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') conferir(); });
   setInterval(conferir, 60 * 1000);
   return true;
+}
+
+// Totem do autoatendimento (cadastro.autoatendimento === 'totem'): o computador fica ligado na base e não sai por
+// falta de uso. A marca de uso é mantida em dia para que outra página aberta no mesmo aparelho (a tela inicial,
+// por exemplo) também não encerre a sessão dele.
+export function dispensarInatividade() {
+  if (semPrazo) return;
+  semPrazo = true;
+  registrarAtividade();
+  setInterval(registrarAtividade, 10 * 60 * 1000);
+}
+
+// Confirma a senha de quem está logado no central (ex.: menu da equipe no totem), sem trocar a sessão
+export async function confirmarSenha(senha) {
+  const usuario = auth.currentUser;
+  if (!usuario) throw new Error('Sessão encerrada. Entre de novo.');
+  await reauthenticateWithCredential(usuario, EmailAuthProvider.credential(usuario.email, senha));
 }
 
 // Cadastro da própria pessoa no central (as regras só deixam cada um ler o seu)
