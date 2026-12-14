@@ -172,12 +172,19 @@ button, input { font: inherit; color: inherit; }
 .acoes { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
 .acoes .btn-primario { margin-left: auto; min-width: 260px; }
 @media (max-width: 640px) { .acoes .btn { flex: 1 1 100%; } .acoes .btn-primario { order: -1; margin-left: 0; min-width: 0; } }
-/* Tela inicial: os botões dividem a linha em partes iguais e o texto quebra dentro deles (com três, o Continuar não
-   cabia e descia sozinho para a linha de baixo) */
-@media (min-width: 641px) {
-  .acoes-inicio .btn { flex: 1 1 0; min-width: 0; margin-left: 0; padding: 8px 20px; text-align: center; line-height: 1.25; }
+/* ── MENU INICIAL ── uma opção por serviço: lado a lado no monitor e no tablet deitado, empilhadas no tablet em pé.
+   A opção escondida (sem agendamento, em base com horários marcados) sai da linha e as outras dividem o espaço */
+.menu-opcoes { display: flex; gap: 18px; margin-top: 8px; }
+.menu-opcao { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; min-height: 240px; padding: 32px 22px 28px; border: 2px solid var(--border-dk); border-radius: 16px; background: var(--surface); color: var(--text); font: inherit; text-align: center; cursor: pointer; touch-action: manipulation; }
+.menu-opcao:active { border-color: var(--accent); background: var(--accent-dim); transform: translateY(1px); }
+.menu-icone { width: 92px; height: 92px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; background: var(--accent-dim); color: var(--accent); }
+.menu-titulo { font-size: 23px; font-weight: 600; line-height: 1.25; }
+@media (max-width: 900px) {
+  .menu-opcoes { flex-direction: column; gap: 14px; }
+  .menu-opcao { flex-direction: row; gap: 20px; justify-content: flex-start; min-height: 104px; padding: 18px 22px; text-align: left; }
+  .menu-icone { width: 68px; height: 68px; }
+  .menu-icone svg { width: 34px; height: 34px; }
 }
-.sem-quebra { white-space: nowrap; }
 
 .alerta { padding: 14px 18px; border: 1px solid var(--danger); border-radius: 12px; background: var(--danger-dim); color: var(--danger); font-size: 17px; font-weight: 600; margin-bottom: 20px; }
 .alerta ul { margin: 6px 0 0 22px; font-weight: 500; }
@@ -427,6 +434,13 @@ button.resumo-comp:focus-visible { outline: 3px solid var(--accent); outline-off
 .documentos-impressao .sub { max-width: none; margin: 8px 0 16px; font-size: 16px; }
 .documentos-status { min-height: 24px; font-size: 18px; font-weight: 600; }
 .btn-reimprimir { width: 100%; min-height: 64px; }
+/* Autoatendimento remoto: pergunta se imprime; os documentos abrem numa guia nova (a pessoa escolhe a impressora) */
+.pergunta-impressao { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pergunta-impressao .btn { min-height: 64px; }
+.pergunta-impressao .btn.hidden + .btn { grid-column: 1 / -1; } /* respondida: só o "Abrir de novo" */
+.links-documentos { display: grid; gap: 8px; margin: 4px 0 16px; }
+.links-documentos:empty { display: none; }
+.links-documentos a { color: var(--accent); font-size: 16px; font-weight: 600; word-break: break-word; }
 #reimp-status { flex: 1 1 100%; order: -2; } /* linha própria, acima dos botões, na barra presa embaixo */
 #reimp-status:empty { display: none; }
 /* Reimpressão: um bloco (o próprio botão) por documento, lado a lado; nome em cima, detalhe e "Imprimir" embaixo */
@@ -537,24 +551,22 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
     <div class="resultado"><div class="sub">Conectando ao sistema…</div></div>
   </section>
 
-  <!-- Configuração do aparelho: login do quiosque (feito uma vez pela equipe Nexta) -->
+  <!-- Entrada pelo login central (tela inicial do site). Aqui só aparece o motivo de não entrar: o totem entra com o
+       login dele (Usuários → Agendamento → Quiosque (totem)); quem faz o autoatendimento remoto, com o próprio login -->
   <section class="tela" id="tela-login">
-    <div class="cartao" style="max-width:480px;margin:12px auto 0">
-      <div class="titulo" style="font-size:24px">Configurar quiosque</div>
-      <div class="sub" style="font-size:16px;margin-bottom:20px">Feito uma vez pela equipe Nexta: entre com o login de quiosque cadastrado no portal de agendamento (Usuários → tipo Quiosque) e depois escolha o terminal. Este aparelho fica conectado até alguém sair.</div>
-      <div class="campos">
-        <div class="campo"><label for="login-email">E-mail</label><input class="txt" id="login-email" type="email" autocomplete="username"></div>
-        <div class="campo"><label for="login-senha">Senha</label><input class="txt" id="login-senha" type="password" autocomplete="current-password" enterkeyhint="go"></div>
-      </div>
+    <div class="cartao" style="max-width:520px;margin:12px auto 0">
+      <div class="titulo" style="font-size:24px">Autoatendimento</div>
+      <div class="sub" style="font-size:16px;margin-bottom:8px">Entre pela tela inicial do portal. No totem da base, use o login do totem; para fazer o check-in pelo celular ou computador, use o seu login (com o autoatendimento remoto liberado na tela de Usuários).</div>
       <div class="alerta hidden" id="login-erro" role="alert" style="margin:18px 0 0"></div>
-      <button class="btn btn-primario" id="btn-login" type="button" onclick="fazerLogin()" style="width:100%;margin-top:22px">Entrar</button>
+      <button class="btn btn-primario" id="btn-login" type="button" onclick="irParaTelaInicial()" style="width:100%;margin-top:22px">Entrar pela tela inicial</button>
+      <button class="btn btn-secundario hidden" id="btn-login-sair" type="button" onclick="sairDoQuiosque()" style="width:100%;margin-top:12px">Sair e entrar com outro login</button>
     </div>
   </section>
 
   <!-- Configuração do aparelho: terminal (base) onde o tablet fica; a escolha fica salva no aparelho -->
   <section class="tela" id="tela-terminal">
-    <div class="titulo">Qual terminal?</div>
-    <div class="sub">Escolha o terminal onde este tablet fica. A escolha fica salva neste aparelho.</div>
+    <div class="titulo" id="terminal-titulo">Qual terminal?</div>
+    <div class="sub" id="terminal-sub">Escolha o terminal onde este tablet fica. A escolha fica salva neste aparelho.</div>
     <div class="alerta hidden" id="alerta-terminal" role="alert"></div>
     <div class="opcoes-lista" id="lista-terminais"></div>
     <div class="acoes">
@@ -563,9 +575,30 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
     </div>
   </section>
 
-  <!-- Etapa 1: identificação -->
+  <!-- Tela inicial: o motorista escolhe o que veio fazer e cada opção abre a sua tela (é para cá que reiniciar() volta) -->
+  <section class="tela" id="tela-menu">
+    <div class="titulo">Bem-vindo!</div>
+    <div class="sub">O que você precisa fazer? Toque em uma das opções.</div>
+    <div class="menu-opcoes">
+      <!-- Só em base por ordem de chegada (tipo fila): com horários marcados, o agendamento é feito antes, no portal -->
+      <button class="menu-opcao hidden" id="btn-criar-agendamento" type="button" onclick="iniciarNovoAgendamento()">
+        <span class="menu-icone"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M12 12.5v5.5M9.25 15.25h5.5"/></svg></span>
+        <span class="menu-titulo">Autoatendimento sem agendamento</span>
+      </button>
+      <button class="menu-opcao" type="button" onclick="mostrarTela('inicio')">
+        <span class="menu-icone"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M8.75 15.25l2.25 2.25 4.25-4.5"/></svg></span>
+        <span class="menu-titulo">Autoatendimento com agendamento</span>
+      </button>
+      <button class="menu-opcao" type="button" onclick="abrirReimpressao()">
+        <span class="menu-icone"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9V3.5h10V9"/><path d="M7 17H5.5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H17"/><path d="M7 13.5h10v7H7z"/><path d="M17 11.75h.01"/></svg></span>
+        <span class="menu-titulo">Impressão de documentos</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- Etapa 1: identificação (opção "com agendamento" do menu) -->
   <section class="tela" id="tela-inicio">
-    <div class="titulo">Bem-vindo! Faça seu check-in</div>
+    <div class="titulo">Check-in com agendamento</div>
     <div class="sub">Informe o protocolo do agendamento, o seu CPF e a placa do caminhão.</div>
     <div class="alerta hidden" id="alerta-inicio" role="alert"></div>
     <div class="campos">
@@ -587,37 +620,39 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
         <div class="msg-erro"></div>
       </div>
     </div>
-    <div class="acoes acoes-inicio">
-      <button class="btn btn-secundario hidden" id="btn-criar-agendamento" type="button" onclick="iniciarNovoAgendamento()"><span>Sem agendamento? <span class="sem-quebra">Clique para criar</span></span></button>
-      <button class="btn btn-secundario" type="button" onclick="abrirReimpressao()">Imprimir documentos</button>
+    <div class="acoes">
+      <button class="btn btn-secundario" type="button" onclick="reiniciar()">Voltar</button>
       <button class="btn btn-primario" id="btn-buscar" type="button" onclick="buscarAgendamento()">Continuar</button>
     </div>
   </section>
 
-  <!-- Reimpressão: documentos de um faturamento já concluído nesta base, só pelo protocolo. 1: protocolo -->
+  <!-- Reimpressão: documentos dos faturamentos concluídos hoje nesta base, pela placa (cavalo ou carreta). 1: placa; com
+       mais de um faturamento hoje para a placa, a lista para o motorista escolher o dele -->
   <section class="tela" id="tela-reimpressao">
-    <div class="titulo">Imprimir documentos</div>
-    <div class="sub">Informe o protocolo do agendamento já faturado.</div>
+    <div class="titulo">Impressão de documentos</div>
+    <div class="sub">Informe a placa do caminhão para ver os faturamentos de hoje.</div>
     <div class="alerta hidden" id="alerta-reimpressao" role="alert"></div>
     <div class="campos">
-      <div class="campo" id="c-reimp-protocolo">
-        <label for="in-reimp-protocolo">Protocolo do agendamento</label>
-        <div class="com-prefixo"><span>AG-</span><input id="in-reimp-protocolo" inputmode="numeric" autocomplete="off" maxlength="8" enterkeyhint="go" oninput="digitarProtocolo(this, 'dica-reimp-protocolo')"></div>
-        <div class="dica" id="dica-reimp-protocolo"></div>
+      <div class="campo" id="c-reimp-placa">
+        <label for="in-reimp-placa">Placa do caminhão</label>
+        <input id="in-reimp-placa" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8" enterkeyhint="go" oninput="digitarPlacaReimpressao(this)">
+        <div class="dica">Pode ser a placa do cavalo ou de uma das carretas.</div>
         <div class="msg-erro"></div>
       </div>
     </div>
+    <div class="cartao hidden" id="reimp-lista" style="margin-top:22px"></div>
     <div class="acoes">
       <button class="btn btn-secundario" type="button" onclick="reiniciar()">Voltar</button>
-      <button class="btn btn-primario" id="btn-reimp-buscar" type="button" onclick="buscarDocumentosReimpressao()">Buscar documentos</button>
+      <button class="btn btn-primario" id="btn-reimp-buscar" type="button" onclick="buscarFaturamentosReimpressao()">Buscar</button>
     </div>
   </section>
 
   <!-- Reimpressão. 2: todos os documentos de uma vez ou um só (um bloco por documento, para caber sem rolar) -->
   <section class="tela conferencia" id="tela-reimpressao-docs">
     <div class="titulo" id="reimp-titulo"></div>
-    <div class="sub">Toque em <b>Imprimir todos</b> ou no bloco do documento que precisa.</div>
+    <div class="sub" id="reimp-dica">Toque em <b>Imprimir todos</b> ou no bloco do documento que precisa.</div>
     <div class="cartao"><div class="dados" id="reimp-dados"></div></div>
+    <div class="links-documentos" id="reimp-links"></div>
     <div class="cartao"><div class="cartao-titulo">Documentos</div><div class="reimp-blocos" id="reimp-documentos"></div></div>
     <div class="acoes">
       <div class="documentos-status" id="reimp-status" aria-live="polite"></div>
@@ -794,7 +829,18 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
         <div class="sub">Aguarde a impressão dos documentos. Se em 1 minuto ela não começar, toque em <b>Imprimir novamente</b>.</div>
         <button class="btn btn-secundario btn-reimprimir" id="btn-imprimir-novamente" type="button" onclick="imprimirNovamente()" disabled>Imprimir novamente</button>
       </div>
-      <div class="acoes"><button class="btn btn-primario" type="button" onclick="reiniciar()">Concluir</button></div>
+      <!-- Autoatendimento remoto: nada sai sozinho; a pessoa escolhe se abre os documentos para imprimir -->
+      <div class="cartao documentos-impressao hidden" id="fim-remoto">
+        <div class="cartao-titulo" id="fim-remoto-titulo">Deseja imprimir os documentos?</div>
+        <div class="sub" id="fim-remoto-dica">Os documentos abrem numa nova guia, num PDF só, para você escolher a impressora.</div>
+        <div class="documentos-status" id="fim-remoto-status" aria-live="polite"></div>
+        <div class="links-documentos" id="fim-remoto-links"></div>
+        <div class="pergunta-impressao">
+          <button class="btn btn-secundario" id="btn-fim-remoto-nao" type="button" onclick="reiniciar()">Não</button>
+          <button class="btn btn-primario" id="btn-fim-remoto-sim" type="button" onclick="abrirDocumentosFim()" disabled>Sim, abrir os documentos</button>
+        </div>
+      </div>
+      <div class="acoes" id="fim-acoes"><button class="btn btn-primario" type="button" onclick="reiniciar()">Concluir</button></div>
       <div class="contagem" id="fim-contagem"></div>
     </div>
   </section>
@@ -831,7 +877,8 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
   <div class="caixa">
     <div class="titulo" id="menu-quiosque-titulo" style="font-size:26px">Configuração do quiosque</div>
     <div class="sub" id="menu-quiosque-texto"></div>
-    <div class="campo" style="text-align:left;margin-bottom:16px">
+    <!-- Autoatendimento remoto: aparelho da própria pessoa, sem senha para trocar a base ou sair -->
+    <div class="campo" id="menu-campo-senha" style="text-align:left;margin-bottom:16px">
       <label for="menu-senha">Senha do login do quiosque</label>
       <!-- new-password: o navegador não preenche sozinho a senha salva (o motorista também abre este menu) -->
       <input class="txt" id="menu-senha" type="password" autocomplete="new-password" enterkeyhint="done">
@@ -839,7 +886,7 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
     <div class="alerta hidden" id="menu-erro" role="alert" style="text-align:left"></div>
     <div class="caixa-acoes">
       <button class="btn btn-primario" id="btn-trocar-terminal" type="button" onclick="acaoMenuQuiosque('trocar')">Trocar terminal</button>
-      <button class="btn btn-secundario" type="button" onclick="acaoMenuQuiosque('sair')">Sair do login do quiosque</button>
+      <button class="btn btn-secundario" id="btn-sair-quiosque" type="button" onclick="acaoMenuQuiosque('sair')">Sair do login do quiosque</button>
       <button class="btn" type="button" onclick="fecharMenuQuiosque()">Cancelar</button>
     </div>
   </div>
@@ -925,6 +972,7 @@ const MAX_LACRES_POR_COMPARTIMENTO = 10;
 // Tudo no autoatendimento é em litros. Acima disso, o cadastro do compartimento está errado
 const CAPACIDADE_MAX_LITROS = 50000;
 const TEMPO_INATIVIDADE = 90;        // s sem tocar na tela até perguntar "Ainda está aí?"
+const TEMPO_INATIVIDADE_REMOTO = 600; // autoatendimento remoto: aparelho da própria pessoa, que pode estar ao telefone com o motorista
 const TEMPO_RESPOSTA_INATIVIDADE = 15; // s para responder antes de voltar ao início (e apagar o que foi digitado)
 const TEMPO_TELA_FIM = 120;          // tempo para imprimir os PDFs (ordem, amostragem, aditivos, DANFEs e laudos); reinicia em Imprimir novamente
 const TEMPO_TELA_AVISO = 30;
@@ -1276,15 +1324,33 @@ function reiniciar() {
   fecharInatividade();
   fecharMenuQuiosque();
   fecharLimparLacres();
+  _docsFim = null;
+  renderLinksDocumentos('fim-remoto-links', []);
+  renderLinksDocumentos('reimp-links', []);
   if (document.activeElement) document.activeElement.blur(); // fecha o teclado do tablet
-  mostrarTela('inicio');
+  mostrarTela('menu');
 }
 
 function renderDocumentosFim(documentos) {
   renderAditivosFim(null); // aparece quando a impressão calcula os aditivos deste protocolo
-  document.getElementById('fim-documentos').classList.toggle('hidden', !documentosParaImpressao(documentos).length);
+  const temDocumentos = documentosParaImpressao(documentos).length > 0;
+  const remoto = ehRemoto();
+  document.getElementById('fim-documentos').classList.toggle('hidden', remoto || !temDocumentos);
   document.getElementById('fim-documentos-status').textContent = '';
   document.getElementById('btn-imprimir-novamente').disabled = true; // libera quando o envio automático terminar
+  // Remoto: a pergunta "Deseja imprimir?" no lugar do Concluir (o "Não" conclui)
+  _docsFim = null;
+  document.getElementById('fim-remoto').classList.toggle('hidden', !remoto || !temDocumentos);
+  document.getElementById('fim-acoes').classList.toggle('hidden', remoto && temDocumentos);
+  document.getElementById('fim-remoto-titulo').textContent = 'Deseja imprimir os documentos?';
+  document.getElementById('fim-remoto-dica').classList.remove('hidden');
+  document.getElementById('fim-remoto-status').textContent = '';
+  document.getElementById('btn-fim-remoto-nao').classList.remove('hidden');
+  const sim = document.getElementById('btn-fim-remoto-sim');
+  sim.disabled = true; // libera quando os documentos (laudos e folha de aditivos) estiverem prontos
+  sim.textContent = 'Sim, abrir os documentos';
+  sim.classList.replace('btn-secundario', 'btn-primario');
+  renderLinksDocumentos('fim-remoto-links', []);
 }
 
 /* ── LAUDOS DE ANÁLISE ── enviados pela equipe no portal (aba Laudos Análise), um por terminal e produto geral.
@@ -1885,6 +1951,7 @@ function registrarImpressaoNoFirebase(protocolo, { enviados, falhas, novamente }
     quiosqueNome: String(Q.usuario?.nome || '').slice(0, 120),
     reimpressao: Boolean(novamente),
   };
+  if (ehRemoto()) dados.remoto = true; // documentos abertos numa guia do aparelho da pessoa, não impressos no totem
   if (falhas.length) dados.falhas = [...new Set(falhas)].join(', ').slice(0, 500);
   Promise.resolve()
     .then(() => window._fb.registrarImpressao(protocolo, dados))
@@ -1898,24 +1965,169 @@ function imprimirNovamente() {
   void imprimirDocumentos(registro, { novamente: true });
 }
 
-/* ── REIMPRESSÃO ── botão "Imprimir documentos" da tela inicial: documentos de um faturamento já concluído nesta base,
-   só pelo protocolo; todos (na mesma ordem e com as mesmas vias da impressão automática) ou um de cada vez. A folha de
-   aditivos só sai se já foi gerada: a reimpressão nunca cria uma (o motorista retiraria os frascos de novo). Os laudos
-   são os atuais do terminal (laudosAnalise/), como no Imprimir novamente. */
+/* ── AUTOATENDIMENTO REMOTO ── check-in pelo celular ou computador da própria pessoa (Usuários → Agendamento →
+   Autoatendimento remoto), só dos agendamentos que ela vê no portal. O fluxo é o do totem; muda a impressão: nada sai
+   sozinho, e no fim a pessoa escolhe se abre os documentos (os mesmos do totem, num PDF só em A4 e com as mesmas vias)
+   numa guia nova, onde escolhe a impressora. */
+function ehRemoto() { return Q.usuario?.modo === 'remoto'; }
+let _docsFim = null; // remoto: { protocolo, documentos, avisos } do faturamento na tela de fim
+const TEMPO_LINKS_DOCUMENTOS_MS = 15 * 60 * 1000; // os PDFs abertos ficam na memória do navegador por 15 min
+
+// Laudos e folha de aditivos (gerada aqui, como no totem: o motorista retira os frascos com ela), depois libera o "Sim"
+async function prepararDocumentosFim(registro) {
+  const protocolo = registro.protocolo;
+  const naTela = () => Q.tela === 'fim' && _registroProcessamento?.protocolo === protocolo;
+  const status = document.getElementById('fim-remoto-status');
+  status.textContent = 'Preparando os documentos…';
+  try {
+    const [laudos, aditivos] = await Promise.all([carregarLaudosDoRegistro(registro), prepararFolhaAditivos(registro)]);
+    if (!naTela()) return;
+    renderAditivosFim(aditivos);
+    _docsFim = {
+      protocolo,
+      documentos: documentosParaImpressao(registro.documentos, laudos, aditivos.documento),
+      avisos: avisoLaudos(laudos) + avisoAditivos(aditivos),
+    };
+    status.textContent = _docsFim.avisos.trim();
+    document.getElementById('btn-fim-remoto-sim').disabled = !_docsFim.documentos.length;
+  } catch (e) {
+    console.error(e);
+    if (naTela()) status.textContent = 'Não foi possível preparar os documentos. Use a opção Impressão de documentos no início.';
+    if (naTela()) document.getElementById('fim-acoes').classList.remove('hidden');
+  }
+}
+// "Sim, abrir os documentos" (e "Abrir de novo")
+function abrirDocumentosFim() {
+  const atual = _docsFim;
+  if (Q.tela !== 'fim' || !atual) return;
+  const guia = abrirGuiaDocumentos(); // ainda no toque: depois de esperar algo, o navegador bloquearia a guia
+  const naTela = () => Q.tela === 'fim' && _docsFim === atual;
+  const sim = document.getElementById('btn-fim-remoto-sim');
+  sim.disabled = true;
+  sim.classList.replace('btn-primario', 'btn-secundario'); // o principal passa a ser o Concluir
+  document.getElementById('btn-fim-remoto-nao').classList.add('hidden');
+  document.getElementById('fim-acoes').classList.remove('hidden');
+  document.getElementById('fim-remoto-titulo').textContent = 'Documentos para imprimir';
+  document.getElementById('fim-remoto-dica').classList.add('hidden');
+  const status = (texto) => { if (naTela()) document.getElementById('fim-remoto-status').textContent = texto; };
+  abrirDocumentosNaGuia(guia, atual.protocolo, atual.documentos, status,
+    (lista) => { if (naTela()) renderLinksDocumentos('fim-remoto-links', lista); })
+    .then(({ abertos, falhas, texto }) => {
+      status(texto + atual.avisos);
+      registrarImpressaoNoFirebase(atual.protocolo, { enviados: abertos, falhas, novamente: false });
+    })
+    .catch((e) => { console.error(e); status('Não foi possível abrir os documentos. Tente de novo.'); })
+    .finally(() => { if (naTela()) { sim.disabled = false; sim.textContent = 'Abrir de novo'; } });
+}
+// Abre a guia no próprio toque, com um aviso enquanto os PDFs são preparados. null: o navegador bloqueou
+function abrirGuiaDocumentos() {
+  let guia = null;
+  try { guia = window.open('', '_blank'); } catch (e) { guia = null; }
+  if (guia) {
+    try {
+      guia.document.title = 'Preparando os documentos…';
+      guia.document.body.innerHTML = '<p style="font:18px system-ui,sans-serif;margin:32px;color:#333">Preparando os documentos…</p>';
+    } catch (e) { /* sem acesso à guia: segue sem o aviso */ }
+  }
+  return guia;
+}
+// Baixa os documentos, junta num PDF só (como a impressão do totem) e abre na guia; o que não entrou no PDF único fica
+// em links na tela (também o próprio PDF, para abrir de novo). Devolve { abertos, falhas, texto }
+async function abrirDocumentosNaGuia(guia, protocolo, documentos, status, links) {
+  const falhas = [];
+  status(`Preparando ${documentos.length} documento${documentos.length === 1 ? '' : 's'}…`);
+  const baixados = [];
+  for (const documento of documentos) {
+    try {
+      baixados.push({ documento, blob: await baixarPdfDocumento(documento) });
+    } catch (e) {
+      console.error(`Falha ao baixar ${rotuloDocumento(documento)}`, e);
+      falhas.push(rotuloDocumento(documento));
+    }
+  }
+  let junto = { pdf: null, juntados: [], avulsos: baixados };
+  try {
+    junto = await juntarParaImpressao(baixados);
+  } catch (e) {
+    console.warn('Não foi possível juntar os documentos num PDF só; vão um por um.', e);
+  }
+  const lista = [];
+  if (junto.pdf) lista.push({ rotulo: `Documentos do ${protocolo} (PDF para imprimir)`, url: URL.createObjectURL(junto.pdf) });
+  for (const { documento, blob } of junto.avulsos) {
+    const copias = copiasDoDocumento(documento);
+    lista.push({ rotulo: rotuloDocumento(documento) + (copias > 1 ? ` (imprima ${copias} vias)` : ''), url: URL.createObjectURL(blob) });
+  }
+  setTimeout(() => lista.forEach(({ url }) => URL.revokeObjectURL(url)), TEMPO_LINKS_DOCUMENTOS_MS);
+  let abriu = false;
+  if (guia && !guia.closed) {
+    try {
+      if (lista.length) { guia.location.href = lista[0].url; abriu = true; } else guia.close();
+    } catch (e) { console.warn('A guia dos documentos não abriu o PDF.', e); }
+  }
+  links(lista);
+  const texto = [
+    !lista.length ? ''
+      : abriu && lista.length === 1 ? `${junto.pdf ? 'Os documentos abriram' : 'O documento abriu'} numa nova guia: escolha a impressora e imprima.`
+      : abriu && junto.pdf ? 'O PDF abriu numa nova guia; os documentos que não entraram nele estão nos links abaixo.'
+      : abriu ? 'O primeiro documento abriu numa nova guia; os outros estão nos links abaixo.'
+      : 'O navegador não abriu a nova guia. Toque no link abaixo para abrir os documentos.',
+    falhas.length ? `Não foi possível abrir: ${[...new Set(falhas)].join(', ')}.` : '',
+  ].filter(Boolean).join(' ');
+  return { abertos: junto.juntados.length + junto.avulsos.length, falhas, texto };
+}
+function renderLinksDocumentos(elId, lista) {
+  document.getElementById(elId).innerHTML = lista
+    .map(({ rotulo, url }) => `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(rotulo)}</a>`).join('');
+}
+// Agendamentos que este login enxerga entre duas datas de carregamento (fim vazio: sem limite). Totem e equipe interna:
+// a consulta por data; cliente ou transportadora no remoto: os dos clientes dele (índice por cliente) e os que criou
+function agendamentosEntreDatas(inicio, fim = '') {
+  if (ehRemoto() && Q.usuario.tipo !== 'interno') {
+    return window._fb.agendamentosVisiveisEntre(inicio, fim, Q.usuario.tipo === 'cliente' ? Q.usuario.clientes : []);
+  }
+  return fim ? window._fb.agendamentosEntre(inicio, fim) : window._fb.agendamentosDesde(inicio);
+}
+// Agendamento do protocolo digitado. Totem: os do CPF (a regra não libera ler um agendamento qualquer pelo número);
+// remoto: o próprio agendamento, que a regra só entrega se for de um cliente da pessoa (senão, "não encontrado")
+function agendamentosParaBusca(protocolo, cpf) {
+  return ehRemoto() ? window._fb.agendamentoPorProtocolo(protocolo) : window._fb.agendamentosDoMotorista(cpf);
+}
+
+/* ── REIMPRESSÃO ── opção "Impressão de documentos" do menu inicial: documentos dos faturamentos concluídos HOJE nesta
+   base, pela placa (cavalo ou carreta); faturamento de outro dia só no guichê. Um só: abre direto; mais de um (a mesma
+   carreta carregou duas vezes): a lista para escolher. Depois, todos (na mesma ordem e com as mesmas vias da impressão
+   automática) ou um de cada vez. A folha de aditivos só sai se já foi gerada: a reimpressão nunca cria uma (o motorista
+   retiraria os frascos de novo). Os laudos são os atuais do terminal (laudosAnalise/), como no Imprimir novamente.
+   O quiosque não lê autoatendimento/ inteiro (regra): acha os protocolos pelos agendamentos de ontem e hoje desta base
+   com a placa e lê o registro de cada um */
+let _faturamentosReimp = []; // faturamentos de hoje da placa digitada, quando são mais de um
 function abrirReimpressao() {
   reimp = null;
-  const campo = document.getElementById('in-reimp-protocolo');
-  campo.value = document.getElementById('in-protocolo').value; // protocolo já digitado na tela inicial
-  digitarProtocolo(campo, 'dica-reimp-protocolo');
-  marcarErro('c-reimp-protocolo', '');
+  document.getElementById('in-reimp-placa').value = '';
+  limparListaReimpressao();
+  marcarErro('c-reimp-placa', '');
   mostrarAlerta('alerta-reimpressao', '');
   if (document.activeElement) document.activeElement.blur();
   mostrarTela('reimpressao');
 }
+// Placa mudou: a lista da busca anterior sai
+function digitarPlacaReimpressao(el) { digitarPlaca(el); limparListaReimpressao(); }
+function limparListaReimpressao() {
+  _faturamentosReimp = [];
+  const lista = document.getElementById('reimp-lista');
+  lista.innerHTML = '';
+  lista.classList.add('hidden');
+}
+// Dia (local) em que o faturamento terminou: o carregamento da noite pode terminar depois da meia-noite. Registro sem o
+// horário (ainda não concluído ou antigo): o dia do carregamento
+function diaDoFaturamento(registro) {
+  const em = registro.processamento?.concluidoEm;
+  return em ? dataLocalISO(new Date(em)) : registro.dataCarregamento;
+}
 // Motivo de não reimprimir ('' quando pode)
 function problemaReimpressao(protocolo, registro) {
   if (!registro || registro.status === 'inconsistente') return `Não encontramos faturamento do agendamento ${protocolo}. Confira o número.`;
-  if (registro.baseId !== Q.terminal) return `O agendamento ${protocolo} não foi faturado nesta base. Peça os documentos ao guichê.`;
+  if (!ehRemoto() && registro.baseId !== Q.terminal) return `O agendamento ${protocolo} não foi faturado nesta base. Peça os documentos ao guichê.`;
   if (['aguardando', 'processando', 'aguardando_correcao_lacre'].includes(registro.status)) {
     return `O faturamento do agendamento ${protocolo} ainda não terminou. Os documentos saem quando ele for concluído.`;
   }
@@ -1923,42 +2135,100 @@ function problemaReimpressao(protocolo, registro) {
   if (!documentosParaImpressao(registro.documentos).length) return `O agendamento ${protocolo} não tem documentos para imprimir. Procure o guichê.`;
   return '';
 }
-async function buscarDocumentosReimpressao() {
+function msgErroReimpressao(e) {
+  console.error(e);
+  return ehErroPermissao(e)
+    ? 'O quiosque não tem permissão para consultar os faturamentos. Chame a equipe Nexta (regras do Firebase).'
+    : 'Sem conexão com o sistema. Tente de novo em instantes.';
+}
+async function buscarFaturamentosReimpressao() {
   const btn = document.getElementById('btn-reimp-buscar');
   if (btn.disabled) return;
-  const protocolo = protocoloDoTexto(document.getElementById('in-reimp-protocolo').value);
-  marcarErro('c-reimp-protocolo', protocolo ? '' : 'Digite o número do protocolo.');
+  const placa = normalizarPlaca(document.getElementById('in-reimp-placa').value);
+  marcarErro('c-reimp-placa', placaValida(placa) ? '' : 'Placa inválida. Use o formato ABC1D23 ou ABC1234.');
   mostrarAlerta('alerta-reimpressao', '');
-  if (!protocolo) return;
+  limparListaReimpressao();
+  if (!placaValida(placa)) return;
   btn.disabled = true; btn.textContent = 'Buscando…';
   try {
-    const registro = await window._fb.carregarCheckin(protocolo);
+    const dHoje = hoje();
+    const d = new Date(); d.setDate(d.getDate() - 1);
+    const agendamentos = await agendamentosEntreDatas(dataLocalISO(d), dHoje);
+    // Placa antiga e Mercosul são a mesma (ABC1234 = ABC1C34)
+    const placaM = placaMercosul(placa);
+    const protocolos = [...new Set(Object.entries(agendamentos)
+      .filter(([, a]) => (ehRemoto() || a.baseId === Q.terminal) && placasDe(a).map(placaMercosul).includes(placaM))
+      .map(([id, a]) => a.protocolo || id))];
+    const registros = (await Promise.all(protocolos.map((p) => window._fb.carregarCheckin(p))))
+      .filter((r) => r?.protocolo && r.status !== 'inconsistente' && diaDoFaturamento(r) === dHoje);
     if (Q.tela !== 'reimpressao') return;
-    const problema = problemaReimpressao(protocolo, registro);
-    if (problema) { mostrarAlerta('alerta-reimpressao', esc(problema)); return; }
-    const folhaJaGerada = registro.fichaAditivos?.storagePath || _folhasAditivos.has(protocolo);
-    const [laudos, aditivos] = await Promise.all([
-      carregarLaudosDoRegistro(registro),
-      folhaJaGerada ? prepararFolhaAditivos(registro) : { itens: [] },
-    ]);
-    if (Q.tela !== 'reimpressao') return;
-    reimp = {
-      registro,
-      documentos: documentosParaImpressao(registro.documentos, laudos, aditivos.documento),
-      avisos: avisoLaudos(laudos) + avisoAditivos(aditivos),
-    };
-    renderReimpressao();
-    if (document.activeElement) document.activeElement.blur();
-    mostrarTela('reimpressao-docs');
-    iniciarContagem('reimp-contagem', TEMPO_TELA_FIM);
+    const prontos = registros.filter((r) => !problemaReimpressao(r.protocolo, r))
+      .sort((x, y) => String(y.processamento?.concluidoEm || '').localeCompare(String(x.processamento?.concluidoEm || '')));
+    if (!prontos.length) {
+      // Faturamento de hoje que ainda não terminou (ou terminou sem documentos): o motivo dele
+      const motivo = registros.map((r) => problemaReimpressao(r.protocolo, r)).find(Boolean)
+        || (ehRemoto()
+          ? `Não encontramos faturamento de hoje para a placa ${placa} nos seus agendamentos. Confira a placa; faturamento de outro dia, só no guichê.`
+          : `Não encontramos faturamento de hoje nesta base para a placa ${placa}. Confira a placa; faturamento de outro dia, só no guichê.`);
+      mostrarAlerta('alerta-reimpressao', esc(motivo));
+      return;
+    }
+    if (prontos.length === 1) { await abrirDocumentosReimpressao(prontos[0]); return; }
+    _faturamentosReimp = prontos;
+    renderListaReimpressao();
   } catch (e) {
-    console.error(e);
-    mostrarAlerta('alerta-reimpressao', ehErroPermissao(e)
-      ? 'O quiosque não tem permissão para consultar este protocolo. Chame a equipe Nexta.'
-      : 'Sem conexão com o sistema. Tente de novo em instantes.');
+    mostrarAlerta('alerta-reimpressao', msgErroReimpressao(e));
   } finally {
-    btn.disabled = false; btn.textContent = 'Buscar documentos';
+    btn.disabled = false; btn.textContent = 'Buscar';
   }
+}
+function renderListaReimpressao() {
+  const lista = document.getElementById('reimp-lista');
+  lista.innerHTML = `<div class="cartao-titulo">Faturamentos de hoje com esta placa</div>
+    <div class="nota">Toque no seu carregamento.</div>
+    <div class="opcoes-lista">${_faturamentosReimp.map((r, i) => {
+      const em = r.processamento?.concluidoEm;
+      const meta = [em ? `Faturado às ${horaBR(em)}` : '', Object.values(r.placas || {}).join(' + ') || r.placa, r.motoristaNome]
+        .filter(Boolean).join(' · ');
+      return `<button class="opcao-grande" type="button" onclick="escolherFaturamentoReimpressao(${i})">
+        <span class="opcao-texto"><span class="mono">${esc(r.protocolo)}</span><small>${esc(meta)}</small></span>
+        <span class="ok" aria-hidden="true">›</span>
+      </button>`;
+    }).join('')}</div>`;
+  lista.classList.remove('hidden');
+}
+async function escolherFaturamentoReimpressao(i) {
+  const registro = _faturamentosReimp[i];
+  const botoes = [...document.querySelectorAll('#reimp-lista button, #btn-reimp-buscar')];
+  if (!registro || botoes.some((b) => b.disabled)) return;
+  mostrarAlerta('alerta-reimpressao', '');
+  botoes.forEach((b) => { b.disabled = true; });
+  try {
+    await abrirDocumentosReimpressao(registro);
+  } catch (e) {
+    mostrarAlerta('alerta-reimpressao', msgErroReimpressao(e));
+  } finally {
+    botoes.forEach((b) => { b.disabled = false; });
+  }
+}
+// Laudos e folha de aditivos do faturamento escolhido, depois a tela dos documentos
+async function abrirDocumentosReimpressao(registro) {
+  const protocolo = registro.protocolo;
+  const folhaJaGerada = registro.fichaAditivos?.storagePath || _folhasAditivos.has(protocolo);
+  const [laudos, aditivos] = await Promise.all([
+    carregarLaudosDoRegistro(registro),
+    folhaJaGerada ? prepararFolhaAditivos(registro) : { itens: [] },
+  ]);
+  if (Q.tela !== 'reimpressao') return;
+  reimp = {
+    registro,
+    documentos: documentosParaImpressao(registro.documentos, laudos, aditivos.documento),
+    avisos: avisoLaudos(laudos) + avisoAditivos(aditivos),
+  };
+  renderReimpressao();
+  if (document.activeElement) document.activeElement.blur();
+  mostrarTela('reimpressao-docs');
+  if (!ehRemoto()) iniciarContagem('reimp-contagem', TEMPO_TELA_FIM); // remoto: aparelho da pessoa, sem fila atrás
 }
 function renderReimpressao() {
   const { registro, documentos } = reimp;
@@ -1968,15 +2238,21 @@ function renderReimpressao() {
     dado('Placas', Object.values(registro.placas || {}).join(' + ') || registro.placa, true),
     dado('Ordem de frete', registro.resultado?.ordemFrete || registro.documentos?.ordemFrete, true),
   ].join('');
+  const remoto = ehRemoto();
+  document.getElementById('reimp-dica').innerHTML = remoto
+    ? 'Toque em <b>Abrir todos</b> ou no bloco do documento que precisa: ele abre numa nova guia, para você escolher a impressora.'
+    : 'Toque em <b>Imprimir todos</b> ou no bloco do documento que precisa.';
+  document.getElementById('btn-reimp-todos').textContent = remoto ? 'Abrir todos' : 'Imprimir todos';
   document.getElementById('reimp-documentos').innerHTML = documentos.map((d, i) => {
     const copias = copiasDoDocumento(d);
     const meta = [d.detalhe, copias > 1 ? `${copias} vias` : ''].filter(Boolean).join(' · ');
     return `<button class="doc-bloco" type="button" data-indice="${i}" onclick="reimprimir(${i})">
       <span class="doc-nome">${esc(rotuloDocumento(d))}</span>${meta ? `<span class="doc-meta">${esc(meta)}</span>` : ''}
-      <span class="doc-acao">${htmlAcaoBloco('Imprimir')}</span>
+      <span class="doc-acao">${htmlAcaoBloco(remoto ? 'Abrir' : 'Imprimir')}</span>
     </button>`;
   }).join('');
   document.getElementById('reimp-status').textContent = reimp.avisos.trim();
+  renderLinksDocumentos('reimp-links', []);
 }
 const ICONE_IMPRESSORA = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="6" y="14" width="12" height="7" rx="1"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/></svg>';
 function htmlAcaoBloco(texto) { return `${ICONE_IMPRESSORA}${esc(texto)}`; }
@@ -1987,6 +2263,8 @@ async function reimprimir(indice) {
   if (_impressoesProtocolosEmAndamento.has(protocolo)) return;
   const escolhidos = indice == null ? atual.documentos : [atual.documentos[indice]].filter(Boolean);
   if (!escolhidos.length) return;
+  const remoto = ehRemoto();
+  const guia = remoto ? abrirGuiaDocumentos() : null; // ainda no toque (o navegador bloqueia a guia aberta depois)
   const naTela = () => Q.tela === 'reimpressao-docs' && reimp === atual;
   const mostrar = (texto) => { if (naTela()) document.getElementById('reimp-status').textContent = texto; };
   const botoes = () => document.querySelectorAll('#btn-reimp-todos, #reimp-documentos button');
@@ -1994,9 +2272,16 @@ async function reimprimir(indice) {
   const bloco = indice == null ? null : document.querySelector(`#reimp-documentos [data-indice="${indice}"]`);
   _impressoesProtocolosEmAndamento.add(protocolo);
   botoes().forEach((b) => { b.disabled = true; });
-  if (bloco) { bloco.classList.add('enviando'); bloco.querySelector('.doc-acao').innerHTML = htmlAcaoBloco('Enviando…'); }
-  iniciarContagem('reimp-contagem', TEMPO_TELA_FIM); // não volta ao início no meio da impressão
+  if (bloco) { bloco.classList.add('enviando'); bloco.querySelector('.doc-acao').innerHTML = htmlAcaoBloco(remoto ? 'Abrindo…' : 'Enviando…'); }
+  if (!remoto) iniciarContagem('reimp-contagem', TEMPO_TELA_FIM); // não volta ao início no meio da impressão
   try {
+    if (remoto) {
+      const { abertos, falhas, texto } = await abrirDocumentosNaGuia(guia, protocolo, escolhidos, mostrar,
+        (lista) => { if (naTela()) renderLinksDocumentos('reimp-links', lista); });
+      registrarImpressaoNoFirebase(protocolo, { enviados: abertos, falhas, novamente: true });
+      mostrar(texto + (indice == null ? atual.avisos : ''));
+      return;
+    }
     const { enviados, falhas } = await enviarParaImpressora(protocolo, escolhidos, mostrar);
     registrarImpressaoNoFirebase(protocolo, { enviados, falhas, novamente: true });
     mostrar((falhas.length
@@ -2007,8 +2292,8 @@ async function reimprimir(indice) {
     _impressoesProtocolosEmAndamento.delete(protocolo);
     if (naTela()) {
       botoes().forEach((b) => { b.disabled = false; });
-      if (bloco) { bloco.classList.remove('enviando'); bloco.querySelector('.doc-acao').innerHTML = htmlAcaoBloco('Imprimir'); }
-      iniciarContagem('reimp-contagem', TEMPO_TELA_FIM);
+      if (bloco) { bloco.classList.remove('enviando'); bloco.querySelector('.doc-acao').innerHTML = htmlAcaoBloco(remoto ? 'Abrir' : 'Imprimir'); }
+      if (!remoto) iniciarContagem('reimp-contagem', TEMPO_TELA_FIM);
     }
   }
 }
@@ -2031,29 +2316,39 @@ function atualizarRelogio() {
 function atualizarTopo() {
   const base = Q.bases[Q.terminal];
   // Sem o nome (bases não carregaram ou terminal ainda não escolhido) o botão do menu continua no topo
-  document.getElementById('topo-base-nome').textContent = base ? base.nome : 'Quiosque';
+  const remoto = ehRemoto();
+  document.getElementById('topo-base-nome').textContent = base ? base.nome : remoto ? 'Escolher a base' : 'Quiosque';
   document.getElementById('topo-base').classList.toggle('hidden', !Q.usuario);
-  document.getElementById('rodape').textContent = Q.usuario
-    ? `Quiosque ${Q.usuario.nome}${base ? ' · ' + base.nome : ''}`
-    : '';
+  document.getElementById('topo-base').title = remoto ? 'Trocar a base ou sair' : 'Trocar terminal ou sair';
+  document.getElementById('rodape').textContent = !Q.usuario ? ''
+    : remoto ? `${Q.usuario.nome} · autoatendimento remoto${base ? ' · ' + base.nome : ''}`
+    : `Quiosque ${Q.usuario.nome}${base ? ' · ' + base.nome : ''}`;
 }
 
 /* ── MENU DA EQUIPE NEXTA (toque no nome do terminal, no topo) ── */
-// O motorista também pode tocar no topo: trocar terminal e sair só com a senha do login do quiosque
+// O motorista também pode tocar no topo: trocar terminal e sair só com a senha do login do quiosque. No remoto, o
+// aparelho é da própria pessoa: troca a base e sai sem senha
 function menuAberto() { return document.getElementById('menu-quiosque').classList.contains('aberta'); }
 function abrirMenuQuiosque() {
   if (!Q.usuario) return;
   const base = Q.bases[Q.terminal];
   const nome = base ? base.nome : 'não escolhido';
+  const remoto = ehRemoto();
+  document.getElementById('menu-quiosque-titulo').textContent = remoto ? 'Autoatendimento remoto' : 'Configuração do quiosque';
   // Login preso a uma base: o terminal vem do cadastro do quiosque e não se troca aqui
-  document.getElementById('menu-quiosque-texto').textContent = Q.usuario.baseId
-    ? `Terminal atual: ${nome} (fixo no cadastro deste quiosque no portal de agendamento). Login: ${Q.usuario.email}.`
-    : `Terminal atual: ${nome}. Login: ${Q.usuario.email}.`;
+  document.getElementById('menu-quiosque-texto').textContent = remoto
+    ? `Base: ${nome}. Login: ${Q.usuario.email}.`
+    : Q.usuario.baseId
+      ? `Terminal atual: ${nome} (fixo no cadastro deste totem na tela de Usuários). Login: ${Q.usuario.email}.`
+      : `Terminal atual: ${nome}. Login: ${Q.usuario.email}.`;
   document.getElementById('btn-trocar-terminal').classList.toggle('hidden', !!Q.usuario.baseId);
+  document.getElementById('btn-trocar-terminal').textContent = remoto ? 'Trocar a base' : 'Trocar terminal';
+  document.getElementById('btn-sair-quiosque').textContent = remoto ? 'Sair' : 'Sair do login do quiosque';
+  document.getElementById('menu-campo-senha').classList.toggle('hidden', remoto);
   document.getElementById('menu-senha').value = '';
   mostrarAlerta('menu-erro', '');
   document.getElementById('menu-quiosque').classList.add('aberta');
-  document.getElementById('menu-senha').focus();
+  if (!remoto) document.getElementById('menu-senha').focus();
 }
 function fecharMenuQuiosque() {
   document.getElementById('menu-quiosque').classList.remove('aberta');
@@ -2064,6 +2359,7 @@ const MSGS_SENHA_MENU = { 'auth/wrong-password': 'Senha incorreta.', 'auth/inval
 let _conferindoSenha = false;
 async function acaoMenuQuiosque(acao) {
   if (_conferindoSenha) return;
+  if (ehRemoto()) { if (acao === 'trocar') trocarTerminal(); else sairDoQuiosque(); return; }
   const campo = document.getElementById('menu-senha');
   if (!campo.value) { mostrarAlerta('menu-erro', 'Digite a senha do login do quiosque.'); campo.focus(); return; }
   _conferindoSenha = true;
@@ -2086,11 +2382,15 @@ function trocarTerminal() {
   reiniciar(); // descarta o check-in em andamento
   mostrarEscolhaTerminal();
 }
+// Login central: sai também da tela inicial (o totem volta para cá depois do próximo login); login antigo de quiosque
+// (e-mail e senha deste projeto): só ele, e a página passa a pedir o login central
 function sairDoQuiosque() {
   fecharMenuQuiosque();
+  const voltar = Q.usuario?.modo === 'totem' ? '/autoatendimento/' : '';
   salvarTerminal(''); // o próximo login escolhe o terminal de novo
   Q.terminal = '';
-  window._fb.logout();
+  if (!window._fb) { location.reload(); return; }
+  window._fb.sair(voltar);
 }
 
 /* ── TERMINAL (base onde o tablet fica) ── */
@@ -2101,6 +2401,12 @@ function salvarTerminal(id) {
 }
 function terminalAtivo(id) { return !!Q.bases[id] && Q.bases[id].ativo !== false; }
 function mostrarEscolhaTerminal() {
+  const remoto = ehRemoto();
+  document.getElementById('terminal-titulo').textContent = remoto ? 'Qual base?' : 'Qual terminal?';
+  document.getElementById('terminal-sub').textContent = remoto
+    ? 'Escolha a base onde o caminhão vai carregar. A escolha fica salva neste aparelho; dá para trocar no topo da tela.'
+    : 'Escolha o terminal onde este tablet fica. A escolha fica salva neste aparelho.';
+  document.getElementById('btn-terminal-voltar').textContent = remoto ? 'Manter a base atual' : 'Manter o terminal atual';
   const lista = Object.entries(Q.bases).filter(([id]) => terminalAtivo(id))
     .sort(([, a], [, b]) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
   document.getElementById('lista-terminais').innerHTML = lista.map(([id, b]) => `
@@ -2138,41 +2444,46 @@ const MSGS_AUTH = {
   'auth/too-many-requests': 'Muitas tentativas. Tente novamente em alguns minutos.',
   'auth/network-request-failed': 'Sem conexão com o servidor.',
 };
+// Motivo de não entrar (Q.msgLogin). Com a sessão do login central aberta, leva ao menu da tela inicial ou sai; sem
+// sessão, à tela inicial, que traz a pessoa de volta depois do login
 function mostrarLogin() {
   mostrarAlerta('login-erro', esc(Q.msgLogin));
   Q.msgLogin = '';
-  const btn = document.getElementById('btn-login');
-  btn.disabled = false; btn.textContent = 'Entrar';
+  const central = window._fb?.sessao === 'central';
+  document.getElementById('btn-login').textContent = !window._fb ? 'Recarregar' : central ? 'Ir para a tela inicial' : 'Entrar pela tela inicial';
+  document.getElementById('btn-login-sair').classList.toggle('hidden', !central);
   mostrarTela('login');
 }
-async function fazerLogin() {
-  const email = document.getElementById('login-email').value.trim();
-  const senha = document.getElementById('login-senha').value;
-  if (!email || !senha) { mostrarAlerta('login-erro', 'Informe e-mail e senha.'); return; }
-  const btn = document.getElementById('btn-login');
-  btn.disabled = true; btn.textContent = 'Entrando…';
-  try {
-    await window._fb.login(email, senha);
-    document.getElementById('login-senha').value = '';
-  } catch (e) {
-    mostrarAlerta('login-erro', esc(MSGS_AUTH[e.code] || 'Erro ao autenticar: ' + e.message));
-    btn.disabled = false; btn.textContent = 'Entrar';
-  }
+function irParaTelaInicial() {
+  if (!window._fb) { location.reload(); return; }
+  location.assign(window._fb.sessao === 'central' ? '/?menu' : '/?voltar=' + encodeURIComponent('/autoatendimento/'));
+}
+// Totem: perfil do tipo Quiosque; remoto: qualquer outro perfil com o autoatendimento remoto liberado
+function modoDoPerfil(perfil) {
+  if (perfil?.tipo === 'quiosque') return 'totem';
+  return perfil?.autoatendimentoRemoto === true ? 'remoto' : '';
 }
 async function onSessaoFirebase(user) {
-  if (!user) { Q.usuario = null; atualizarTopo(); mostrarLogin(); return; }
+  if (!user) { Q.usuario = null; atualizarTopo(); window._fb.semSessao(); return; }
   mostrarTela('carregando');
   let perfil = null, erro = null;
   try { perfil = await window._fb.carregarPerfil(user.uid); } catch (e) { erro = e; console.error(e); }
-  if (perfil?.tipo !== 'quiosque') {
+  const modo = modoDoPerfil(perfil);
+  if (!modo) {
     Q.msgLogin = erro ? `O banco recusou a leitura do perfil (${erro.code || erro.message}). Confira se as regras do Realtime Database foram publicadas.`
-      : perfil ? 'Este login não é de quiosque. No portal de agendamento, cadastre um usuário do tipo "Quiosque (autoatendimento)".'
-      : `O login ${user.email} não tem acesso. Cadastre-o no portal de agendamento como Quiosque (UID: ${user.uid}).`;
-    await window._fb.logout().catch(() => {});
+      : perfil ? 'Este login não tem o autoatendimento liberado. No totem da base, entre com o login do totem; para fazer o check-in pelo celular ou computador, peça ao key user do Agendamento para liberar o Autoatendimento remoto na tela de Usuários.'
+      : `O login ${user.email || ''} não tem perfil no Agendamento. Fale com o key user do Agendamento.`;
+    // Login antigo de quiosque que deixou de valer: sai dele, e a página passa a pedir o login central
+    if (window._fb.sessao !== 'central') { await window._fb.logout().catch(() => {}); return; }
     mostrarLogin();
     return;
   }
-  Q.usuario = { uid: user.uid, email: user.email, nome: perfil.nome || user.email, baseId: perfil.baseId || '' };
+  Q.usuario = {
+    uid: user.uid, email: user.email || perfil.email || '', nome: perfil.nome || user.email || '', modo,
+    tipo: perfil.tipo, baseId: modo === 'totem' ? perfil.baseId || '' : '',
+    // remoto de cliente: os clientes (filiais) do cadastro, para achar os agendamentos dele (índice por cliente)
+    clientes: [...new Set([perfil.clienteCodigo, ...Object.keys(perfil.clientes || {})].filter(Boolean))],
+  };
   let basesLidas = true;
   try { Q.bases = await window._fb.carregarBases(); } catch (e) { console.error(e); Q.bases = {}; basesLidas = false; }
   // Terminal: a base do cadastro do quiosque; sem ela, a escolhida neste tablet (de novo se a base foi desativada;
@@ -2216,17 +2527,23 @@ async function buscarAgendamento() {
   const btn = document.getElementById('btn-buscar');
   btn.disabled = true; btn.textContent = 'Consultando…';
   try {
-    // Os agendamentos do CPF digitado; protocolo e placa conferem aqui
-    const agendamentos = await window._fb.agendamentosDoMotorista(cpf);
+    // Os agendamentos do CPF digitado (no remoto, o do protocolo); protocolo, CPF e placa conferem aqui
+    const agendamentos = await agendamentosParaBusca(protocolo, cpf);
     const placaM = placaMercosul(placa);
     const achado = Object.entries(agendamentos)
-      .find(([, a]) => a.protocolo === protocolo && placasDe(a).map(placaMercosul).includes(placaM));
+      .find(([, a]) => a.protocolo === protocolo && soDigitos(a.motoristaCpf) === cpf && placasDe(a).map(placaMercosul).includes(placaM));
     if (!achado) {
       Q.falhasBusca++;
       // Não diz qual dos três está errado: o quiosque não confirma protocolo, CPF ou placa de ninguém
       mostrarAlerta('alerta-inicio', 'Não encontramos um agendamento com esse protocolo, CPF e placa. Confira os três dados e tente de novo.'
         + (Q.falhasBusca >= 2 ? ' Se não conseguir, procure o guichê.' : ''));
       return;
+    }
+    // Remoto: a pessoa não está numa base; vale a base do agendamento encontrado
+    if (ehRemoto() && achado[1].baseId !== Q.terminal && terminalAtivo(achado[1].baseId)) {
+      Q.terminal = achado[1].baseId;
+      salvarTerminal(Q.terminal);
+      atualizarTopo();
     }
     await seguirParaCheckin(achado[0], achado[1]);
   } catch (e) {
@@ -2442,7 +2759,7 @@ function erroConsultaNovo(e) {
 async function protocolosPorPedido() {
   const ontem = new Date();
   ontem.setDate(ontem.getDate() - 1);
-  const agendamentos = await window._fb.agendamentosDesde(dataLocalISO(ontem));
+  const agendamentos = await agendamentosEntreDatas(dataLocalISO(ontem));
   const protocolos = {};
   for (const a of Object.values(agendamentos)) {
     if (a.status === 'cancelado') continue;
@@ -3537,6 +3854,7 @@ function dadosBaseCheckin() {
     criadoEm: new Date().toISOString(),
     quiosqueUid: Q.usuario.uid,
     quiosqueNome: Q.usuario.nome,
+    ...(ehRemoto() ? { remoto: true } : {}), // feito pelo aparelho da pessoa (autoatendimento remoto), não pelo totem
   };
 }
 // Compartimentos do cadastro (todos os do tanque, inclusive os vazios) e de onde vieram
@@ -3764,6 +4082,8 @@ function atualizarProcessamento(registro) {
     if (_cancelarAcompanhamento) { _cancelarAcompanhamento(); _cancelarAcompanhamento = null; }
     renderDocumentosFim(registro.documentos);
     mostrarTela('fim');
+    // Remoto: pergunta se imprime (e não volta sozinho ao início); totem: imprime na impressora da estação
+    if (ehRemoto()) { void prepararDocumentosFim(registro); return; }
     void imprimirDocumentos(registro);
     iniciarContagem('fim-contagem', TEMPO_TELA_FIM);
   } else if (status === 'erro' || status === 'revisao_manual') {
@@ -3850,7 +4170,7 @@ async function processarFaturamento() {
     const id = atendimento.id;
     const [checkin, agendamentos] = await Promise.all([
       window._fb.carregarCheckin(atendimento.a.protocolo).catch(() => null),
-      window._fb.agendamentosDoMotorista(atendimento.a.motoristaCpf).catch(() => null),
+      agendamentosParaBusca(atendimento.a.protocolo, atendimento.a.motoristaCpf).catch(() => null),
     ]);
     const feito = checkin && checkin.status !== 'inconsistente';
     const r = feito ? null : agendamentos?.[id] ? await prepararAtendimento(id, agendamentos[id]).catch(() => null) : null;
@@ -3864,9 +4184,9 @@ async function processarFaturamento() {
 
 /* ── INATIVIDADE: motorista foi embora no meio do check-in → apaga e volta ao início ── */
 let _ultimoToque = Date.now();
+// O menu é a tela de repouso; qualquer opção aberta e esquecida (mesmo com os campos vazios) volta para ele
 function emAtendimento() {
-  if (['agendamento', 'alocacao', 'lacres', 'revisao', 'inconsistencia', 'novo-pedidos', 'novo-veiculo', 'reimpressao'].includes(Q.tela)) return true;
-  return Q.tela === 'inicio' && ['in-protocolo', 'in-cpf', 'in-placa'].some((id) => document.getElementById(id).value);
+  return ['inicio', 'agendamento', 'alocacao', 'lacres', 'revisao', 'inconsistencia', 'novo-pedidos', 'novo-veiculo', 'reimpressao'].includes(Q.tela);
 }
 function fecharInatividade() { document.getElementById('inatividade').classList.remove('aberta'); }
 function continuarAtendimento() { _ultimoToque = Date.now(); fecharInatividade(); }
@@ -3879,9 +4199,10 @@ function verificarInatividade() {
     if (Q.tela === 'terminal' && Q.terminal) reiniciar();
   }
   if (!emAtendimento()) { fecharInatividade(); return; }
-  if (parado >= TEMPO_INATIVIDADE + TEMPO_RESPOSTA_INATIVIDADE) { reiniciar(); return; }
-  if (parado < TEMPO_INATIVIDADE) { fecharInatividade(); return; } // qualquer toque responde à pergunta
-  const resta = Math.ceil(TEMPO_INATIVIDADE + TEMPO_RESPOSTA_INATIVIDADE - parado);
+  const limite = ehRemoto() ? TEMPO_INATIVIDADE_REMOTO : TEMPO_INATIVIDADE;
+  if (parado >= limite + TEMPO_RESPOSTA_INATIVIDADE) { reiniciar(); return; }
+  if (parado < limite) { fecharInatividade(); return; } // qualquer toque responde à pergunta
+  const resta = Math.ceil(limite + TEMPO_RESPOSTA_INATIVIDADE - parado);
   document.getElementById('inatividade-texto').textContent = `Sem resposta, o que foi preenchido é apagado e a tela volta ao início em ${resta} s.`;
   caixa.classList.add('aberta');
 }
@@ -3891,12 +4212,10 @@ for (const ev of ['pointerdown', 'keydown', 'input']) document.addEventListener(
 document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Enter' || ev.target.tagName !== 'INPUT') return;
   ev.preventDefault();
-  if (ev.target.id === 'login-email') { document.getElementById('login-senha').focus(); return; }
-  if (ev.target.id === 'login-senha') { fazerLogin(); return; }
   if (ev.target.id === 'menu-senha') { ev.target.blur(); return; } // duas ações no menu: a equipe toca na que quer
   if (ev.target.id === 'in-placa') { buscarAgendamento(); return; }
   if (ev.target.id === 'in-novo-pedido') { adicionarPedidoNovo(); return; }
-  if (ev.target.id === 'in-reimp-protocolo') { buscarDocumentosReimpressao(); return; }
+  if (ev.target.id === 'in-reimp-placa') { buscarFaturamentosReimpressao(); return; }
   if (ev.target.id === 'in-novo-carreta2') { conferirMotoristaVeiculo(); return; }
   if (ev.target.id === 'correcao-lacre-valor') { enviarCorrecaoLacre(); return; }
   if (ev.target.closest('#lista-lacres')) { enterNoLacre(ev.target); return; }
@@ -4679,9 +4998,9 @@ setTimeout(() => {
 
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import { getDatabase, ref, get, set, update, query, orderByChild, equalTo, startAt, onValue, runTransaction }
+  import { getDatabase, ref, get, set, update, query, orderByChild, orderByValue, equalTo, startAt, endAt, onValue, runTransaction }
     from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
-  import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, reauthenticateWithCredential, EmailAuthProvider }
+  import { getAuth, signOut, onAuthStateChanged, reauthenticateWithCredential, EmailAuthProvider }
     from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getStorage, ref as storageRef, getBlob, uploadBytes }
     from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
@@ -4701,12 +5020,30 @@ setTimeout(() => {
   const auth = getAuth(app); // sessão persistente: o tablet continua logado depois de recarregar
   const storage = getStorage(app);
   const ler = async (caminho) => (await get(ref(db, caminho))).val();
+  const negado = (e) => /permission/i.test(String(e?.code || e?.message || ''));
+  // central/sso.js (login central da tela inicial), carregado quando a página precisa dele
+  let sso = null;
+  const carregarSso = async () => (sso = sso || await import('/central/sso.js'));
 
   window._fb = {
-    login: (email, senha) => signInWithEmailAndPassword(auth, email, senha),
+    // 'central': sessão trocada pelo login central (totem ou remoto); 'antigo': login de quiosque por e-mail e senha
+    // deste projeto, de antes do central, que segue valendo até alguém sair (migração um totem por vez)
+    sessao: '',
     logout: () => signOut(auth),
+    // Sair: no central, sai também da tela inicial (voltarPara: para onde ela leva depois do próximo login)
+    sair: async (voltarPara = '') => {
+      if (window._fb.sessao === 'central') return (await carregarSso()).sairDeTudo(auth, voltarPara);
+      return signOut(auth);
+    },
+    // Sessão deste projeto encerrada por fora (acesso tirado, saída em outra aba) ou login antigo que saiu
+    semSessao: () => {
+      if (window._fb.sessao === 'central') { sso?.irParaLogin(); return; }
+      void entrarPeloCentral();
+    },
     // Menu da equipe: confere a senha do login atual sem trocar a sessão (senha errada: auth/invalid-credential)
-    confirmarSenha: (senha) => reauthenticateWithCredential(auth.currentUser, EmailAuthProvider.credential(auth.currentUser.email, senha)),
+    confirmarSenha: async (senha) => window._fb.sessao === 'central'
+      ? (await carregarSso()).confirmarSenhaCentral(senha)
+      : reauthenticateWithCredential(auth.currentUser, EmailAuthProvider.credential(auth.currentUser.email, senha)),
     carregarPerfil: (uid) => ler('usuarios/' + uid),
     carregarBases: async () => (await ler('bases')) || {},
     // Leituras de agendamentos liberadas ao quiosque (agendamentos/ inteiro é negado): os do CPF digitado e,
@@ -4715,6 +5052,38 @@ setTimeout(() => {
       (await get(query(ref(db, 'agendamentos'), orderByChild('motoristaCpf'), equalTo(cpf)))).val() || {},
     agendamentosDesde: async (data) =>
       (await get(query(ref(db, 'agendamentos'), orderByChild('dataCarregamento'), startAt(data)))).val() || {},
+    // Reimpressão pela placa: só os de ontem e hoje (a mesma regra do startAt; o endAt não precisa de outra)
+    agendamentosEntre: async (inicio, fim) =>
+      (await get(query(ref(db, 'agendamentos'), orderByChild('dataCarregamento'), startAt(inicio), endAt(fim)))).val() || {},
+    // Autoatendimento remoto: o agendamento pelo número (o id é o protocolo). A regra só entrega o que a pessoa vê no
+    // portal; o resto conta como "não encontrado", sem dizer se existe
+    agendamentoPorProtocolo: async (protocolo) => {
+      try {
+        const a = await ler('agendamentos/' + protocolo);
+        return a ? { [protocolo]: a } : {};
+      } catch (e) {
+        if (negado(e)) return {};
+        throw e;
+      }
+    },
+    // Remoto de cliente ou transportadora (agendamentos/ por data é negado): os que a pessoa criou e, de cliente, os
+    // das filiais dele pelo índice agendamentosPorCliente/<código>/<id> = data de carregamento. fim vazio: sem limite
+    agendamentosVisiveisEntre: async (inicio, fim, clientes) => {
+      const naJanela = (data) => data >= inicio && (!fim || data <= fim);
+      const meus = (await get(query(ref(db, 'agendamentos'), orderByChild('criadoPorUid'), equalTo(auth.currentUser.uid)))).val() || {};
+      const res = Object.fromEntries(Object.entries(meus).filter(([, a]) => naJanela(String(a?.dataCarregamento || ''))));
+      const ids = new Set();
+      for (const codigo of clientes) {
+        const faixa = fim ? [orderByValue(), startAt(inicio), endAt(fim)] : [orderByValue(), startAt(inicio)];
+        const indice = (await get(query(ref(db, 'agendamentosPorCliente/' + codigo), ...faixa))).val() || {};
+        Object.keys(indice).forEach((id) => { if (!res[id]) ids.add(id); });
+      }
+      await Promise.all([...ids].map(async (id) => {
+        const a = await ler('agendamentos/' + id).catch(() => null);
+        if (a) res[id] = a;
+      }));
+      return res;
+    },
     carregarMotorista: (cpf) => ler('motoristas/' + cpf),
     carregarRecurso: (chave) => ler('recursos/' + chave),
     carregarPerfilCompartimento: (chave) => ler('perfisCompartimento/' + chave),
@@ -4754,7 +5123,31 @@ setTimeout(() => {
     },
   };
 
-  onAuthStateChanged(auth, (user) => onSessaoFirebase(user));
+  // Entrada pelo login central da tela inicial: troca aquela sessão por uma deste projeto (totem ou remoto) e só então
+  // acompanha a sessão. Sem login central, a tela inicial pede e traz de volta para cá
+  let pararSessao = null; // ouvinte da sessão atual (o do login antigo sai quando a página passa para o central)
+  async function entrarPeloCentral() {
+    if (pararSessao) { pararSessao(); pararSessao = null; }
+    window._fb.sessao = 'central';
+    try {
+      await (await carregarSso()).entrarPeloCentral('agendamento', auth);
+    } catch (e) {
+      console.error(e);
+      Q.msgLogin = e?.message || 'Não foi possível entrar pelo login central. Tente de novo em instantes.';
+      mostrarLogin();
+      return;
+    }
+    pararSessao = onAuthStateChanged(auth, (user) => onSessaoFirebase(user));
+  }
+  // Login antigo do quiosque (e-mail e senha deste projeto) já aberto no aparelho: segue com ele até alguém sair
+  const primeiro = await new Promise((resolve) => { const parar = onAuthStateChanged(auth, (u) => { parar(); resolve(u); }); });
+  const antigo = primeiro ? (await primeiro.getIdTokenResult().catch(() => null))?.signInProvider === 'password' : false;
+  if (antigo) {
+    window._fb.sessao = 'antigo';
+    pararSessao = onAuthStateChanged(auth, (user) => onSessaoFirebase(user));
+  } else {
+    await entrarPeloCentral();
+  }
 </script>
 </body>
 </html>
