@@ -204,16 +204,19 @@
         <section class="bloco-sistema" data-sistema="agendamento" hidden>
           <label class="bloco-topo marcacao"><input type="checkbox" class="acesso"> <strong></strong></label>
           <div class="bloco-campos">
-            <p class="mensagem alerta" id="ag-gerenciado" hidden>Este login é de quiosque e continua sendo cuidado no próprio Agendamento.</p>
             <p class="mensagem info" id="ag-robo" hidden>Este login também é usado pelo robô do datalake: continua Interno e não pode perder o acesso.</p>
             <label class="campo"><span>Tipo</span>
-              <select id="ag-tipo"><option value="interno">Interno</option><option value="cliente">Cliente</option><option value="transportadora">Transportadora</option></select></label>
+              <select id="ag-tipo"><option value="interno">Interno</option><option value="cliente">Cliente</option><option value="transportadora">Transportadora</option><option value="quiosque">Quiosque (totem)</option></select></label>
             <div class="campo" data-se="externo"><span id="ag-clientes-rotulo">Clientes</span>
               <input type="search" id="ag-busca" placeholder="Buscar cliente por nome, código ou cidade" aria-label="Buscar cliente">
               <div class="selecionados" id="ag-selecionados"></div>
               <div class="checklist" id="ag-lista"></div>
             </div>
+            <label class="campo" data-se="quiosque"><span>Base do totem</span><select id="ag-base"></select></label>
+            <p class="nota" data-se="quiosque">Login do computador do totem, não de uma pessoa: abre direto no autoatendimento, imprime sozinho na impressora da estação e não sai por inatividade. Sem base, a equipe escolhe a base no próprio totem.</p>
             <label class="marcacao" data-se="interno"><input type="checkbox" id="ag-admin"> Admin do Agendamento</label>
+            <label class="marcacao" data-se="pessoa"><input type="checkbox" id="ag-remoto"> Autoatendimento remoto</label>
+            <p class="nota" data-se="pessoa">Faz o check-in e o faturamento pelo celular ou computador, fora do totem, só dos agendamentos que a pessoa já vê no portal. No fim, escolhe se quer abrir os documentos para imprimir.</p>
             <p class="mensagem alerta" data-aviso hidden></p>
           </div>
         </section>
@@ -335,7 +338,7 @@
   const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
   const PADRAO = {
     inbound: { tipo: 'staff', transportadorNome: '', admin: false, abas: null, estornoPedagio: false },
-    agendamento: { tipo: 'interno', clientes: [], admin: false },
+    agendamento: { tipo: 'interno', clientes: [], admin: false, baseId: '', autoatendimentoRemoto: false },
     solicitacoes: { papeis: [], admin: false, telefone: '' },
     simulador: { perfil: '', regiao: '', bases: [], editaAberturas: false },
     outbound: { perfil: '', transportadorNome: '' },
@@ -438,6 +441,7 @@
     if (sistema === 'agendamento') {
       listaClientes.definirItens((opcoes.clientes || []).map(c => ({
         id: c.id, nome: c.nome || c.id, detalhe: [c.id, c.cidade, c.ativo ? '' : 'inativo'].filter(Boolean).join(' · '), inativo: !c.ativo })));
+      preencherBasesAgendamento($('ag-base').value);
     }
     if (sistema === 'simulador') {
       listaTerminais.definirItens((opcoes.terminais || []).map(t => ({ id: t.empDep, nome: t.nome, detalhe: [t.empDep, t.cidade].filter(Boolean).join(' · ') })));
@@ -451,6 +455,15 @@
     select.replaceChildren(el('option', { value: '', text: 'Escolha a transportadora…' }),
       ...nomes.map(n => el('option', { value: n, text: n })));
     if (atual && !nomes.includes(atual)) select.append(el('option', { value: atual, text: `${atual} (não cadastrada)` }));
+    select.value = atual || '';
+  }
+  // Bases do agendamento, para o totem (vazio = a equipe escolhe no próprio aparelho)
+  function preencherBasesAgendamento(atual) {
+    const select = $('ag-base');
+    const bases = E.opcoes.agendamento?.bases || [];
+    select.replaceChildren(el('option', { value: '', text: 'Escolher no próprio totem' }),
+      ...bases.map(b => el('option', { value: b.id, text: b.ativo ? b.nome : `${b.nome} (inativa)` })));
+    if (atual && !bases.some(b => b.id === atual)) select.append(el('option', { value: atual, text: `${atual} (não cadastrada)` }));
     select.value = atual || '';
   }
   function preencherTransportadores(atual) {
@@ -559,8 +572,10 @@
       });
     } else if (sistema === 'agendamento') {
       const tipo = $('ag-tipo').value;
-      mostrarSe('externo', tipo !== 'interno');
+      mostrarSe('externo', tipo === 'cliente' || tipo === 'transportadora');
       mostrarSe('interno', tipo === 'interno');
+      mostrarSe('quiosque', tipo === 'quiosque');
+      mostrarSe('pessoa', tipo !== 'quiosque');
       $('ag-clientes-rotulo').textContent = tipo === 'transportadora' ? 'Clientes atendidos por esta transportadora' : 'Clientes (filiais) desta pessoa';
     } else if (sistema === 'simulador') {
       const perfil = $('sim-perfil').value;
@@ -582,15 +597,14 @@
       bloco.querySelectorAll('input[name="inb-abas-modo"]').forEach(r => { r.checked = r.value === (p.abas ? 'personalizado' : 'todas'); });
       preencherAbasInbound(p.abas);
     } else if (sistema === 'agendamento') {
-      $('ag-tipo').value = ['interno', 'cliente', 'transportadora'].includes(p.tipo) ? p.tipo : 'interno';
+      $('ag-tipo').value = ['interno', 'cliente', 'transportadora', 'quiosque'].includes(p.tipo) ? p.tipo : 'interno';
       listaClientes.definir(p.clientes);
       $('ag-admin').checked = p.admin;
-      // Quiosque: o central não mexe. Login usado pelo robô: segue Interno e com acesso (o servidor também recusa)
-      const gerenciado = perfil?.gerenciadoNoSistema === true;
+      preencherBasesAgendamento(p.baseId);
+      $('ag-remoto').checked = p.autoatendimentoRemoto === true;
+      // Login usado pelo robô: segue Interno e com acesso (o servidor também recusa)
       const robo = perfil?.robo === true;
-      $('ag-gerenciado').hidden = !gerenciado;
       $('ag-robo').hidden = !robo;
-      bloco.querySelectorAll('input, select').forEach(campo => { campo.disabled = gerenciado; });
       if (robo) { $('ag-tipo').disabled = true; bloco.querySelector('.acesso').disabled = true; }
     } else if (sistema === 'solicitacoes') {
       $('sol-papeis').querySelectorAll('input').forEach(c => { c.checked = p.papeis.includes(c.value); });
@@ -617,7 +631,11 @@
       }
       return perfil;
     }
-    if (sistema === 'agendamento') return { tipo: $('ag-tipo').value, clientes: listaClientes.valores(), admin: $('ag-admin').checked };
+    if (sistema === 'agendamento') {
+      const tipo = $('ag-tipo').value;
+      if (tipo === 'quiosque') return { tipo, baseId: $('ag-base').value };
+      return { tipo, clientes: listaClientes.valores(), admin: $('ag-admin').checked, autoatendimentoRemoto: $('ag-remoto').checked };
+    }
     if (sistema === 'solicitacoes') {
       return { papeis: [...$('sol-papeis').querySelectorAll('input:checked')].map(c => c.value),
         admin: $('sol-admin').checked, telefone: $('sol-telefone').value };
