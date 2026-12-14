@@ -573,9 +573,10 @@
     // Sem o Backoffice: a Logística ajustou o MIS e enviou ao portal (logistica.misEm).
     concluido:          { label: "Concluído",               tone: "ok",   final: true },
     cancelado:          { label: "Cancelado pelo solicitante", tone: "wait", final: true },
-    // D0 aberto sem SLA que ficou em qualquer etapa aberta até o fim do dia do faturamento. Quem encerra, na virada
-    // do dia, é o robô dos avisos (nexta_bots/bots/whatsapp/bot_alerta_adicionais.py), só com a chave ligada em
-    // Configurações (config/encerramentoSemSla). encerramentoAuto = { em, deStatus: etapa em que o chamado parou }
+    // Chamado, com ou sem SLA, que ficou em qualquer etapa aberta até o fim do dia do faturamento. Quem encerra, na
+    // virada do dia, é o robô dos avisos (nexta_bots/bots/whatsapp/bot_alerta_adicionais.py), só com a chave ligada em
+    // Configurações (config/encerramentoSemSla: o nome é de quando só o sem SLA era encerrado, até 14/12/2026).
+    // encerramentoAuto = { em, deStatus: etapa em que o chamado parou }
     expirado:           { label: "Encerrado sem atendimento", tone: "wait", final: true },
   };
   // Etapas em que quem abriu ainda pode cancelar (depois de concluído, não dá mais)
@@ -630,11 +631,16 @@
   // Fila do Backoffice aparece com a etapa ligada ou enquanto houver chamado nela (desligar a etapa não tira da fila
   // quem já tinha o MIS ajustado: o Backoffice termina esses)
   const temBackoffice = () => fluxoBackoffice() || S.chamados.some(c => c.status === "fila_backoffice");
-  // Encerramento automático do sem SLA ligado? Só muda os textos daqui; quem encerra é o robô (ver STATUS.expirado)
-  const encerraSemSla = () => S.config.encerramentoSemSla?.ativo === true;
+  // Encerramento automático dos não atendidos ligado? Só muda os textos daqui; quem encerra é o robô (ver STATUS.expirado).
+  // A chave ainda se chama encerramentoSemSla: até 14/12/2026 só o sem SLA era encerrado; desde então, todos.
+  const encerraAuto = () => S.config.encerramentoSemSla?.ativo === true;
   const TXT_ENCERRA = "se não for atendido até o fim do dia do faturamento, é encerrado automaticamente";
-  // Sem SLA de dias anteriores ainda em aberto: o robô encerra na próxima varredura (virada do dia ou logo após ligar a chave)
-  const semSlaVencido = c => c.semSla === true && CANCELAVEL.includes(c.status) && (c.dataEntrega || "") < hojeStr();
+  // Chamado (com ou sem SLA) de dia de faturamento anterior ainda em aberto: o robô encerra na próxima varredura
+  // (virada do dia ou logo após ligar a chave)
+  const diaVencido = c => CANCELAVEL.includes(c.status) && (c.dataEntrega || "") < hojeStr();
+  // "Aberto sem SLA (D0 após 10h) e não atendido…" / "Não atendido…": motivo do encerramento automático
+  const txtNaoAtendido = c => (c.semSla ? `Aberto sem SLA (D0 após ${fmtHora(REGRAS.limiteD0)}) e não atendido` : "Não atendido")
+    + ` até o fim do dia do faturamento (${fmtData(c.dataEntrega)}).`;
 
   // ---------- Utilidades ----------
   function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -1185,10 +1191,11 @@
     // Regras
     const r = $("regras"); r.replaceChildren(
       el("span", {}, el("b", { text: "Com SLA: " }), `D+1 após o horário de corte · D0 até ${fmtHora(REGRAS.limiteD0)}`),
-      el("span", {}, el("b", { text: "Sem SLA: " }), `D0 aberto a partir de ${fmtHora(REGRAS.limiteD0)} (sem garantia de atendimento${encerraSemSla() ? `; ${TXT_ENCERRA}` : ""})`),
+      el("span", {}, el("b", { text: "Sem SLA: " }), `D0 aberto a partir de ${fmtHora(REGRAS.limiteD0)} (sem garantia de atendimento)`),
       el("span", {}, el("b", { text: "Retorno Demanda: " }), `até ${fmtHora(REGRAS.slaDemanda)} do dia do faturamento`),
       el("span", {}, el("b", { text: "Retorno Logística: " }), `até ${fmtHora(REGRAS.slaLogistica)} do dia do faturamento`),
       fluxoBackoffice() ? el("span", {}, el("b", { text: "Retorno Backoffice: " }), `até ${fmtHora(REGRAS.slaBackoffice)} do dia do faturamento`) : null,
+      encerraAuto() ? el("span", {}, el("b", { text: "Não atendido: " }), `encerrado automaticamente na virada do dia do faturamento (com ou sem SLA)`) : null,
     );
 
     // Só redesenha o detalhe aberto se o chamado mudou (não apaga o que a pessoa está digitando)
@@ -1226,17 +1233,17 @@
       (pr => pr ? el("span", { class: "pill t-" + pr.tone, style: "margin-left:8px", title: "Prioridade dada pela Demanda", text: `Prioridade ${pr.label.toLowerCase()}` }) : null)(prioridadeDe(c))));
     if (c.status === "expirado") body.append(el("div", { class: "hint t-warn", role: "note" },
       el("b", { text: `Encerrado automaticamente em ${fmtDataHora(c.encerramentoAuto?.em)}: ` }),
-      `D0 aberto após ${fmtHora(REGRAS.limiteD0)} (sem SLA) e não atendido até o fim do dia do faturamento.`,
+      txtNaoAtendido(c),
       c.logistica?.misEm ? ` A Logística já tinha ajustado o MIS e enviado ao portal em ${fmtDataHora(c.logistica.misEm)}: o portal não estorna, confira o MIS.` : ""));
     else if (c.semSla) body.append(el("div", { class: "hint t-warn", role: "note",
       text: `D0 aberto após ${fmtHora(REGRAS.limiteD0)}: sem garantia de atendimento. Não tem SLA e as áreas não têm obrigação de atender.`
-        + (encerraSemSla() && !STATUS[c.status]?.final ? ` Se não for atendido até o fim do dia do faturamento, é encerrado automaticamente.` : "") }));
+        + (encerraAuto() && !STATUS[c.status]?.final ? ` Se não for atendido até o fim do dia do faturamento, é encerrado automaticamente.` : "") }));
 
     // Etapas
     const etapa = (nome, estado, txt) => el("div", { class: "step " + estado }, el("b", { text: nome }), txt);
     const d = c.demanda, l = c.logistica, b = c.backoffice;
     const ateOuSemSla = iso => c.semSla ? "Sem SLA" : `Até ${fmtDataHora(iso)}`;
-    // No cancelamento (ou no encerramento automático do sem SLA), a etapa que estava em aberto aparece como
+    // No cancelamento (ou no encerramento automático), a etapa que estava em aberto aparece como
     // "Cancelado" ("Sem atendimento"); as seguintes ficam "—"
     const parou = c.status === "cancelado" || c.status === "expirado";
     const rotParou = c.status === "cancelado" ? "Cancelado" : "Sem atendimento";
@@ -1370,7 +1377,7 @@
   //   Time Backoffice → MIS ajustado pela Logística (entrou na fila do Backoffice; só com a etapa ativa)
   //   Quem abriu      → aprovado pela Logística, concluído (pelo Backoffice ou pela Logística) ou recusado por Demanda/Logística/Backoffice
   //   Cancelamento    → avisa o time que estava com o chamado
-  //   Encerrado sem atendimento (sem SLA, pelo robô) → quem abriu, o time que estava com o chamado e, se o MIS já
+  //   Encerrado sem atendimento (pelo robô) → quem abriu, o time que estava com o chamado e, se o MIS já
   //                     tinha sido ajustado, também a Logística (o portal não estorna)
   // Ninguém é avisado da própria ação (ex.: solicitante que cancela o próprio chamado).
   const NOTIF = { chave: "", vistos: null, lista: [], primeira: true };
@@ -1422,7 +1429,7 @@
       const de = c.encerramentoAuto?.deStatus || antes, mis = !!c.logistica?.misEm;
       const time = { fila_demanda: "demanda", fila_logistica: "logistica", aprovado: "logistica", fila_backoffice: "backoffice" }[de];
       if ((time && ps.includes(time)) || (mis && ps.includes("logistica")))
-        out.push({ titulo: `Chamado ${c.codigo} encerrado sem atendimento`, txt: `${c.criadoPorNome || "—"} · ${resumoClientes(c)} · ${c.base}. Sem SLA e não atendido até o fim do dia do faturamento.`
+        out.push({ titulo: `Chamado ${c.codigo} encerrado sem atendimento`, txt: `${c.criadoPorNome || "—"} · ${resumoClientes(c)} · ${c.base}. ${txtNaoAtendido(c)}`
           + (mis ? " O MIS já tinha sido ajustado: confira, o portal não estorna." : "") });
     }
     if (c.criadoPor === me) {
@@ -1448,7 +1455,7 @@
       if (c.status === "recusado_backoffice" && c.backoffice?.por !== me)
         out.push({ titulo: `Seu chamado ${c.codigo} foi recusado pelo Backoffice`, txt: c.backoffice?.motivo || "" });
       if (c.status === "expirado")
-        out.push({ titulo: `Seu chamado ${c.codigo} foi encerrado sem atendimento`, txt: `Aberto sem SLA (D0 após ${fmtHora(REGRAS.limiteD0)}) e não atendido até o fim do dia do faturamento.` });
+        out.push({ titulo: `Seu chamado ${c.codigo} foi encerrado sem atendimento`, txt: txtNaoAtendido(c) });
     }
     return out.map(a => ({ ...a, id: c.id, status: c.status, em: c.atualizadoEm || new Date().toISOString(), lida: false }));
   }
@@ -2147,18 +2154,20 @@
       if (dd === 0 && passouDe(new Date(), REGRAS.limiteD0)) {
         aviso.className = "hint t-crit";
         aviso.textContent = `Faturamento hoje (D0) após ${fmtHora(REGRAS.limiteD0)}: o chamado será aberto e seguirá o fluxo, mas SEM GARANTIA DE ATENDIMENTO — não tem SLA e as áreas não têm obrigação de atender.`
-          + (encerraSemSla() ? ` Se não for atendido até o fim do dia, é encerrado automaticamente.` : "");
+          + (encerraAuto() ? ` Se não for atendido até o fim do dia, é encerrado automaticamente.` : "");
       } else if (dd === 0) {
         aviso.className = "hint t-warn";
         aviso.textContent = `Faturamento hoje (D0). Retorno da Demanda até ${fmtHora(REGRAS.slaDemanda)}`
-          + (fluxoBackoffice() ? `, da Logística até ${fmtHora(REGRAS.slaLogistica)} e do Backoffice até ${fmtHora(REGRAS.slaBackoffice)}.` : ` e da Logística até ${fmtHora(REGRAS.slaLogistica)}.`);
+          + (fluxoBackoffice() ? `, da Logística até ${fmtHora(REGRAS.slaLogistica)} e do Backoffice até ${fmtHora(REGRAS.slaBackoffice)}.` : ` e da Logística até ${fmtHora(REGRAS.slaLogistica)}.`)
+          + (encerraAuto() ? ` Se não for atendido até o fim do dia, é encerrado automaticamente.` : "");
       } else if (dd > 0) {
         const p = prazos(v);
         const portalAberto = dd === 1 && !passouDe(new Date(), REGRAS.portalD1);
         aviso.className = "hint " + (portalAberto ? "t-warn" : "t-info");
         aviso.textContent = (portalAberto ? `Ingresso de pedido D+1 ainda liberado no portal revendedor até as ${fmtHora(REGRAS.portalD1)}. ` : "")
           + `Faturamento ${dd === 1 ? "amanhã" : diaSemana(v)} (D+${dd}). Retorno da Demanda até ${fmtDataHora(p.prazoDemanda)}`
-          + (fluxoBackoffice() ? `, da Logística até ${fmtDataHora(p.prazoLogistica)} e do Backoffice até ${fmtDataHora(p.prazoBackoffice)}.` : ` e da Logística até ${fmtDataHora(p.prazoLogistica)}.`);
+          + (fluxoBackoffice() ? `, da Logística até ${fmtDataHora(p.prazoLogistica)} e do Backoffice até ${fmtDataHora(p.prazoBackoffice)}.` : ` e da Logística até ${fmtDataHora(p.prazoLogistica)}.`)
+          + (encerraAuto() ? ` Se não for atendido até o fim do dia do faturamento, é encerrado automaticamente.` : "");
       }
     }
     data.addEventListener("input", atualizarAviso);
@@ -2261,7 +2270,7 @@
         // "Chamado aberto…" no início: ultimoAtendente() não conta a abertura como resposta da Demanda
         evento(c, solic ? `Chamado aberto em nome de ${solic.nome}` : "Chamado aberto", v.motivo);
         if (semSla) evento(c, "Aberto sem SLA", `D0 aberto após ${fmtHora(REGRAS.limiteD0)}: sem garantia de atendimento, sem SLA e sem obrigação das áreas atenderem`
-          + (encerraSemSla() ? `; ${TXT_ENCERRA}` : ""));
+          + (encerraAuto() ? `; ${TXT_ENCERRA}` : ""));
         await store.salvar(c);
         toast((semSla ? "Chamado aberto sem SLA (D0 após o limite)" : "Chamado aberto") + (solic ? ` em nome de ${solic.nome}` : "") + " e enviado ao Time Demanda.");
         S.abertoId = id; S.abertoVer = null;
@@ -2330,12 +2339,14 @@
   }
 
   // config/encerramentoSemSla = { ativo, em, por, porNome }. Quem encerra é o robô dos avisos de WhatsApp
-  // (bot_alerta_adicionais.py): na virada do dia (e logo depois de ligar a chave) ele fecha os sem SLA de dias
-  // anteriores que ainda estão em qualquer etapa aberta. Desligada, nenhum chamado é encerrado.
+  // (bot_alerta_adicionais.py): na virada do dia (e logo depois de ligar a chave) ele fecha os chamados, com ou sem SLA,
+  // de dias de faturamento anteriores que ainda estão em qualquer etapa aberta. Desligada, nenhum chamado é encerrado.
+  // O nome da chave é de quando só o sem SLA era encerrado (até 14/12/2026).
   function configEncerramento() {
-    const cfg = S.config.encerramentoSemSla || {}, ativo = encerraSemSla();
-    const nVencidos = S.chamados.filter(semSlaVencido).length;
-    const nHoje = S.chamados.filter(c => c.semSla === true && CANCELAVEL.includes(c.status) && c.dataEntrega === hojeStr()).length;
+    const cfg = S.config.encerramentoSemSla || {}, ativo = encerraAuto();
+    const vencidos = S.chamados.filter(diaVencido), nVencidos = vencidos.length;
+    const nVencSemSla = vencidos.filter(c => c.semSla === true).length;
+    const nHoje = S.chamados.filter(c => CANCELAVEL.includes(c.status) && c.dataEntrega === hojeStr()).length;
     const chk = el("input", { type: "checkbox", id: "cfg-exp" });
     chk.checked = ativo;
     const err = el("div", { class: "err", role: "alert" });
@@ -2345,27 +2356,28 @@
       err.textContent = "";
       const novo = chk.checked;
       const efeito = novo
-        ? " A partir de agora, na virada do dia, o robô encerra os chamados sem SLA que ainda estiverem em qualquer etapa aberta (também os que aguardam o ajuste no MIS ou o Backoffice), e quem abriu recebe o aviso no WhatsApp."
+        ? " A partir de agora, na virada do dia, o robô encerra os chamados (com ou sem SLA) que ainda estiverem em qualquer etapa aberta (também os que aguardam o ajuste no MIS ou o Backoffice), e quem abriu recebe o aviso no WhatsApp."
           + (nVencidos ? ` ${nVencidos === 1 ? "O chamado de dia anterior que ainda está aberto é encerrado" : `Os ${nVencidos} chamados de dias anteriores que ainda estão abertos são encerrados`} em poucos minutos.` : "")
-        : " Nenhum chamado sem SLA é encerrado automaticamente; os já encerrados continuam como estão.";
-      if (!await confirmar(`${novo ? "Ativar" : "Desativar"} o encerramento automático dos chamados sem SLA?${efeito}`, { ok: novo ? "Ativar" : "Desativar", cancelar: "Voltar" })) return;
+        : " Nenhum chamado é encerrado automaticamente; os já encerrados continuam como estão.";
+      if (!await confirmar(`${novo ? "Ativar" : "Desativar"} o encerramento automático dos chamados não atendidos?${efeito}`, { ok: novo ? "Ativar" : "Desativar", cancelar: "Voltar" })) return;
       btn.disabled = true;
       try {
         await set(ref(db, "config/encerramentoSemSla"), { ativo: novo, em: new Date().toISOString(), por: S.meuId, porNome: S.me.nome });
-        toast(novo ? "Encerramento automático do sem SLA ativado" : "Encerramento automático do sem SLA desativado");
+        toast(novo ? "Encerramento automático dos não atendidos ativado" : "Encerramento automático dos não atendidos desativado");
         abrirConfig();
       } catch (e) { console.error(e); err.textContent = msgErro(e); btn.disabled = false; }
     });
     return el("div", { class: "action" },
-      el("p", { class: "section-t", text: "Encerramento automático do sem SLA", style: "margin:0" }),
+      el("p", { class: "section-t", text: "Encerramento automático dos não atendidos", style: "margin:0" }),
       el("div", {}, el("span", { class: "pill " + (ativo ? "t-ok" : "t-wait"), text: ativo ? "Ativo" : "Desativado" }),
         cfg.em ? el("span", { class: "sub", style: "margin-left:8px", text: `Alterado por ${cfg.porNome || "—"} em ${fmtDataHora(cfg.em)}` }) : null),
-      el("p", { style: "margin:0", text: `D0 aberto após ${fmtHora(REGRAS.limiteD0)} fica sem SLA. Com a chave ativa, ${TXT_ENCERRA}: `
+      el("p", { style: "margin:0", text: `Com a chave ativa, todo chamado, com ou sem SLA, que não for atendido até o fim do dia do faturamento `
         + `vai para "${STATUS.expirado.label}" na virada do dia, esteja em qualquer etapa (Demanda, Logística, ajuste no MIS ou Backoffice). `
-        + `Se o MIS já tinha sido ajustado, a Logística é avisada para conferir: o portal não estorna.` }),
-      el("label", { class: "check", for: "cfg-exp" }, chk, "Ativar o encerramento automático dos chamados sem SLA"),
+        + `Ex.: um D0 de sábado ainda na fila na segunda-feira. Se o MIS já tinha sido ajustado, a Logística é avisada para conferir: o portal não estorna.` }),
+      el("label", { class: "check", for: "cfg-exp" }, chk, "Ativar o encerramento automático dos chamados não atendidos"),
       el("p", { class: "sub", style: "margin:0", text: `Quem encerra é o robô dos avisos de WhatsApp (bot_alerta_adicionais), que precisa estar rodando. `
-        + `Agora: ${nHoje} sem SLA de hoje em aberto · ${nVencidos} de dias anteriores ainda em aberto${ativo && nVencidos ? " (o robô encerra na próxima varredura)" : ""}.` }),
+        + `Agora: ${nHoje} de hoje em aberto · ${nVencidos} de dias anteriores ainda em aberto`
+        + (nVencidos ? ` (${nVencSemSla} sem SLA)` : "") + `${ativo && nVencidos ? "; o robô encerra na próxima varredura" : ""}.` }),
       err, el("div", { class: "row" }, btn));
   }
 
@@ -2377,7 +2389,7 @@
   // Backoffice, o que a Logística aprovou e já ajustou no MIS.
   // Com a etapa do Backoffice desligada (fluxo antigo): Aprovado = aprovado pela Logística, com ou sem ajuste no MIS,
   // e a coluna Pendente Backoffice some (a não ser que ainda haja chamado na fila do Backoffice).
-  // Reprovado = recusas + encerrados sem atendimento (sem SLA) + cortes parciais (Demanda, Logística e clientes que o
+  // Reprovado = recusas + encerrados sem atendimento (com ou sem SLA) + cortes parciais (Demanda, Logística e clientes que o
   // Backoffice não inseriu).
   // Pendentes trazem a quebra no prazo / atrasado / sem SLA (chaves <col>_ok, <col>_atr, <col>_sla).
   const COLS_RESUMO = [
