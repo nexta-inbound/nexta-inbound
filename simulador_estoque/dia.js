@@ -227,7 +227,7 @@
     const itens = calcular();
     const colunas = colunasDe(itens);
     renderRanking(itens, colunas, matriz(itens));
-    renderConsolidado(itens, colunas);
+    renderConsolidado(itens, COLUNAS_CONS.filter(([p]) => itens.some(it => it.produto === p)));
   }
 
   // Visao consolidada por cidade (pedido da usuaria, 2026-12-14, no lugar dos filtros + politica que
@@ -235,8 +235,13 @@
   // produto o estoque de hoje (abertura inteira, com lastro) e a % de ocupacao do tanque, com o transito
   // embaixo. Linha "Total geral" no topo; cidades agrupadas por regional como nos Alertas.
   const campoConsAlertas = $('cons-alertas'), tabelaCons = $('cons-tabela');
-  const faixaOcupacao = p => (p <= 0.2 ? 'cons-baixa' : p <= 0.5 ? 'cons-media' : p <= 0.9 ? 'cons-boa' : 'cons-alta');
-  const ehAlerta = p => p != null && (p <= 0.2 || p > 0.9);
+  // Faixas (usuaria, 2026-12-14): ate' 20% vermelho, 20-70% amarelo, 70-100% verde, acima do tanque roxo piscando com ⚠.
+  const faixaOcupacao = p => (p <= 0.2 ? 'cons-baixa' : p < 0.7 ? 'cons-media' : p <= 1 ? 'cons-boa' : 'cons-acima');
+  const ehAlerta = p => p != null && (p <= 0.2 || p > 1);
+  // So' os produtos principais (usuaria, 2026-12-14): sem Gasolina Premium e sem Diesel S10 B / S500 B.
+  const COLUNAS_CONS = COLUNAS.filter(([p]) => p !== 'Gasolina Premium');
+  // Cidades abertas no '+' (deposito · empresa por linha); some ao recarregar a pagina.
+  const consAbertas = new Set();
   function renderConsolidado(itens, colunas) {
     const capacidade = it => it.registro.capacidadeFisica ?? it.registro.policy?.capacity ?? 0;
     const soma = lista => lista.reduce((t, it) => ({estoque: t.estoque + Math.max(it.aberturaHoje, 0), tanque: t.tanque + capacidade(it), transito: t.transito + (it.transitoFuturo || 0)}),
@@ -250,6 +255,7 @@
     }
     const celula = new Map([...porCidade].map(([k, lista]) => [k, soma(lista)]));
     const soAlertas = campoConsAlertas.checked;
+    itens = itens.filter(it => colunas.some(([p]) => p === it.produto));
     const cidades = [...new Set(itens.map(it => it.cidade))].sort((a, b) => a.localeCompare(b, 'pt-BR'))
       .filter(cid => !soAlertas || colunas.some(([p]) => celula.has(`${cid}|${p}`) && ehAlerta(ocupacao(celula.get(`${cid}|${p}`)))));
     const pares = (c, destaque) => {
@@ -258,12 +264,30 @@
       const est = `<td class="cons-estoque${apagado ? ' cons-apagado' : ''}">${fmt(c.estoque)}${c.transito ? `<small title="Em trânsito (FOB em andamento ou finalizada, de hoje em diante)">🚚 ${fmt(c.transito)}</small>` : ''}</td>`;
       if (p == null) return est + `<td class="cons-ocup cons-sem${apagado ? ' cons-apagado' : ''}" title="Sem capacidade estabelecida"><span>—</span></td>`;
       const pct = Math.round(p * 100), faixa = faixaOcupacao(p);
-      return est + `<td class="cons-ocup${apagado ? ' cons-apagado' : ''}" title="${esc(`${fmt(c.estoque)} m³ de ${fmt(c.tanque)} m³ de tanque`)}"><span class="cons-pct ${faixa}">${pct}%</span><span class="cons-trilho"><span class="cons-barra ${faixa}" style="width:${Math.min(100, Math.max(2, pct))}%"></span></span></td>`;
+      return est + `<td class="cons-ocup${apagado ? ' cons-apagado' : ''}" title="${esc(`${fmt(c.estoque)} m³ de ${fmt(c.tanque)} m³ de tanque`)}"><span class="cons-pct ${faixa}">${faixa === 'cons-acima' ? '<span class="cons-aviso" title="Acima da capacidade do tanque">⚠</span>' : ''}${pct}%</span><span class="cons-trilho"><span class="cons-barra ${faixa}" style="width:${Math.min(100, Math.max(2, pct))}%"></span></span></td>`;
     };
-    if (!cidades.length) { tabelaCons.innerHTML = `<tbody><tr><td class="cons-vazio">${soAlertas ? 'Nenhuma cidade com ocupação até 20% ou acima de 90%.' : 'Sem dados para montar a visão.'}</td></tr></tbody>`; return; }
+    if (!cidades.length) { tabelaCons.innerHTML = `<tbody><tr><td class="cons-vazio">${soAlertas ? 'Nenhuma cidade com ocupação até 20% ou acima da capacidade.' : 'Sem dados para montar a visão.'}</td></tr></tbody>`; return; }
     const totalProduto = p => soma(itens.filter(it => it.produto === p));
     const regiaoDaCidade = new Map(itens.map(it => [it.cidade, cloud.regionOf(it.registro.base) || 'OUTRAS']));
-    const linhaCidade = cid => `<tr><th><button type="button" class="cons-cidade${cid === cidadeRanking ? ' selecionada' : ''}" data-cons-cidade="${esc(cid)}">${esc(cid)}</button></th>${colunas.map(([p]) => pares(celula.get(`${cid}|${p}`))).join('')}</tr>`;
+    // '+' na cidade abre uma linha por deposito · empresa (pedido da usuaria, 2026-12-14).
+    const linhasDeposito = cid => {
+      const porDep = new Map();
+      for (const it of itens) {
+        if (it.cidade !== cid) continue;
+        const k = `${depositoDe(it.registro)} · ${empresaDe(it.registro)}`;
+        if (!porDep.has(k)) porDep.set(k, []);
+        porDep.get(k).push(it);
+      }
+      return [...porDep.keys()].sort((a, b) => a.localeCompare(b, 'pt-BR')).map(k => `<tr class="cons-deposito"><th>${esc(k)}</th>${colunas.map(([p]) => {
+        const doProduto = porDep.get(k).filter(it => it.produto === p);
+        return pares(doProduto.length ? soma(doProduto) : null);
+      }).join('')}</tr>`).join('');
+    };
+    const linhaCidade = cid => {
+      const aberta = consAbertas.has(cid);
+      return `<tr><th><button type="button" class="cons-mais" data-cons-abrir="${esc(cid)}" aria-expanded="${aberta}" title="${aberta ? 'Fechar' : 'Abrir por depósito e empresa'}">${aberta ? '−' : '+'}</button><button type="button" class="cons-cidade${cid === cidadeRanking ? ' selecionada' : ''}" data-cons-cidade="${esc(cid)}">${esc(cid)}</button></th>${colunas.map(([p]) => pares(celula.get(`${cid}|${p}`))).join('')}</tr>`
+        + (aberta ? linhasDeposito(cid) : '');
+    };
     tabelaCons.innerHTML = `<thead><tr><th rowspan="2">Cidade</th>${colunas.map(([, rotulo]) => `<th colspan="2" class="cons-produto">${esc(rotulo)}</th>`).join('')}</tr>
       <tr>${colunas.map(() => '<th>Estoque</th><th>% ocupação</th>').join('')}</tr></thead>
       <tbody><tr class="cons-total"><th>Total geral</th>${colunas.map(([p]) => pares(totalProduto(p), true)).join('')}</tr>`
@@ -275,6 +299,8 @@
   }
   campoConsAlertas.onchange = renderCenario;
   tabelaCons.addEventListener('click', event => {
+    const mais = event.target.closest('[data-cons-abrir]');
+    if (mais) { const cid = mais.dataset.consAbrir; consAbertas.has(cid) ? consAbertas.delete(cid) : consAbertas.add(cid); renderCenario(); return; }
     const b = event.target.closest('[data-cons-cidade]'); if (!b) return;
     cidadeRanking = cidadeRanking === b.dataset.consCidade ? null : b.dataset.consCidade;
     renderCenario();
