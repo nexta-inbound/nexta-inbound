@@ -1457,6 +1457,8 @@
         <input type="file" id="herrlog-cruzar-input" accept=".xlsx,.xls" style="display:none;" onchange="cruzarHerrlogComPedidos(this)"/>
         <button class="btn btn-sm" onclick="abrirOtif()" title="OTIF: entregas do Histórico × chegadas reais da Herrlog × tabela de prazos por posto">📈 OTIF</button>
         <button class="btn btn-sm" onclick="document.getElementById('herrlog-cruzar-input').click()" title="Escolha o export da Herrlog (tempos reais por viagem): devolve o mesmo arquivo com nº do pedido (Ordem SAP), produto e volume de cada parada">🔗 Cruzar Herrlog</button>
+        <!-- Envio em massa para a Herrlog — TESTE (14/12/2026): só aparece no localhost (ver HERRLOG_OUT_SO_LOCAL) -->
+        <button id="btn-herrlog-massa" class="btn btn-sm" onclick="enviarHerrlogFiltro()" title="TESTE: subir para a Herrlog (API, código TESTE-…) as viagens de todas as roteirizações do filtro de Entrega — você marca e desmarca o que vai" style="display:none;background:rgba(245,158,11,0.12);color:#92400E;border:1px solid rgba(245,158,11,0.45);">🚚 Herrlog (TESTE)</button>
         <button class="btn btn-sm" onclick="carregarListaHistorico()">Atualizar lista</button>
         <button class="btn btn-green btn-sm" onclick="selecionarPastaHistorico()">Selecionar pasta</button>
       </div>
@@ -1882,7 +1884,7 @@
 </div>
 <div class="toast" id="toast">✓ <span id="toast-msg"></span></div>
 <!-- Rodape com credito/frase retirado a pedido da usuaria (2026-11-19). -->
-<script defer src="assets/nexta-frota-roteirizador.js?v=e3076477"></script>
+<script defer src="assets/nexta-frota-roteirizador.js?v=50531aed"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 <script defer src="assets/nexta-frota-dashboard.js?v=d972a6ad"></script>

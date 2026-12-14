@@ -9459,12 +9459,10 @@ function utilEstilo(pct) {
 // `salvarHistorico=false` pula o salvamento automático no histórico — usado
 // pela reexportação a partir de um snapshot já salvo, que é só uma cópia do
 // arquivo pra baixar de novo, não deve criar/alterar nenhuma entrada.
-async function exportarHrrlog(dados = null, { salvarHistorico = true } = {}) {
-  const resultadoUso  = dados ? dados.resultado  : ultimoResultado;
-  const veiculosUso   = dados ? dados.veiculos   : veiculos;
-  const terminaisUso  = dados ? dados.terminais  : terminaisCad;
-  if (!resultadoUso || !veiculosUso?.length) { alert('Execute a otimização primeiro.'); return; }
-  if (typeof XLSX === 'undefined') { alert('SheetJS não carregado.'); return; }
+// Linhas das abas Viagens / Eventos de Viagem do arquivo da Herrlog. Separada de
+// exportarHrrlog (14/12/2026) para o envio automático (enviarHerrlogTeste) usar
+// exatamente a mesma conta do arquivo que hoje se sobe na mão.
+function _montarLinhasHerrlog(resultadoUso, veiculosUso, terminaisUso) {
   const rowsViagens = [];
   const rowsEventos = [];
   // Conferência final: data de cada descarga na planilha × Data Entrega
@@ -9642,6 +9640,15 @@ async function exportarHrrlog(dados = null, { salvarHistorico = true } = {}) {
       });
     });
   });
+  return { rowsViagens, rowsEventos, divergenciasData };
+}
+async function exportarHrrlog(dados = null, { salvarHistorico = true } = {}) {
+  const resultadoUso  = dados ? dados.resultado  : ultimoResultado;
+  const veiculosUso   = dados ? dados.veiculos   : veiculos;
+  const terminaisUso  = dados ? dados.terminais  : terminaisCad;
+  if (!resultadoUso || !veiculosUso?.length) { alert('Execute a otimização primeiro.'); return; }
+  if (typeof XLSX === 'undefined') { alert('SheetJS não carregado.'); return; }
+  const { rowsViagens, rowsEventos, divergenciasData } = _montarLinhasHerrlog(resultadoUso, veiculosUso, terminaisUso);
   if (divergenciasData.length) {
     const porViagem = new Map();
     divergenciasData.forEach(dv => { if (!porViagem.has(dv.codViagem)) porViagem.set(dv.codViagem, dv); });
@@ -9729,6 +9736,350 @@ async function exportarHerrlogHistorico(filename) {
     alert('Erro ao reexportar Herrlog: ' + e.message);
   }
 }
+// ── Envio automático para a Herrlog — TESTE (Amanda, 14/12/2026) ─────────────
+// Botão "🚚 Herrlog (TESTE)" no topo do Histórico: as viagens das roteirizações salvas
+// do filtro de Entrega sobem para a Herrlog pela API, uma por vez, com o código
+// "TESTE-<nº>" (não há homologação na Herrlog). A lista mostra quantas subiram e o
+// ⋯ Detalhar mostra a situação de cada viagem (subiu / não subiu + motivo).
+// POR ENQUANTO só no localhost: quem fala com a Herrlog é o ajudante
+// testes/outbound/herrlog_envio_local.py (porta 8766), que começa em SIMULAÇÃO
+// (monta o arquivo e não envia nada). No site publicado o botão e as etiquetas
+// não aparecem. Linhas: as mesmas do Exportar Herrlog (_montarLinhasHerrlog).
+const HERRLOG_OUT_LOCAL = 'http://127.0.0.1:8766/herrlog';
+const HERRLOG_OUT_SO_LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+let _herrlogEnvios = null;   // { nºViagem: { situacao, motivo, codigoHerrlog, atualizadoEm, ... } } — null = não lido
+let _herrlogEstado = null;   // { modo: 'simulacao'|'envio', prefixo, operacao } — null = ajudante desligado
+let _herrlogLendo = null;
+let _herrlogFalhouEm = 0;
+let _herrlogViagensModal = [];
+// Botão visível desde a abertura no localhost (o script é "defer": a página já está montada aqui).
+// Sem roteirização, o clique avisa "Execute a otimização primeiro".
+// Um botão só, no topo do Histórico (Amanda, 14/12/2026): sobe as roteirizações SALVAS do filtro de Entrega.
+if (HERRLOG_OUT_SO_LOCAL) {
+  const _btnHrr = document.getElementById('btn-herrlog-massa');
+  if (_btnHrr) _btnHrr.style.display = '';
+}
+let _herrlogGruposModal = [];         // [{ arquivo, rotulo }] — roteirizações na janela de envio
+let _herrlogDesmarcadas = new Set();  // nº das viagens que o analista desmarcou (mantém depois de enviar)
+const HERRLOG_SITUACOES = {
+  enviado:    { icone: '✅', txt: 'Subiu automático',      cor: '#15803D', bg: 'rgba(22,163,74,0.10)',  borda: 'rgba(22,163,74,0.40)' },
+  ja_existia: { icone: '✅', txt: 'Já estava na Herrlog',  cor: '#15803D', bg: 'rgba(22,163,74,0.10)',  borda: 'rgba(22,163,74,0.40)' },
+  recusado:   { icone: '❌', txt: 'Herrlog recusou',       cor: '#B91C1C', bg: 'rgba(220,38,38,0.08)',  borda: 'rgba(220,38,38,0.40)' },
+  pendencia:  { icone: '❌', txt: 'Não subiu (falta dado)', cor: '#B91C1C', bg: 'rgba(220,38,38,0.08)',  borda: 'rgba(220,38,38,0.40)' },
+  incerto:    { icone: '⚠️', txt: 'Conferir na Herrlog',   cor: '#B45309', bg: 'rgba(245,158,11,0.12)', borda: 'rgba(245,158,11,0.45)' },
+  simulado:   { icone: '🧪', txt: 'Simulação (não enviado)', cor: '#4338CA', bg: 'rgba(79,70,229,0.08)', borda: 'rgba(79,70,229,0.35)' },
+  liberado:   { icone: '🔁', txt: 'Liberada p/ reenviar',  cor: '#4B5563', bg: '#F3F4F6',               borda: '#D1D5DB' },
+};
+const _hrrEsc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const _hrrCod = v => String(v?.['Código da Viagem*'] ?? '').trim();
+
+// Lê a situação de todas as viagens no ajudante. Desligado → null (sem etiquetas), e
+// não tenta de novo sozinho por 1 min (a lista do Histórico redesenha várias vezes).
+async function _herrlogLerEnvios(forcar = false) {
+  if (!HERRLOG_OUT_SO_LOCAL) return null;
+  if (_herrlogEnvios && !forcar) return _herrlogEnvios;
+  if (!forcar && Date.now() - _herrlogFalhouEm < 60000) return null;
+  if (_herrlogLendo) return _herrlogLendo;
+  _herrlogLendo = (async () => {
+    try {
+      const r = await fetch(`${HERRLOG_OUT_LOCAL}/envios`);
+      const j = await r.json();
+      if (!r.ok || j.erro) throw new Error(j.erro || `HTTP ${r.status}`);
+      _herrlogEstado = { modo: j.modo, prefixo: j.prefixo, operacao: j.operacao };
+      _herrlogEnvios = j.envios || {};
+      return _herrlogEnvios;
+    } catch (e) {
+      _herrlogEstado = null;
+      _herrlogFalhouEm = Date.now();
+      return _herrlogEnvios; // mantém o último lido, se houver
+    } finally {
+      _herrlogLendo = null;
+    }
+  })();
+  return _herrlogLendo;
+}
+
+// Etiqueta de UMA viagem. semRegistro=true mostra "✋ não subiu automático" para quem nunca passou pelo botão.
+function _herrlogChipHtml(codigo, { semRegistro = true } = {}) {
+  if (!HERRLOG_OUT_SO_LOCAL || !_herrlogEnvios || !codigo) return '';
+  const base = 'class="hrr-chip" style="display:inline-block;font-size:10px;font-weight:700;padding:1px 7px;border-radius:10px;font-family:var(--font);letter-spacing:0;white-space:normal;';
+  const e = _herrlogEnvios[codigo];
+  if (!e) {
+    return semRegistro
+      ? `<span ${base}color:#6B7280;background:#F9FAFB;border:1px solid #E5E7EB;" title="Essa viagem não passou pelo botão 🚚 Enviar Herrlog (TESTE). Se foi para a Herrlog, foi pelo Excel (manual).">✋ Não subiu automático</span>`
+      : '';
+  }
+  const s = HERRLOG_SITUACOES[e.situacao] || { icone: '•', txt: e.situacao, cor: '#4B5563', bg: '#F3F4F6', borda: '#D1D5DB' };
+  const quando = e.atualizadoEm ? new Date(e.atualizadoEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const titulo = [e.codigoHerrlog || codigo, s.txt, e.motivo, quando && `em ${quando}`, e.atualizadoPor && `por ${e.atualizadoPor}`].filter(Boolean).join(' · ');
+  return `<span ${base}color:${s.cor};background:${s.bg};border:1px solid ${s.borda};" title="${_hrrEsc(titulo)}">🚚 ${s.icone} ${s.txt}${e.teste ? ' · TESTE' : ''}${quando ? ` · ${quando}` : ''}</span>`;
+}
+
+// Resumo de um arquivo na lista do Histórico: quantas viagens subiram automático.
+function _herrlogTagArquivoHtml(data) {
+  if (!HERRLOG_OUT_SO_LOCAL || !_herrlogEnvios || !Array.isArray(data?.petIds) || !data.petIds.length) return '';
+  const ids = [...new Set(data.petIds)];
+  const sit = ids.map(id => _herrlogEnvios[id]?.situacao);
+  const ok = sit.filter(s => s === 'enviado' || s === 'ja_existia').length;
+  const ruins = sit.filter(s => s === 'recusado' || s === 'pendencia' || s === 'incerto').length;
+  const simul = sit.filter(s => s === 'simulado').length;
+  if (!ok && !ruins && !simul) return '';
+  const partes = [`${ok}/${ids.length} automático`];
+  if (ruins) partes.push(`${ruins} não subiu`);
+  if (simul) partes.push(`${simul} simulada${simul !== 1 ? 's' : ''}`);
+  const cor = ruins ? 'tag-red' : (ok === ids.length ? 'tag-green' : 'tag-gray');
+  return `<span class="tag ${cor} hrr-chip" title="Viagens enviadas pelo botão 🚚 Enviar Herrlog (TESTE). As demais foram (ou não) pelo Excel manual — abra ⋯ Detalhar para ver viagem a viagem.">🚚 Herrlog TESTE: ${partes.join(' · ')}</span>`;
+}
+
+// Botão "🚚 Herrlog (TESTE)" do topo do Histórico (um lugar só — Amanda, 14/12/2026): junta
+// as viagens de TODAS as roteirizações vigentes do filtro de Entrega numa janela só, agrupadas
+// por roteirização; o analista marca/desmarca e sobe em massa. Usa os dados CONGELADOS de cada
+// arquivo salvo, igual ao 📊 Exportar Herrlog do Histórico (exportarHerrlogHistorico).
+async function enviarHerrlogFiltro() {
+  if (!_histEntriesUltimas?.length) { alert('Selecione a pasta do Histórico primeiro.'); return; }
+  const lerData = id => {
+    const v = document.getElementById(id)?.value;
+    if (!v) return null;
+    const [y, m, d] = v.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  };
+  const de = lerData('hist-filtro-de'), ate = lerData('hist-filtro-ate');
+  if (!de && !ate) {
+    alert('Escolha a data de Entrega no filtro do Histórico (de / até).\n\nO botão sobe as viagens de todas as roteirizações daquela entrega — sem filtro seriam todas as roteirizações da pasta.');
+    return;
+  }
+  const vigentes = _histEntriesUltimas.filter(({ data }) => !data.substituidoPor && _histDataEntregaNoIntervalo(data.datasEntrega, de, ate));
+  if (!vigentes.length) { alert('Nenhuma roteirização vigente com entrega nesse filtro.'); return; }
+  if (!await _histGarantirPermissao()) { alert('Permissão negada. Selecione a pasta novamente.'); return; }
+  const p2 = n => String(n).padStart(2, '0');
+  const grupos = [], falhas = [];
+  for (const { name } of vigentes) {
+    try {
+      const data = await _histLerArquivo(name);
+      const dt = new Date(data.savedAt);
+      grupos.push({
+        arquivo: name,
+        rotulo: `${p2(dt.getDate())}/${p2(dt.getMonth() + 1)} às ${p2(dt.getHours())}:${p2(dt.getMinutes())}${data.salvoPor ? ` · ${data.salvoPor}` : ''}${data.datasEntrega?.length ? ` · entrega ${data.datasEntrega.join(', ')}` : ''}`,
+        resultado: data.resultado || {}, veiculos: data.veiculos || [], terminais: data.terminais || [],
+      });
+    } catch (e) { falhas.push(`${name}: ${e.message}`); }
+  }
+  if (falhas.length) alert('Não consegui ler algumas roteirizações (ficam de fora):\n\n' + falhas.join('\n'));
+  if (!grupos.length) return;
+  await abrirEnvioHerrlog(grupos);
+}
+
+async function abrirEnvioHerrlog(grupos) {
+  const itens = [];
+  grupos.forEach((g, gi) => {
+    const { rowsViagens, rowsEventos, divergenciasData } = _montarLinhasHerrlog(g.resultado, g.veiculos, g.terminais);
+    rowsViagens.forEach(v => {
+      const cod = _hrrCod(v);
+      itens.push({
+        grupo: gi, cod, viagem: v,
+        eventos: rowsEventos.filter(e => String(e['Código da Viagem*']).trim() === cod),
+        divergencias: divergenciasData.filter(d => d.codViagem === cod),
+      });
+    });
+  });
+  if (!itens.length) { alert('Nenhuma viagem para enviar nessas roteirizações.'); return; }
+  await _herrlogLerEnvios(true);
+  if (!_herrlogEstado) {
+    alert('O ajudante da Herrlog não está ligado.\n\nNum terminal, na pasta nexta-dev, rode:\n\n    python testes/outbound/herrlog_envio_local.py\n\nEle começa em SIMULAÇÃO: monta o arquivo de cada viagem e não envia nada para a Herrlog.');
+    return;
+  }
+  // Mesmo nº em 2 viagens (na mesma roteirização ou em roteirizações diferentes do filtro): não sobe nenhuma das duas
+  const qtdPorCodigo = {};
+  itens.forEach(x => { qtdPorCodigo[x.cod] = (qtdPorCodigo[x.cod] || 0) + 1; });
+  itens.forEach(x => { x.repetido = qtdPorCodigo[x.cod] > 1; });
+  _herrlogGruposModal = grupos.map(g => ({ arquivo: g.arquivo, rotulo: g.rotulo }));
+  _herrlogViagensModal = itens;
+  _herrlogDesmarcadas = new Set();
+  document.getElementById('hrr-modal')?.remove();
+  const modal = document.createElement('div');
+  modal.id = 'hrr-modal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:10050;padding:1rem;';
+  modal.onclick = e => { if (e.target === modal) modal.remove(); };
+  modal.innerHTML = '<div id="hrr-card" style="background:#fff;color:#111827;border-radius:14px;padding:18px 20px;width:100%;max-width:900px;max-height:90vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.3);"></div>';
+  document.body.appendChild(modal);
+  _herrlogRenderModal();
+}
+
+function _herrlogRenderModal() {
+  const card = document.getElementById('hrr-card');
+  if (!card) return;
+  const est = _herrlogEstado || {};
+  const prefixo = est.prefixo || 'TESTE-';
+  const faixa = est.modo === 'envio'
+    ? `<div style="padding:9px 12px;border-radius:9px;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;font-size:12.5px;font-weight:600;">⚠️ ENVIO REAL — as viagens marcadas entram na Herrlog de verdade (operação ${_hrrEsc(est.operacao)}), com o código <b>${_hrrEsc(prefixo)}&lt;nº&gt;</b>. Depois de conferir, cancele as viagens TESTE na Herrlog.</div>`
+    : `<div style="padding:9px 12px;border-radius:9px;background:#EEF2FF;color:#3730A3;border:1px solid #C7D2FE;font-size:12.5px;font-weight:600;">🧪 SIMULAÇÃO — nada vai para a Herrlog. O ajudante monta o arquivo de cada viagem (template oficial, código <b>${_hrrEsc(prefixo)}&lt;nº&gt;</b>) e guarda para conferência.</div>`;
+  const bloqueadas = new Set(['enviado', 'ja_existia', 'incerto']);
+  const linhaViagem = x => {
+    const e = _herrlogEnvios?.[x.cod];
+    const travada = x.repetido || (e && bloqueadas.has(e.situacao));
+    const marcada = !travada && !_herrlogDesmarcadas.has(x.cod);
+    const nCarga = x.eventos.filter(ev => ev['Tipo Evento*'] === 'Carregamento').length;
+    const nDesc = x.eventos.filter(ev => ev['Tipo Evento*'] === 'Descarga').length;
+    const avisos = [];
+    if (x.repetido) avisos.push('⚠ nº repetido (em outra viagem desta lista) — dê um nº novo no Histórico (⋯ Detalhar) antes de enviar');
+    if (x.divergencias.length) avisos.push(`📅 descarga em data diferente do pedido (${x.divergencias.map(d => `planilha ${d.dataPlanilha.slice(0, 5)} × pedido ${d.dataPedido.slice(0, 5)}`).join(', ')})`);
+    if (e?.motivo && !['enviado'].includes(e.situacao)) avisos.push(e.motivo);
+    const liberar = e?.situacao === 'incerto'
+      ? ` <button onclick="_herrlogLiberar('${_hrrEsc(x.cod).replace(/'/g, "\\'")}')" style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;border:1px solid #FCD34D;background:#FFFBEB;color:#92400E;cursor:pointer;" title="Use só depois de conferir na Herrlog que ${_hrrEsc(prefixo + x.cod)} NÃO entrou">Conferi: não entrou → liberar</button>`
+      : '';
+    return `<tr style="border-top:1px solid #F3F4F6;">
+      <td style="padding:6px 6px 6px 22px;vertical-align:top;"><input type="checkbox" data-hrr-cod="${_hrrEsc(x.cod)}" data-hrr-g="${x.grupo}" ${marcada ? 'checked' : ''} ${travada ? 'disabled' : ''}/></td>
+      <td style="padding:6px 6px;vertical-align:top;font-weight:700;font-family:var(--font-cond);letter-spacing:.03em;white-space:nowrap;">${_hrrEsc(prefixo + x.cod)}</td>
+      <td style="padding:6px 6px;vertical-align:top;white-space:nowrap;">${_hrrEsc(x.viagem['Placa*'])}</td>
+      <td style="padding:6px 6px;vertical-align:top;white-space:nowrap;">${_hrrEsc(String(x.viagem['Início Previsto*'] || '').slice(0, 16))}</td>
+      <td style="padding:6px 6px;vertical-align:top;white-space:nowrap;">${nCarga} carga · ${nDesc} descarga</td>
+      <td style="padding:6px 6px;vertical-align:top;">${_herrlogChipHtml(x.cod) || ''}${liberar}
+        ${avisos.length ? `<div style="font-size:11px;color:#6B7280;margin-top:3px;">${avisos.map(_hrrEsc).join('<br>')}</div>` : ''}</td>
+    </tr>`;
+  };
+  // Uma faixa por roteirização (caixinha marca/desmarca a roteirização inteira) e as viagens dela embaixo
+  const linhas = _herrlogGruposModal.map((g, gi) => {
+    const doGrupo = _herrlogViagensModal.filter(x => x.grupo === gi);
+    if (!doGrupo.length) return '';
+    const subiram = doGrupo.filter(x => ['enviado', 'ja_existia'].includes(_herrlogEnvios?.[x.cod]?.situacao)).length;
+    return `<tr style="background:#F9FAFB;border-top:2px solid #E5E7EB;">
+      <td style="padding:7px 6px;"><input type="checkbox" data-hrr-grupo="${gi}" title="Marcar/desmarcar esta roteirização inteira"/></td>
+      <td colspan="5" style="padding:7px 6px;font-size:12px;"><b>Roteirização ${_hrrEsc(g.rotulo)}</b>
+        <span style="color:#6B7280;"> · ${doGrupo.length} viagem(ns)${subiram ? ` · ${subiram} já subiram` : ''}</span></td>
+    </tr>${doGrupo.map(linhaViagem).join('')}`;
+  }).join('');
+  const sit = _herrlogViagensModal.map(x => _herrlogEnvios?.[x.cod]?.situacao);
+  const cont = s => sit.filter(v => s.includes(v)).length;
+  card.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+      <div>
+        <div style="font-family:var(--font-cond);font-size:18px;font-weight:700;">🚚 Enviar para a Herrlog <span style="font-size:12px;font-weight:700;color:#B45309;background:#FEF3C7;border:1px solid #FCD34D;border-radius:6px;padding:1px 7px;vertical-align:middle;">TESTE</span></div>
+        <div style="font-size:12px;color:#6B7280;margin-top:2px;">${_herrlogGruposModal.length} roteirização(ões) salva(s) do filtro de Entrega</div>
+      </div>
+      <button class="btn btn-sm btn-danger" onclick="document.getElementById('hrr-modal')?.remove()">Fechar</button>
+    </div>
+    ${faixa}
+    <div style="margin:10px 0 6px;font-size:12px;color:#4B5563;">${_herrlogViagensModal.length} viagem(ns) ·
+      <b style="color:#15803D;">${cont(['enviado', 'ja_existia'])} subiram</b> ·
+      <b style="color:#B91C1C;">${cont(['recusado', 'pendencia'])} não subiram</b> ·
+      <b style="color:#B45309;">${cont(['incerto'])} a conferir</b> ·
+      <b style="color:#4338CA;">${cont(['simulado'])} simuladas</b> ·
+      ${sit.filter(v => !v).length} nunca enviadas</div>
+    <div style="display:flex;gap:6px;margin:0 0 6px;">
+      <button id="hrr-desmarcar" class="btn btn-sm" style="font-size:11px;padding:3px 10px;" title="Tira a marca de todas — depois marque só as que quer subir">☐ Desmarcar todas</button>
+      <button id="hrr-marcar" class="btn btn-sm" style="font-size:11px;padding:3px 10px;" title="Marca todas as que podem subir">☑ Marcar todas</button>
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+      <thead><tr style="text-align:left;color:#6B7280;font-size:11px;text-transform:uppercase;letter-spacing:.04em;">
+        <th style="padding:4px 6px;"><input type="checkbox" data-hrr-todas title="Marcar/desmarcar todas"/></th>
+        <th style="padding:4px 6px;">Código na Herrlog</th><th style="padding:4px 6px;">Placa</th><th style="padding:4px 6px;">Início previsto</th>
+        <th style="padding:4px 6px;">Eventos</th><th style="padding:4px 6px;">Situação</th>
+      </tr></thead>
+      <tbody>${linhas}</tbody>
+    </table>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;">
+      <div style="font-size:11px;color:#6B7280;max-width:520px;">Viagem que já subiu ou está "a conferir" não é enviada de novo. O que não subir continua no <b>⬇ Exportar Herrlog</b> (Excel) de sempre.</div>
+      <button id="hrr-btn-enviar" class="btn btn-green btn-sm" onclick="_herrlogEnviarSelecionadas()"></button>
+    </div>`;
+  // Caixinhas: viagem, roteirização (todas as viagens dela) e "todas". O que o analista desmarca fica
+  // guardado (_herrlogDesmarcadas) e continua desmarcado depois de enviar. Botão com a contagem:
+  // "todas" quando nenhuma foi desmarcada (o normal é subir todas — Amanda, 14/12/2026).
+  const viagensLivres = (gi = null) => [...card.querySelectorAll('input[data-hrr-cod]:not(:disabled)')]
+    .filter(i => gi === null || i.getAttribute('data-hrr-g') === String(gi));
+  const marcar = (inputs, sim) => inputs.forEach(i => {
+    i.checked = sim;
+    const cod = i.getAttribute('data-hrr-cod');
+    if (sim) _herrlogDesmarcadas.delete(cod); else _herrlogDesmarcadas.add(cod);
+  });
+  const sincronizar = () => {
+    // Caixinha da roteirização / de todas: marcada se todas as viagens livres estão; "meio" se só algumas
+    const ajustar = (cx, inputs) => {
+      if (!cx) return;
+      const n = inputs.filter(i => i.checked).length;
+      cx.checked = inputs.length > 0 && n === inputs.length;
+      cx.indeterminate = n > 0 && n < inputs.length;
+      cx.disabled = inputs.length === 0;
+    };
+    card.querySelectorAll('input[data-hrr-grupo]').forEach(cx => ajustar(cx, viagensLivres(cx.getAttribute('data-hrr-grupo'))));
+    ajustar(card.querySelector('input[data-hrr-todas]'), viagensLivres());
+    const btn = document.getElementById('hrr-btn-enviar');
+    if (!btn) return;
+    const livres = viagensLivres().length;
+    const marcadas = viagensLivres().filter(i => i.checked).length;
+    const qtd = marcadas === livres ? `todas (${marcadas})` : `${marcadas} de ${livres}`;
+    btn.textContent = _herrlogEstado?.modo === 'envio' ? `🚚 Enviar ${qtd}` : `🧪 Simular ${qtd}`;
+    btn.disabled = marcadas === 0;
+  };
+  card.querySelectorAll('input[data-hrr-cod]').forEach(i => i.addEventListener('change', () => { marcar([i], i.checked); sincronizar(); }));
+  card.querySelectorAll('input[data-hrr-grupo]').forEach(cx => cx.addEventListener('change', () => { marcar(viagensLivres(cx.getAttribute('data-hrr-grupo')), cx.checked); sincronizar(); }));
+  card.querySelector('input[data-hrr-todas]')?.addEventListener('change', e => { marcar(viagensLivres(), e.target.checked); sincronizar(); });
+  card.querySelector('#hrr-desmarcar')?.addEventListener('click', () => { marcar(viagensLivres(), false); sincronizar(); });
+  card.querySelector('#hrr-marcar')?.addEventListener('click', () => { marcar(viagensLivres(), true); sincronizar(); });
+  sincronizar();
+}
+
+async function _herrlogEnviarSelecionadas() {
+  const marcadas = new Set([...document.querySelectorAll('#hrr-modal input[data-hrr-cod]:checked:not(:disabled)')].map(i => i.getAttribute('data-hrr-cod')));
+  const itens = _herrlogViagensModal.filter(x => marcadas.has(x.cod));
+  if (!itens.length) { alert('Marque pelo menos uma viagem.'); return; }
+  const real = _herrlogEstado?.modo === 'envio';
+  const prefixo = _herrlogEstado?.prefixo || 'TESTE-';
+  if (!confirm(real
+    ? `Enviar ${itens.length} viagem(ns) para a Herrlog DE VERDADE?\n\nEntram com o código ${prefixo}<nº> na operação ${_herrlogEstado.operacao}.`
+    : `Simular o envio de ${itens.length} viagem(ns)?\n\nNada vai para a Herrlog — só o arquivo de cada uma é montado.`)) return;
+  const comDivergencia = itens.filter(x => x.divergencias.length);
+  if (comDivergencia.length && !confirm(`${comDivergencia.length} viagem(ns) com data de descarga diferente da data de entrega do pedido:\n\n${comDivergencia.slice(0, 12).map(x => `• ${x.cod} (${x.viagem['Placa*']})`).join('\n')}\n\nPode ser intencional (pernoite, horário ajustado à mão). Enviar mesmo assim?`)) return;
+  const btn = document.getElementById('hrr-btn-enviar');
+  if (btn) { btn.disabled = true; btn.textContent = `⏳ ${real ? 'Enviando' : 'Simulando'} ${itens.length}…`; }
+  const usuario = (typeof S !== 'undefined' && S?.user) ? S.user : '';
+  try {
+    const r = await fetch(`${HERRLOG_OUT_LOCAL}/enviar`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ usuario, viagens: itens.map(x => ({ viagem: x.viagem, eventos: x.eventos })) }),
+    });
+    const j = await r.json();
+    if (!r.ok || j.erro) throw new Error(j.erro || `HTTP ${r.status}`);
+    _herrlogEnvios = j.envios || _herrlogEnvios;
+    _herrlogEstado = { modo: j.modo, prefixo: j.prefixo, operacao: j.operacao };
+    const res = j.resultados || [];
+    const n = s => res.filter(x => !x.ignorada && s.includes(x.situacao)).length;
+    const ruins = n(['recusado', 'pendencia', 'incerto']);
+    showToast(real
+      ? `🚚 Herrlog: ${n(['enviado', 'ja_existia'])} subiram${ruins ? ` · ${ruins} não subiram/a conferir` : ''}`
+      : `🧪 Simulação: ${n(['simulado'])} arquivo(s) montado(s)${ruins ? ` · ${ruins} com pendência` : ''}`, ruins === 0);
+  } catch (e) {
+    alert(`Não consegui falar com o ajudante da Herrlog: ${e.message}\n\nNada foi marcado como enviado. Confira se ele está ligado (python testes/outbound/herrlog_envio_local.py).`);
+  }
+  _herrlogRenderModal();
+  _herrlogAtualizarTelas();
+}
+
+// Depois de enviar/liberar: etiquetas da lista do Histórico e do ⋯ Detalhar, se estiver aberto.
+function _herrlogAtualizarTelas() {
+  if (typeof _histEntriesUltimas !== 'undefined' && _histEntriesUltimas?.length) _histRenderLista(_histEntriesUltimas);
+  if (_histDetalheFilenameAtual && document.getElementById('modal-hist-detalhe')?.classList.contains('show')) {
+    abrirDetalheHistorico(_histDetalheFilenameAtual);
+  }
+}
+
+async function _herrlogLiberar(codigo) {
+  if (!confirm(`Você conferiu na Herrlog que ${(_herrlogEstado?.prefixo || 'TESTE-') + codigo} NÃO entrou?\n\nSe ela entrou e for enviada de novo, fica duplicada na Herrlog.`)) return;
+  try {
+    const r = await fetch(`${HERRLOG_OUT_LOCAL}/liberar`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ codigo, usuario: (typeof S !== 'undefined' && S?.user) ? S.user : '' }),
+    });
+    const j = await r.json();
+    if (!r.ok || j.erro) throw new Error(j.erro || `HTTP ${r.status}`);
+    _herrlogEnvios = j.envios || _herrlogEnvios;
+  } catch (e) { alert('Não consegui liberar: ' + e.message); }
+  _herrlogRenderModal();
+  _herrlogAtualizarTelas();
+}
+window.abrirEnvioHerrlog = abrirEnvioHerrlog;
+window.enviarHerrlogFiltro = enviarHerrlogFiltro;
+window._herrlogEnviarSelecionadas = _herrlogEnviarSelecionadas;
+window._herrlogLiberar = _herrlogLiberar;
 // Cor da placa-badge baseada na % de ocupação
 function utilPlacaBg(pct) {
   // Mais forte que o fundo escuro do cabeçalho (09/12/2026), senão a placa some nele
@@ -10285,6 +10636,7 @@ function dropNaCard(event, veiculoDestId) {
     if (dragInfo.veiculoId === veiculoDestId) { dragInfo = null; return; }
     const { veiculoId: origId, tripIndex } = dragInfo;
     dragInfo = null;
+    if (_travaBandeiradoBranco(ultimoResultado[origId]?.[tripIndex]?.paradas, veiculos.find(x => x.id === veiculoDestId))) return;
     historicoManual.push(JSON.parse(JSON.stringify(ultimoResultado)));
     limparFantasma(origId);
     const [viagem] = (ultimoResultado[origId] || []).splice(tripIndex, 1);
@@ -10299,6 +10651,7 @@ function dropNaCard(event, veiculoDestId) {
     if (dragInfo.veiculoId === veiculoDestId) { dragInfo = null; return; }
     const { veiculoId: origId, tripIndex: origTripIdx, stopIndex } = dragInfo;
     const paradaMovida = ultimoResultado[origId]?.[origTripIdx]?.paradas?.[stopIndex];
+    if (paradaMovida && _travaBandeiradoBranco([paradaMovida], veiculos.find(x => x.id === veiculoDestId))) { dragInfo = null; return; }
     if (paradaMovida && !existeEncaixeCompativel(paradaMovida, veiculoDestId, null)) {
       dragInfo = null;
       alertCompartimentoIncompativel(paradaMovida, veiculoDestId);
@@ -10322,6 +10675,7 @@ function dropNaCard(event, veiculoDestId) {
     if (!v) return;
     const pend = produtosPendentesDoPedido(pedido);
     if (!pend.length) { alert('Este pedido já está totalmente roteirizado.'); return; }
+    if (_travaBandeiradoBranco([{ pedido }], v)) return; // bandeirado × branco: bloqueio, não aviso
     // Checagens de compatibilidade — aqui são AVISOS com confirmação, não
     // bloqueio automático: a roteirização automática já barrou esse pedido
     // (por isso ele está pendente); a alocação manual fica a critério de quem
@@ -10428,6 +10782,7 @@ function dropNaStop(event, veiculoDestId, tripDestIdx, stopDestIdx) {
   // viagem do mesmo veículo) — bloqueia e avisa em vez de mover incorretamente.
   if (!(origId === veiculoDestId && origTripIdx === tripDestIdx)) {
     const paradaMovida = ultimoResultado[origId]?.[origTripIdx]?.paradas?.[origStopIdx];
+    if (origId !== veiculoDestId && paradaMovida && _travaBandeiradoBranco([paradaMovida], veiculos.find(x => x.id === veiculoDestId))) { dragInfo = null; return; }
     if (paradaMovida && !existeEncaixeCompativel(paradaMovida, veiculoDestId, tripDestIdx)) {
       dragInfo = null;
       alertCompartimentoIncompativel(paradaMovida, veiculoDestId);
@@ -10528,6 +10883,7 @@ function dropNaViagem(event, veiculoId, tripIndex) {
   const { veiculoId: origVeicId, tripIndex: origTripIdx, stopIndex } = dragInfo;
   if (origVeicId === veiculoId && origTripIdx === tripIndex) { dragInfo = null; return; }
   const paradaMovida = ultimoResultado[origVeicId]?.[origTripIdx]?.paradas?.[stopIndex];
+  if (origVeicId !== veiculoId && paradaMovida && _travaBandeiradoBranco([paradaMovida], veiculos.find(x => x.id === veiculoId))) { dragInfo = null; return; }
   if (paradaMovida && !existeEncaixeCompativel(paradaMovida, veiculoId, tripIndex)) {
     dragInfo = null;
     alertCompartimentoIncompativel(paradaMovida, veiculoId);
@@ -10621,6 +10977,11 @@ function confirmarTrocaPlaca(veiculoDestId) {
   const tripDest = ultimoResultado[veiculoDestId] ? [...ultimoResultado[veiculoDestId]] : [];
   // Trava: cada conjunto de viagens só pode ir para o veículo cuja
   // compartimentação comporta os produtos já alocados nelas.
+  // Trava bandeirado × branco nos dois sentidos (a troca de placa troca as viagens entre os dois)
+  if (_travaBandeiradoBranco(_paradasDeViagens(tripOrig), vDest) || _travaBandeiradoBranco(_paradasDeViagens(tripDest), vOrig)) {
+    _placaDropOrigId = null;
+    return;
+  }
   const destComportaOrig = viagensCompativeisComVeiculo(tripOrig, vDest);
   const origComportaDest = viagensCompativeisComVeiculo(tripDest, vOrig);
   if (!destComportaOrig || !origComportaDest) {
@@ -11410,6 +11771,33 @@ function veicAtendeIdent(pedidoOuCliente, v) {
   if (idV === 'Petronas') return aceitas.some(x => IDENTS_PETRONAS.includes(x));
   return aceitas.includes(idV);
 }
+// ── Trava: cliente bandeirado em carro BRANCO (Amanda, 14/12/2026) ───────
+// "No momento da roteirização ele não deixa programar cliente bandeirado em
+// carro branco, mas no momento da edição ele aceita a troca." Agora a edição
+// também barra (arrastar entrega/viagem/pedido pendente, trocar placa e o
+// 🔁 Trocar veículo do Histórico). Só o caso branco × bandeirado é bloqueio;
+// diferença entre cores Petronas continua só aviso, como antes.
+function _bandeiradoEmBranco(pedido, v) {
+  return !!pedido && !!v && identificacaoVeiculo(v) === 'Branco' && !veicAtendeIdent(pedido, v);
+}
+// Clientes bandeirados de uma lista de paradas que iriam pro carro branco v.
+function _clientesBandeiradosEmBranco(paradas, v) {
+  const nomes = (paradas || []).filter(pa => _bandeiradoEmBranco(pa?.pedido, v)).map(pa => pa.pedido.cliente || pa.pedido.codigoSAP || 'cliente');
+  return [...new Set(nomes)];
+}
+// true = bloqueou (já avisou); false = pode seguir.
+function _travaBandeiradoBranco(paradas, v) {
+  const nomes = _clientesBandeiradosEmBranco(paradas, v);
+  if (!nomes.length) return false;
+  alert(
+    '🚫 Troca bloqueada — cliente bandeirado em carro branco\n\n' +
+    `O veículo ${v.placa || ''} é BRANCO e ${nomes.length > 1 ? 'estes clientes só aceitam' : 'este cliente só aceita'} veículo Petronas:\n` +
+    nomes.map(n => '- ' + n).join('\n') +
+    '\n\nEscolha um veículo com identificação Petronas.'
+  );
+  return true;
+}
+const _paradasDeViagens = viagens => (viagens || []).flatMap(vi => (vi && !vi._vazio && vi.paradas) || []);
 function _identsLerChecks(contId) {
   const c = document.getElementById(contId); if (!c) return [];
   return [...c.querySelectorAll('input[data-ident]')].filter(i => i.checked).map(i => i.dataset.ident);
@@ -13035,6 +13423,9 @@ async function carregarListaHistorico() {
           salvoPor: data.salvoPor || '',
           revisaoDe: data.revisaoDe || null,
           substituidoPor: data.substituidoPor || null,
+          // Nº de cada viagem do arquivo — só para a etiqueta "🚚 Herrlog TESTE" da lista (14/12/2026)
+          petIds: Object.values(data.resultado || {}).flatMap(lst => (Array.isArray(lst) ? lst : [])
+            .filter(vi => vi && !vi._vazio && (vi.paradas || []).length && vi.petId).map(vi => vi.petId)),
           _lastModified: file.lastModified,
           _size: file.size,
         };
@@ -13087,6 +13478,10 @@ function _histRenderLista(entries) {
   const el = document.getElementById('historico-list');
   if (!el) return;
   _devCarregarCacheRegistros(); // dispara em segundo plano (fire-and-forget) — re-renderiza sozinho quando chegar
+  // Situação na Herrlog (TESTE, só localhost): lê uma vez e redesenha a lista quando chegar
+  if (HERRLOG_OUT_SO_LOCAL && !_herrlogEnvios && !_herrlogLendo) {
+    _herrlogLerEnvios().then(r => { if (r && _histEntriesUltimas?.length) _histRenderLista(_histEntriesUltimas); });
+  }
   if (!entries.length) {
     el.innerHTML = '<div class="empty">Nenhuma roteirização salva nesta pasta.</div>';
     const cont = document.getElementById('hist-filtro-contagem');
@@ -13145,6 +13540,7 @@ function _histRenderLista(entries) {
             <span class="tag tag-yellow" ${volumeTagTitle}>${String(volumeLiquidoArquivo.toFixed(1)).replace('.', ',')} m³</span>
             ${substTagHtml}
             ${ocorrenciaTagHtml}
+            ${_herrlogTagArquivoHtml(data)}
           </div>
         </div>
         <div class="hist-entry-actions">
@@ -13365,6 +13761,7 @@ async function abrirDetalheHistorico(filename) {
     return;
   }
   await _devCarregarCacheRegistros(); // garante que já sabe quais linhas têm ocorrência registrada antes de montar a tabela
+  await _herrlogLerEnvios(true); // situação na Herrlog (TESTE) de cada viagem — só localhost; desligado = sem etiqueta
   try {
     const fh   = await dirHandleHistorico.getFileHandle(filename);
     const file = await fh.getFile();
@@ -13528,6 +13925,7 @@ async function abrirDetalheHistorico(filename) {
                      ? `<div onclick="renumerarViagemHistorico('${v.id}', '${String(petId).replace(/'/g, "\\'")}')" title="Este nº também está em: ${outros.join(', ')} — clique para dar um nº novo a ESTA viagem" style="cursor:pointer;margin:3px 0;display:inline-block;font-size:10px;font-weight:700;color:#B91C1C;background:#FEE2E2;border:1px solid #FCA5A5;border-radius:4px;padding:1px 6px;font-family:var(--font);letter-spacing:0;">⚠ nº repetido · 🔢 dar nº novo</div>`
                      : '';
                  })()}
+                 ${_herrlogChipHtml(petId) ? `<div style="margin:3px 0;white-space:normal;max-width:170px;font-family:var(--font);letter-spacing:0;">${_herrlogChipHtml(petId)}</div>` : ''}
                  ${(() => {
                    // Transportadora: do veículo gravado na programação; se faltar, do cadastro atual da placa.
                    const tr = v.transportadora || (veiculos || []).find(x => x.placa && x.placa === v.placa)?.transportadora || '';
@@ -13772,6 +14170,7 @@ const _fmtAbs = (base, abs) => {
 // Avalia se o veículo serve pra viagem; devolve null (serve) ou o motivo.
 function _trocaMotivoIncompativel(v, vi) {
   if ((v.disponibilidade || 'Disponível') === 'Indisponível') return v._motivoIndisponivel === 'nao_ofertado' ? 'sob demanda não ofertada no dia' : 'indisponível no cadastro';
+  { const band = _clientesBandeiradosEmBranco(vi.paradas, v); if (band.length) return `carro branco — cliente bandeirado (${band.join(', ')})`; }
   if ((vi.paradas || []).some(p => p.pedido && !veiculoAtendeDestino(v, p.pedido))) return v._sobDemanda ? 'sob demanda: só clientes da operação' : 'cliente da operação sob demanda';
   const terms = [...new Set((vi.paradas || []).map(p => p.pedido?.terminal).filter(Boolean))];
   const termViagem = terms[0] || vi.terminalOrigem || '';
