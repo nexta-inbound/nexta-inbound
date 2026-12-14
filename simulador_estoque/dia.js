@@ -242,6 +242,7 @@
   const COLUNAS_CONS = COLUNAS.filter(([p]) => p !== 'Gasolina Premium');
   // Cidades abertas no '+' (deposito · empresa por linha); some ao recarregar a pagina.
   const consAbertas = new Set();
+  const CIDADES_FORA_CONS = ['Paulinia OPLA', 'Paulínia OPLA'];
   function renderConsolidado(itens, colunas) {
     const capacidade = it => it.registro.capacidadeFisica ?? it.registro.policy?.capacity ?? 0;
     const soma = lista => lista.reduce((t, it) => ({estoque: t.estoque + Math.max(it.aberturaHoje, 0), tanque: t.tanque + capacidade(it), transito: t.transito + (it.transitoFuturo || 0)}),
@@ -255,7 +256,8 @@
     }
     const celula = new Map([...porCidade].map(([k, lista]) => [k, soma(lista)]));
     const soAlertas = campoConsAlertas.checked;
-    itens = itens.filter(it => colunas.some(([p]) => p === it.produto));
+    // Paulinia OPLA fora da visao consolidada (usuaria, 2026-12-14).
+    itens = itens.filter(it => colunas.some(([p]) => p === it.produto) && !CIDADES_FORA_CONS.includes(it.cidade));
     const cidades = [...new Set(itens.map(it => it.cidade))].sort((a, b) => a.localeCompare(b, 'pt-BR'))
       .filter(cid => !soAlertas || colunas.some(([p]) => celula.has(`${cid}|${p}`) && ehAlerta(ocupacao(celula.get(`${cid}|${p}`)))));
     const pares = (c, destaque) => {
