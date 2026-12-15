@@ -18,8 +18,11 @@
   const SITUACOES = {
     'critico-hoje': {rotulo: 'Crítico hoje', peso: 0},
     critico: {rotulo: 'Crítico até D+' + DIAS_A_FRENTE, peso: 1},
-    atencao: {rotulo: 'Atenção', peso: 2},
-    ok: {rotulo: 'OK', peso: 3},
+    // Tanque cheio (usuaria, 15/12/2026): acima da capacidade hoje ou com risco de passar dela ate' D+5. OK fica
+    // so' entre o estoque minimo e a capacidade.
+    cheio: {rotulo: 'Tanque cheio', peso: 2},
+    atencao: {rotulo: 'Atenção', peso: 3},
+    ok: {rotulo: 'OK', peso: 4},
   };
   // Colunas na ordem da planilha da usuaria; produto que nao estiver aqui entra no fim com o proprio nome.
   const COLUNAS = [['Gasolina A', 'Gasolina'], ['Gasolina Premium', 'Gasolina Premium'], ['Diesel S10 A', 'S10'],
@@ -71,6 +74,8 @@
     const inicio = indiceHoje(), fim = Math.min(resultado.length - 1, inicio + DIAS_A_FRENTE);
     if (inicio > fim) return null;
     let primeiroCritico = null, atencao = false, menor = Infinity, diaMenor = null, ruptura = null;
+    const capacidade = r.capacidadeFisica ?? content.capacity ?? null;
+    const picos = [];
     for (let i = inicio; i <= fim; i++) {
       const fechamento = resultado[i].close;
       if (fechamento < menor) { menor = fechamento; diaMenor = i; }
@@ -78,6 +83,7 @@
       if (critico && primeiroCritico === null) primeiroCritico = i;
       if (!critico && content.min !== null && fechamento <= content.min) atencao = true;
       if (fechamento < 0 && ruptura === null) ruptura = i;
+      picos.push(i === inicio ? Math.max(resultado[i].opening, fechamento) : fechamento);
     }
     const situacao = primeiroCritico !== null ? (primeiroCritico === inicio ? 'critico-hoje' : 'critico') : atencao ? 'atencao' : 'ok';
     // Sem venda prevista (VMD) na janela: fica fora dos Alertas (usuaria, 2026-10-14), mas segue no Cenario.
@@ -97,7 +103,7 @@
       transitoGrade: (() => { let t = 0; for (let i = inicio; i < resultado.length; i++) t += (content.movements.fob?.[i] || 0) + (content.movements.cif?.[i] || 0); return t; })(),
       // Viagens reais por tras desse transito (carretas de verdade, nao volume / 60).
       viagensGrade: (() => { const ids = new Set(); for (let i = inicio; i < resultado.length; i++) for (const m of ['fob', 'cif']) for (const v of viagensContadas(r, iso(i), m, 'auto', false)) ids.add(v.idViagem || `${m}|${i}|${ids.size}`); return [...ids]; })(),
-      menor, diaMenor: iso(diaMenor), primeiroCritico: primeiroCritico === null ? null : iso(primeiroCritico),
+      menor, diaMenor: iso(diaMenor), capacidade, picos, primeiroCritico: primeiroCritico === null ? null : iso(primeiroCritico),
       ruptura: ruptura === null ? null : iso(ruptura), inicio: iso(inicio), fim: iso(fim)};
   }
 
@@ -120,6 +126,25 @@
       const p = SITUACOES[it.situacao].peso - SITUACOES[atual.pior.situacao].peso;
       if (p < 0 || (p === 0 && it.menor < atual.pior.menor)) atual.pior = it;
     }
+    // Tanque cheio e' da CIDADE (usuaria, 15/12/2026: "ate' a capacidade maxima daquela cidade"): soma o estoque de
+    // todos os depositos/empresas com tanque e compara com a soma dos tanques, dia a dia de hoje ate' D+5. Por
+    // deposito nao daria: em tanque compartilhado a capacidade e' dividida por empresa e o estoque nao.
+    // Critico continua na frente; tanque cheio fica na frente de Atencao e de OK.
+    for (const c of celulas.values()) {
+      const comTanque = c.itens.filter(it => it.capacidade > 0);
+      if (!comTanque.length || c.pior.situacao.startsWith('critico')) continue;
+      const capacidade = comTanque.reduce((t, it) => t + it.capacidade, 0);
+      const dias = Math.max(...comTanque.map(it => it.picos.length));
+      for (let k = 0; k < dias; k++) {
+        const total = comTanque.reduce((t, it) => t + (it.picos[k] ?? it.picos[it.picos.length - 1]), 0);
+        if (total > capacidade) {
+          c.cheio = {capacidade, total: Math.max(...Array.from({length: dias}, (_, j) => comTanque.reduce((t, it) => t + (it.picos[j] ?? it.picos[it.picos.length - 1]), 0))),
+            dia: iso(indiceHoje() + k)};
+          c.pior = {...c.pior, situacao: 'cheio'};
+          break;
+        }
+      }
+    }
     return celulas;
   }
 
@@ -127,6 +152,7 @@
     const it = c.pior;
     if (it.situacao === 'ok') return 'OK';
     if (it.situacao === 'atencao') return 'Atenção';
+    if (it.situacao === 'cheio') return 'Tanque cheio';
     return it.situacao === 'critico-hoje' ? 'NOK · hoje' : `NOK · ${dataCurta(it.primeiroCritico)}`;
   }
   // Popup ao passar o mouse na celula (pedido da usuaria, 2026-10-14: os cartoes por cidade sairam;
@@ -135,7 +161,8 @@
     const it = c.pior;
     const depositos = [...c.itens].sort((a, b) => SITUACOES[a.situacao].peso - SITUACOES[b.situacao].peso || a.menor - b.menor);
     return `<strong>${esc(it.cidade)} · ${esc(it.produto)}</strong><p>${esc(SITUACOES[it.situacao].rotulo)}, de ${dataCurta(it.inicio)} a ${dataCurta(it.fim)}</p>`
-      + `<dl>${depositos.map(d => `<div><dt>${esc(depositoDe(d.registro))} · ${esc(empresaDe(d.registro))}</dt><dd>${esc(SITUACOES[d.situacao].rotulo)} · menor ${fmt(d.menor)} m³ em ${dataCurta(d.diaMenor)}${d.ruptura ? ` · ruptura ${dataCurta(d.ruptura)}` : ''}</dd></div>`).join('')}</dl>`
+      + (c.cheio ? `<p>Somando os depósitos, chega a ${fmt(c.cheio.total)} m³ para um tanque de ${fmt(c.cheio.capacidade)} m³ (passa em ${dataCurta(c.cheio.dia)}).</p>` : '')
+      + `<dl>${depositos.map(d => `<div><dt>${esc(depositoDe(d.registro))} · ${esc(empresaDe(d.registro))}</dt><dd>${esc(SITUACOES[d.situacao].rotulo)} · menor ${fmt(d.menor)} m³ em ${dataCurta(d.diaMenor)}${d.capacidade > 0 ? ` · tanque ${fmt(d.capacidade)} m³` : ''}${d.ruptura ? ` · ruptura ${dataCurta(d.ruptura)}` : ''}</dd></div>`).join('')}</dl>`
       + `<p>Clique para abrir ${depositos.length > 1 ? 'o pior depósito' : 'este depósito'} no simulador.</p>`;
   }
 
@@ -324,7 +351,8 @@
   function render() {
     const hoje = telao ? new Intl.DateTimeFormat('pt-BR', {timeZone: 'America/Sao_Paulo', dateStyle: 'short'}).format(new Date()) : '';
     statusEl.textContent = hoje || 'Calculando…'; barra.innerHTML = ''; tabela.innerHTML = ''; fecharPopup();
-    const cenario = telao ? 'Disp MIS' : (campoVenda.value || CENARIO);
+    // Telao com a VMD reprojetada como saida (usuaria, 15/12/2026; antes era a Disp. MIS).
+    const cenario = telao ? CENARIO : (campoVenda.value || CENARIO);
     let itens = calcular(cenario);
     const regiao = telao ? '' : campoRegiao.value;
     const busca = telao ? '' : campoBusca.value.trim().toLowerCase();
@@ -524,9 +552,10 @@
     const fonteVendas = view.querySelector('.section-title h2');
     const rotuloSaida = document.createElement('span');
     rotuloSaida.className = 'telao-rotulo-saida';
-    rotuloSaida.textContent = 'Saída';
-    fonteVendas.textContent = 'Disponibilidade MIS';
-    fonteVendas.prepend(rotuloSaida);
+    // Titulo em foco "Painel de alertas" e a saida numa caixa menor embaixo (usuaria, 15/12/2026).
+    rotuloSaida.textContent = 'Saída: VMD reprojetada';
+    fonteVendas.textContent = 'Painel de alertas';
+    fonteVendas.append(rotuloSaida);
     fonteVendas.classList.add('telao-fonte-vendas');
     view.querySelector('.section-title p').remove();
     fechar.before($('sync-status'));

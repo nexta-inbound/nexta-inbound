@@ -566,3 +566,24 @@ body.menu-recolhido .abas-bar button[data-aba-alvo]{justify-content:center;paddi
 /* com o menu aberto o logo fica nele; recolhido volta para o cabeçalho (igual ao inbound) */
 body:not(.menu-recolhido):has(> #abas-bar:not([hidden])) header>.brand,body:not(.menu-recolhido):has(> #abas-bar:not([hidden])) header>.divider{display:none}
 @media(max-width:760px){body:has(> #abas-bar:not([hidden])) header>.brand{display:flex!important}}
+/* Tanque cheio nos Alertas (usuária 15/12/2026): roxo */
+.semana-barra .cheio,.matriz-risco td.cheio button,.ranking-barra.cheio{background:#A855F7;color:#fff}
+.matriz-legenda .cheio{border-left-color:#A855F7}
+.matriz-legenda{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:1200px){.matriz-legenda{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:560px){.matriz-legenda{grid-template-columns:1fr}}
+/* telão: "Saída: VMD reprojetada" numa caixa menor embaixo do título */
+.telao-fonte-vendas .telao-rotulo-saida{display:table;margin:10px auto 0;padding:6px 16px;border:1px solid #8dc83066;border-radius:999px;background:#8dc83014;color:var(--dim);letter-spacing:.08em}
+/* Painel de alertas (telão) com fundo branco (usuária 15/12/2026). Só nesta tela; as cores das situações não mudam. */
+body.modo-telao{--bg:#FFFFFF;--surface:#FFFFFF;--panel:#F2F6EE;--border:#D6E0CC;--text:#18261C;--dim:#3D5434;--muted:#6A7E5C;background:#FFFFFF;color:var(--text)}
+body.modo-telao #dia-view{background:#FFFFFF;border-color:transparent;box-shadow:none}
+body.modo-telao .telao-fonte-vendas{color:#2F5410}
+body.modo-telao .telao-fonte-vendas .telao-rotulo-saida{background:#F2F6EE;border-color:#B9CCA6;color:#3D5434}
+body.modo-telao #sync-status{background:#F2F6EE;color:var(--text);border:1px solid var(--border)}
+body.modo-telao .matriz-risco thead th{background:#EEF3E8;color:#3D5434}
+body.modo-telao .matriz-risco tbody th{background:transparent;color:#18261C}
+body.modo-telao .matriz-risco tr.regiao-linha th{background:#E3EEDA;color:#2F5410}
+body.modo-telao .matriz-risco td.vazio{color:#9AAA8E}
+body.modo-telao .matriz-risco td button:hover,body.modo-telao .matriz-risco td button:focus-visible{outline-color:#2F5410}
+body.modo-telao .matriz-legenda>div{background:#F7FAF4;color:#3D5434}
+body.modo-telao #dia-fechar{color:#3D5434;border-color:var(--border)}
