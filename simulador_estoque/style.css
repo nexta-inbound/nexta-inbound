@@ -535,3 +535,34 @@ td.history small.carretas{color:var(--dim)}
 .cons-tabela thead tr:last-child th:first-child{left:auto;text-align:center;min-width:0}
 .cons-un{font-size:10px;color:var(--muted);font-weight:400}
 small.cons-tanque{display:block;font-size:10px;color:var(--muted);font-weight:400;margin-top:2px}
+/* ── MENU LATERAL (usuária 15/12/2026: "deixa o menu lateral, como tem no inbound") ──
+   Mesmo padrão do inbound: 248px aberto, 64px recolhido (só ícones), topo de 64px com a faixa amarela.
+   É o mesmo #abas-bar de antes (mesmo JS das abas); só mudou de lugar. */
+body:has(> #abas-bar:not([hidden])){--menu-w:248px;padding-left:var(--menu-w)}
+body.menu-recolhido:has(> #abas-bar:not([hidden])){--menu-w:64px}
+body.modo-telao{padding-left:0!important}
+.abas-bar{position:fixed;top:0;bottom:0;left:0;width:var(--menu-w,248px);margin:0;z-index:60;display:flex;flex-direction:column;gap:0;border:0;border-right:1px solid var(--border);background:linear-gradient(180deg,#111A0A 0%,#1A2A20 100%);overflow-x:hidden;overflow-y:auto;transition:width .16s ease}
+.abas-bar[hidden]{display:none}
+.abas-bar .menu-topo{flex-shrink:0;height:64px;display:flex;align-items:center;justify-content:space-between;padding:0 14px 0 20px;border-bottom:3px solid #EEFE7A;margin-bottom:10px}
+.menu-marca{color:#EEFE7A;font:bold 26px 'Barlow Condensed',sans-serif;white-space:nowrap}
+.menu-marca span{font-size:19px;color:#8DC830}
+.abas-bar .menu-alternar{width:32px;height:32px;flex:none;display:flex;align-items:center;justify-content:center;padding:0;background:rgba(238,254,122,.10);border:1px solid rgba(238,254,122,.48);border-radius:50%;color:#EEFE7A}
+.abas-bar .menu-alternar:hover{background:rgba(238,254,122,.22);color:#EEFE7A}
+.menu-traco{width:16px;height:16px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.menu-alternar .ic-abrir{display:none}
+.abas-bar button[data-aba-alvo]{width:100%;min-height:46px;display:flex;align-items:center;gap:14px;padding:0 18px 0 19px;border:0;border-left:3px solid transparent;border-radius:0;background:none;font:700 14px 'Barlow Condensed',sans-serif;letter-spacing:.06em;text-transform:uppercase;text-align:left;white-space:nowrap;color:var(--dim)}
+.abas-bar button[data-aba-alvo][hidden]{display:none}
+.abas-bar button[data-aba-alvo]:hover{background:rgba(255,255,255,.05);color:var(--text)}
+.abas-bar button[data-aba-alvo][aria-selected="true"]{color:#EEFE7A;border-left-color:#EEFE7A;border-bottom:0;background:#8dc8301f}
+.abas-bar button[data-aba-alvo]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.abas-bar .aba-icone{width:20px;height:20px}
+/* recolhido: só os ícones (o nome aparece ao passar o mouse) */
+body.menu-recolhido .abas-bar .menu-topo{justify-content:center;padding:0}
+body.menu-recolhido .menu-marca,body.menu-recolhido .menu-alternar .ic-fechar,body.menu-recolhido .abas-bar button[data-aba-alvo] span{display:none}
+body.menu-recolhido .menu-alternar .ic-abrir{display:block}
+body.menu-recolhido .abas-bar button[data-aba-alvo]{justify-content:center;padding:0 3px 0 0}
+@media(max-width:760px){body:has(> #abas-bar:not([hidden])){--menu-w:64px}.menu-marca,.menu-alternar,.abas-bar button[data-aba-alvo] span{display:none!important}.abas-bar .menu-topo{justify-content:center;padding:0}.abas-bar button[data-aba-alvo]{justify-content:center;padding:0 3px 0 0}}
+@media(prefers-reduced-motion:reduce){.abas-bar{transition:none}}
+/* com o menu aberto o logo fica nele; recolhido volta para o cabeçalho (igual ao inbound) */
+body:not(.menu-recolhido):has(> #abas-bar:not([hidden])) header>.brand,body:not(.menu-recolhido):has(> #abas-bar:not([hidden])) header>.divider{display:none}
+@media(max-width:760px){body:has(> #abas-bar:not([hidden])) header>.brand{display:flex!important}}

@@ -220,8 +220,10 @@
     if (event.target.closest('#ranking-limpar')) { cidadeRanking = null; renderCenario(); }
   });
 
+  // Sem Diesel S10 B / S500 B nos Alertas e no Cenário (usuária, 15/12/2026).
+  const ehDieselB = p => /S\s?(10|500)[\s-]*B\b/i.test(p || '');
   function colunasDe(itens) {
-    const presentes = new Set(itens.map(it => it.produto));
+    const presentes = new Set(itens.map(it => it.produto).filter(p => !ehDieselB(p)));
     return COLUNAS.filter(([p]) => presentes.has(p))
       .concat([...presentes].filter(p => !COLUNAS.some(([c]) => c === p)).sort().map(p => [p, p]));
   }
@@ -327,7 +329,7 @@
     const regiao = telao ? '' : campoRegiao.value;
     const busca = telao ? '' : campoBusca.value.trim().toLowerCase();
     // Fora dos Alertas: sem VMD na janela e sem capacidade de tanque estabelecida (venda no bico, 2026-10-14).
-    itens = itens.filter(it => !it.semVmd && it.registro.capacidadeFisica !== 0 && (!regiao || cloud.regionOf(it.registro.base) === regiao) && (!busca || it.cidade.toLowerCase().includes(busca)));
+    itens = itens.filter(it => !ehDieselB(it.produto) && !it.semVmd && it.registro.capacidadeFisica !== 0 && (!regiao || cloud.regionOf(it.registro.base) === regiao) && (!busca || it.cidade.toLowerCase().includes(busca)));
     const celulas = matriz(itens);
     const filtroSituacao = telao ? '' : campoSituacao.value;
     const passaSituacao = c => !filtroSituacao || (filtroSituacao === 'critico' ? c.pior.situacao.startsWith('critico') : c.pior.situacao === filtroSituacao);
@@ -567,9 +569,24 @@
     const padrao = window.SIM_AUTH?.profile?.perfil === 'base' ? 'aberturas' : 'simulacao';
     trocarAba(disponivel ? nome : padrao, false);
   }
+  // Menu lateral no padrão do inbound (usuária, 15/12/2026): recolhe para só os ícones; lembra a escolha.
+  const MENU_RECOLHIDO = 'simulador.menuRecolhido';
+  function aplicarMenuRecolhido(recolhido) {
+    document.body.classList.toggle('menu-recolhido', recolhido);
+    const rotulo = recolhido ? 'Abrir o menu' : 'Recolher o menu';
+    $('menu-alternar')?.setAttribute('aria-label', rotulo);
+    $('menu-alternar')?.setAttribute('title', rotulo);
+  }
+  aplicarMenuRecolhido(localStorage.getItem(MENU_RECOLHIDO) === 'true');
+  $('menu-alternar')?.addEventListener('click', () => {
+    const recolhido = !document.body.classList.contains('menu-recolhido');
+    localStorage.setItem(MENU_RECOLHIDO, String(recolhido));
+    aplicarMenuRecolhido(recolhido);
+  });
   window.addEventListener('hashchange', abrirAbaDoEndereco);
   window.addEventListener('simulador:pronto', () => {
     abrirAbaDoEndereco();
+    botoesAba().forEach(b => { if (!b.title) b.title = b.textContent.trim(); });
     barraAbas.hidden = false;
   }, {once: true});
 })();
