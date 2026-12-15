@@ -564,8 +564,8 @@ body.menu-recolhido .abas-bar button[data-aba-alvo]{justify-content:center;paddi
 body:not(.menu-recolhido):has(> #abas-bar:not([hidden])) header>.brand,body:not(.menu-recolhido):has(> #abas-bar:not([hidden])) header>.divider{display:none}
 @media(max-width:760px){body:has(> #abas-bar:not([hidden])) header>.brand{display:flex!important}}
 /* Tanque cheio nos Alertas (usuária 15/12/2026): roxo */
-.semana-barra .cheio,.matriz-risco td.cheio button,.ranking-barra.cheio{background:#690237;color:#fff}
-.matriz-legenda .cheio{border-left-color:#690237}
+.semana-barra .cheio,.matriz-risco td.cheio button,.ranking-barra.cheio{background:#38B09D;color:#062A24}
+.matriz-legenda .cheio{border-left-color:#38B09D}
 .matriz-legenda{grid-template-columns:repeat(5,minmax(0,1fr))}
 @media(max-width:1200px){.matriz-legenda{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:560px){.matriz-legenda{grid-template-columns:1fr}}
@@ -583,3 +583,5 @@ body.modo-telao .matriz-risco tr.regiao-linha th{background:#8dc8301f;color:#EEF
 body.modo-telao .matriz-risco td.vazio{color:#555}
 body.modo-telao .matriz-legenda>div{background:#0E0E0E;color:var(--muted)}
 body.modo-telao #dia-fechar{color:var(--dim);border-color:var(--border);background:transparent}
+/* Faixa atrás do título "Painel de alertas" (usuária 15/12/2026: "uma faixa no fundo, pra destacar") — azul escuro (ela: "num cinza, num azul escuro") */
+body.modo-telao #dia-view .section-title>div:first-child{background:linear-gradient(135deg,#0A1628,#12284A 55%,#0A1628);border:1px solid #23406B;border-radius:14px;padding:clamp(14px,1.4vw,26px) 16px}
