@@ -571,17 +571,17 @@ body:not(.menu-recolhido):has(> #abas-bar:not([hidden])) header>.brand,body:not(
 @media(max-width:560px){.matriz-legenda{grid-template-columns:1fr}}
 /* telão: "Saída: VMD reprojetada" numa caixa menor embaixo do título */
 .telao-fonte-vendas .telao-rotulo-saida{display:table;margin:10px auto 0;padding:6px 16px;border:1px solid #8dc83066;border-radius:999px;background:#8dc83014;color:var(--dim);letter-spacing:.08em}
-/* Painel de alertas (telão) com fundo CINZA #605E5C (usuária 15/12/2026: tentou branco e preto, ficou o cinza). Só nesta tela. */
-body.modo-telao{--bg:#605E5C;--surface:#605E5C;--panel:#121212;--border:#2A2F2A;--text:#F4F8EE;--dim:#C9D6BC;--muted:#8A9A80;background:#605E5C;color:var(--text)}
-body.modo-telao #dia-view{background:#605E5C;border-color:transparent;box-shadow:none}
+/* Painel de alertas (telão) com fundo PRETO (usuária 15/12/2026: branco e cinza não; preto). Só nesta tela. */
+body.modo-telao{--bg:#000000;--surface:#000000;--panel:#121212;--border:#2A2F2A;--text:#F4F8EE;--dim:#C9D6BC;--muted:#8A9A80;background:#000000;color:var(--text)}
+body.modo-telao #dia-view{background:#000000;border-color:transparent;box-shadow:none}
 body.modo-telao .telao-fonte-vendas{color:#EEFE7A}
 body.modo-telao .telao-fonte-vendas .telao-rotulo-saida{background:#121212;border-color:#8dc83066;color:var(--dim)}
 body.modo-telao #sync-status{background:#121212;color:var(--text);border:1px solid var(--border)}
 body.modo-telao .matriz-risco thead th{background:#161816;color:var(--dim)}
 body.modo-telao .matriz-risco tbody th{background:transparent;color:var(--text)}
 body.modo-telao .matriz-risco tr.regiao-linha th{background:#8dc8301f;color:#EEFE7A}
-body.modo-telao .matriz-risco td.vazio{color:#B5B3B0}
+body.modo-telao .matriz-risco td.vazio{color:#555}
 body.modo-telao .matriz-legenda>div{background:#0E0E0E;color:var(--muted)}
 body.modo-telao #dia-fechar{color:var(--dim);border-color:var(--border);background:transparent}
-/* Faixa atrás do título "Painel de alertas" (usuária 15/12/2026: "uma faixa no fundo, pra destacar") — azul escuro; o fundo da tela é o cinza #605E5C */
-body.modo-telao #dia-view .section-title>div:first-child{background:linear-gradient(135deg,#0A1628,#12284A 55%,#0A1628);border:1px solid #23406B;border-radius:14px;padding:clamp(14px,1.4vw,26px) 16px}
+/* Faixa atrás do título "Painel de alertas" (usuária 15/12/2026: "uma faixa no fundo, pra destacar") — cinza #605E5C; o fundo da tela é PRETO (cinza no fundo: "horrível") */
+body.modo-telao #dia-view .section-title>div:first-child{background:#605E5C;border:1px solid #7A7876;border-radius:14px;padding:clamp(14px,1.4vw,26px) 16px}
