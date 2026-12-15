@@ -2766,10 +2766,17 @@
     },
     // Cadastros lidos na abertura: com ETag (ver lerComEtag) — sem mudança desde a última abertura, não descem.
     carregarTransportadores: () => lerComEtag('transportadores'),
-    salvarTransportadores: async (lista) => {
-      await set(ref(db, 'transportadores'), lista);
+    // Aplica as mudanças de um cadastro em lista (transportadores, bases, fornecedores, leadtimes,
+    // metasShareRegional) sobre a versão ATUAL do Firebase, numa transação — nunca a lista inteira da
+    // aba (ver persistirCadastro). `aplicar` recebe e devolve a lista; pode rodar mais de uma vez
+    // (a 1ª costuma vir vazia, palpite do SDK). Devolve a lista como ficou no banco.
+    mesclarCadastro: async (caminho, aplicar) => {
+      const emLista = val => (Array.isArray(val) ? val : Object.values(val || {})).filter(Boolean);
+      const resultado = await runTransaction(ref(db, caminho), atual => aplicar(emLista(atual)));
+      return emLista(resultado.snapshot.val());
     },
     carregarBases: () => lerComEtag('bases'),
+    // salvarBases/salvarFornecedores: só para a carga inicial (banco vazio). Alteração vai por mesclarCadastro.
     salvarBases: async (lista) => {
       await set(ref(db, 'bases'), lista);
     },
@@ -2778,9 +2785,6 @@
       await set(ref(db, 'fornecedores'), lista);
     },
     carregarLeadtimes: () => lerComEtag('leadtimes'),
-    salvarLeadtimes: async (lista) => {
-      await set(ref(db, 'leadtimes'), lista);
-    },
     carregarVeiculosDedicados: () => lerComEtag('veiculosDedicados'),
     salvarVeiculosDedicados: async (lista) => {
       await set(ref(db, 'veiculosDedicados'), lista);
@@ -2805,9 +2809,6 @@
     // mapa chaveado), mesmo motivo de leadtimes/veiculosDedicados: nome de transportadora
     // pode ter caractere inválido como chave do RTDB.
     carregarMetasShareRegional: () => lerComEtag('metasShareRegional'),
-    salvarMetasShareRegional: async (lista) => {
-      await set(ref(db, 'metasShareRegional'), lista);
-    },
     // Tabela de Frete (trecho origem/destino × transportador). Mapa chaveado por ID gerado
     // (push key), não lista como leadtimes: cada gravação mexe só no trecho/vínculo alterado
     // (update multi-path), sem regravar a tabela inteira por cima da edição de outro
@@ -10000,16 +10001,15 @@ async function carregarTransportadoresFirebase() {
     const raw = await window._fb.carregarTransportadores();
     if (raw !== null && raw !== undefined) {
       transportadores = (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean).map(normalizarTransportador);
+      marcarCadastroLido('transportadores');
     }
   } catch (e) { console.error('Erro ao carregar transportadores:', e); }
 }
 
 // Aba dona de cada cadastro — rede de segurança do modo só visualização (as ações já conferem exigirEdicaoAba;
 // aqui é silencioso porque também roda sozinho, ex.: migração de status ao carregar os veículos).
-const ABA_DO_CADASTRO = {
-  salvarTransportadores: 4, salvarBases: 5, salvarFornecedores: 6, salvarVeiculosDedicados: 7,
-  salvarLeadtimes: 8, salvarMetasShareRegional: 9,
-};
+// Os cadastros gravados por diferença têm a aba em CADASTROS (abaixo).
+const ABA_DO_CADASTRO = { salvarVeiculosDedicados: 7 };
 
 async function persistirEmFirebase(metodo, dados, label) {
   if (!window._fb?.[metodo]) return;
@@ -10022,9 +10022,172 @@ async function persistirEmFirebase(metodo, dados, label) {
   } catch (e) { console.error(`Erro ao salvar ${label}:`, e); }
 }
 
-async function persistirTransportadores() {
-  await persistirEmFirebase('salvarTransportadores', transportadores, 'transportadores');
+// ── CADASTROS GRAVADOS POR DIFERENÇA ──
+// Estas listas só são lidas na abertura da página. Até 15/12/2026 cada gravação regravava a lista inteira:
+// quem estava com a aba aberta desde antes apagava, sem aviso, o que outra pessoa tinha cadastrado nesse
+// meio-tempo (leadtimes cadastrados "voltavam" para Pendentes no dia seguinte). Agora vai pro Firebase só o
+// que ESTE usuário mudou — registro incluído, campos alterados, registro removido —, aplicado numa transação
+// sobre a versão atual do banco (mesclarCadastro). Mesma ideia de persistirVeiculosDedicados; lá o registro
+// tem id, aqui a identidade é a `chave` (a mesma combinação que a tela não deixa repetir).
+//   base      = a lista como estava na última leitura/gravação; o que difere dela é do usuário
+//   pendentes = mudanças ainda não confirmadas pelo servidor, na ordem em que foram feitas
+//   editando  = modal aberto guardando a POSIÇÃO do registro: não troca a lista por baixo dele
+const CADASTROS = {
+  transportadores: {
+    rotulo: 'transportadores', aba: 4, chave: t => [t.nomeFantasia || t.razaoSocial],
+    ler: () => transportadores, trocar: l => { transportadores = l.map(normalizarTransportador); },
+    editando: () => editingTranspIdx != null, desenhar: () => renderTransportadoresTable(),
+  },
+  bases: {
+    rotulo: 'bases', aba: 5, chave: b => [b.nomeMis],
+    ler: () => bases, trocar: l => { bases = l; },
+    editando: () => editingBaseIdx != null, desenhar: () => renderBasesTable(),
+  },
+  fornecedores: {
+    rotulo: 'fornecedores', aba: 6, chave: f => [f.origem, f.baseAtendimento],
+    ler: () => fornecedores, trocar: l => { fornecedores = l; },
+    editando: () => editingFornecedorIdx != null, desenhar: () => renderFornecedoresTable(),
+  },
+  leadtimes: {
+    rotulo: 'leadtimes', aba: 8, chave: l => [l.origemCidade, l.origemUf, l.destinoCidade, l.destinoUf],
+    ler: () => leadtimes, trocar: l => { leadtimes = l; },
+    editando: () => editingLeadtimeIdx != null, desenhar: () => { renderLeadtimeTable(); renderLeadtimesPendentes(); },
+  },
+  metasShareRegional: {
+    rotulo: 'metas de share', aba: 9, chave: m => [m.transportador, m.regional],
+    ler: () => metasShareRegional, trocar: l => { metasShareRegional = l; },
+    // Sem redesenho: a tabela é de campos digitáveis e redesenhar apagaria o que está sendo digitado no próximo.
+    editando: () => false, desenhar: () => {},
+  },
+};
+Object.values(CADASTROS).forEach(cad => Object.assign(cad, { base: [], pendentes: [], envio: null }));
+const AVISO_GRAVACAO_LENTA_MS = 15000;
+
+const copiarCadastro = lista => JSON.parse(JSON.stringify(lista));
+
+// Texto comparável de um valor: o Firebase devolve os campos em ordem alfabética e não guarda nulo nem lista vazia.
+function textoComparavel(valor) {
+  return JSON.stringify(valor, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).filter(([, x]) => x != null && !(Array.isArray(x) && !x.length)).sort(([a], [b]) => (a < b ? -1 : 1)))
+    : v);
 }
+
+function marcarCadastroLido(nome) {
+  const cad = CADASTROS[nome];
+  cad.base = copiarCadastro(cad.ler());
+}
+
+// chave do registro -> posição na lista. O "#n" separa registros repetidos (VIBRA/ARAUCARIA está 2x em
+// Fornecedores): sem ele, um sumiria dentro do outro.
+function indexarCadastro(cad, lista) {
+  const vezes = new Map(), indice = new Map();
+  lista.forEach((registro, i) => {
+    const chave = JSON.stringify(cad.chave(registro).map(s => String(s ?? '').trim().toLowerCase()));
+    vezes.set(chave, (vezes.get(chave) || 0) + 1);
+    indice.set(chave + '#' + vezes.get(chave), i);
+  });
+  return indice;
+}
+
+// O que mudou de `antes` para `agora`: {gravar: [{chave, de?, registro, campos}], removidos: [chave...]}, ou
+// null. `campos` = só os alterados, para não desfazer o que outra pessoa mudou em outro campo do registro.
+function diferencaCadastro(cad, antes, agora) {
+  const indiceAntes = indexarCadastro(cad, antes), indiceAgora = indexarCadastro(cad, agora);
+  const camposAlterados = (registro, anterior) => Object.fromEntries(
+    Object.entries(registro).filter(([campo, valor]) => textoComparavel(valor) !== textoComparavel(anterior[campo])));
+  const removidos = [...indiceAntes.keys()].filter(k => !indiceAgora.has(k));
+  const novos = [...indiceAgora.keys()].filter(k => !indiceAntes.has(k));
+  // Cada gravação é uma ação do usuário: sumiu uma chave e surgiu outra = o registro teve a chave editada.
+  // Fica na mesma posição (Fornecedores usa a 1ª unidade com o mesmo nome como reserva — ver buscarFornecedorDaViagem).
+  const renomeado = removidos.length === 1 && novos.length === 1 ? removidos.pop() : undefined;
+  const gravar = [];
+  for (const [chave, i] of indiceAgora) {
+    const registro = agora[i];
+    const de = indiceAntes.has(chave) ? undefined : renomeado;
+    const posAnterior = indiceAntes.get(de ?? chave);
+    const campos = posAnterior === undefined ? registro : camposAlterados(registro, antes[posAnterior]);
+    if (Object.keys(campos).length) gravar.push({ chave, de, registro, campos });
+  }
+  return gravar.length || removidos.length ? { gravar, removidos } : null;
+}
+
+// Aplica uma mudança numa lista qualquer (a do banco), sem alterar a recebida. Pura: a transação pode repeti-la.
+function aplicarMudancaCadastro(cad, lista, mudanca) {
+  const indice = indexarCadastro(cad, lista);
+  const nova = [...lista];
+  const fora = new Set(mudanca.removidos.map(k => indice.get(k)));
+  for (const { chave, de, registro, campos } of mudanca.gravar) {
+    const posAntiga = de === undefined ? undefined : indice.get(de);
+    const pos = indice.get(chave);
+    if (posAntiga !== undefined) {
+      nova[posAntiga] = { ...nova[posAntiga], ...campos };
+      if (pos !== undefined) fora.add(pos); // outra pessoa já tinha criado a chave nova: fica um só
+    } else if (pos !== undefined) {
+      nova[pos] = { ...nova[pos], ...(de === undefined ? campos : registro) };
+    } else {
+      nova.push(registro); // novo, ou removido por outra pessoa enquanto este usuário editava
+    }
+  }
+  return nova.filter((_, i) => !fora.has(i));
+}
+
+// Grava o que mudou desde a última leitura/gravação. Chamar logo depois de alterar a lista, sem `await` no meio.
+// Devolve true quando o servidor confirmou.
+function persistirCadastro(nome) {
+  const cad = CADASTROS[nome];
+  if (!window._fb?.mesclarCadastro) return Promise.resolve(false);
+  if (!podeEditarAba(cad.aba)) {
+    console.warn(`${cad.rotulo}: não gravado — acesso só de visualização na aba ${nomeAba(cad.aba)}`);
+    return Promise.resolve(false);
+  }
+  const agora = copiarCadastro(cad.ler());
+  const mudanca = diferencaCadastro(cad, cad.base, agora);
+  cad.base = agora;
+  if (mudanca) cad.pendentes.push(mudanca);
+  // Um envio por vez; o que for alterado durante ele entra na volta seguinte do laço.
+  if (!cad.envio) cad.envio = enviarCadastro(cad, nome).finally(() => { cad.envio = null; });
+  return cad.envio;
+}
+
+async function enviarCadastro(cad, caminho) {
+  if (!cad.pendentes.length) return true;
+  mostrarStatus('saving', `Salvando ${cad.rotulo}...`);
+  // Sem internet a transação não falha, fica esperando a conexão voltar: avisa antes que a pessoa feche a página.
+  const avisoLento = setTimeout(() => alert(
+    `O servidor ainda não confirmou a gravação do cadastro de ${cad.rotulo}. Confira sua internet e não feche nem recarregue a página até aparecer "salvo" no alto da tela.`),
+    AVISO_GRAVACAO_LENTA_MS);
+  try {
+    while (cad.pendentes.length) {
+      const lote = [...cad.pendentes];
+      let noBanco;
+      try {
+        noBanco = await window._fb.mesclarCadastro(caminho, lista => lote.reduce((l, m) => aplicarMudancaCadastro(cad, l, m), lista));
+      } catch (e) {
+        console.error(`Erro ao salvar ${cad.rotulo}:`, e);
+        clearTimeout(avisoLento);
+        mostrarStatus('', `Cadastro de ${cad.rotulo} NÃO salvo`);
+        if (confirm(`⛔ O cadastro de ${cad.rotulo} NÃO foi salvo no servidor.\n\nTentar de novo agora?\n\nSe cancelar, a alteração fica só nesta tela e se perde ao recarregar a página.\n\nDetalhe: ${e?.message || e}`)) continue;
+        return false;
+      }
+      cad.pendentes.splice(0, lote.length);
+      adotarCadastro(cad, noBanco);
+    }
+    mostrarStatus('saved', `Cadastro de ${cad.rotulo} salvo · ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`);
+    return true;
+  } finally { clearTimeout(avisoLento); }
+}
+
+// Traz para a tela o que outras pessoas gravaram, mantendo por cima o que este usuário mudou durante o envio.
+function adotarCadastro(cad, noBanco) {
+  if (cad.editando()) return; // entra na próxima gravação ou recarga
+  const anterior = cad.ler();
+  cad.trocar(cad.pendentes.reduce((l, m) => aplicarMudancaCadastro(cad, l, m), noBanco));
+  if (textoComparavel(cad.ler()) === textoComparavel(anterior)) { cad.trocar(anterior); return; }
+  cad.base = copiarCadastro(cad.ler());
+  if (activeTab === cad.aba) cad.desenhar();
+}
+
+async function persistirTransportadores() { return persistirCadastro('transportadores'); }
 
 // ── CADASTRO DE BASES (carga única, somente consulta) ──
 const BASES_SEED = [
@@ -10071,11 +10234,12 @@ async function carregarBasesFirebase() {
   try {
     const raw = await window._fb.carregarBases();
     if (raw !== null && raw !== undefined) {
-      bases = Array.isArray(raw) ? raw : Object.values(raw);
+      bases = (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean);
     } else {
       bases = [...BASES_SEED];
       await window._fb.salvarBases(bases);
     }
+    marcarCadastroLido('bases');
   } catch (e) { console.error('Erro ao carregar bases:', e); }
 }
 
@@ -10197,9 +10361,7 @@ async function removerBase(idx) {
   await persistirBases();
 }
 
-async function persistirBases() {
-  await persistirEmFirebase('salvarBases', bases, 'bases');
-}
+async function persistirBases() { return persistirCadastro('bases'); }
 
 const FORNECEDORES_SEED = [
   {"origem": "EVO NARANDIBA", "baseAtendimento": "NARANDIBA", "cidade": "NARANDIBA", "uf": "SP", "cnpj": "61.149.589/0046-80", "codSap": "1000113"},
@@ -10510,11 +10672,12 @@ async function carregarFornecedoresFirebase() {
   try {
     const raw = await window._fb.carregarFornecedores();
     if (raw !== null && raw !== undefined) {
-      fornecedores = Array.isArray(raw) ? raw : Object.values(raw);
+      fornecedores = (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean);
     } else {
       fornecedores = FORNECEDORES_SEED.map(f => ({ ...f }));
       await window._fb.salvarFornecedores(fornecedores);
     }
+    marcarCadastroLido('fornecedores');
   } catch (e) { console.error('Erro ao carregar fornecedores:', e); }
 }
 
@@ -10522,7 +10685,8 @@ async function carregarLeadtimesFirebase() {
   if (!window._fb?.carregarLeadtimes) return;
   try {
     const raw = await window._fb.carregarLeadtimes();
-    leadtimes = raw ? (Array.isArray(raw) ? raw : Object.values(raw)) : [];
+    leadtimes = raw ? (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean) : [];
+    marcarCadastroLido('leadtimes');
   } catch (e) { console.error('Erro ao carregar leadtimes:', e); }
 }
 
@@ -10530,13 +10694,12 @@ async function carregarMetasShareRegionalFirebase() {
   if (!window._fb?.carregarMetasShareRegional) return;
   try {
     const raw = await window._fb.carregarMetasShareRegional();
-    metasShareRegional = raw ? (Array.isArray(raw) ? raw : Object.values(raw)) : [];
+    metasShareRegional = raw ? (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean) : [];
+    marcarCadastroLido('metasShareRegional');
   } catch (e) { console.error('Erro ao carregar metas de share regional:', e); }
 }
 
-async function persistirMetasShareRegional() {
-  await persistirEmFirebase('salvarMetasShareRegional', metasShareRegional, 'metas de share regional');
-}
+async function persistirMetasShareRegional() { return persistirCadastro('metasShareRegional'); }
 
 function renderChipsJanelaCarregamentoTabela(f) {
   const dias = f.diasCarregamento ?? diasCarregamentoPadrao(f.origem);
@@ -10689,9 +10852,7 @@ async function removerFornecedor(idx) {
   await persistirFornecedores();
 }
 
-async function persistirFornecedores() {
-  await persistirEmFirebase('salvarFornecedores', fornecedores, 'fornecedores');
-}
+async function persistirFornecedores() { return persistirCadastro('fornecedores'); }
 
 // ── CADASTRO DE LEADTIME (origem/destino) ──
 function renderLeadtimeTable() {
@@ -10796,9 +10957,7 @@ async function removerLeadtime(idx) {
   await persistirLeadtimes();
 }
 
-async function persistirLeadtimes() {
-  await persistirEmFirebase('salvarLeadtimes', leadtimes, 'leadtimes');
-}
+async function persistirLeadtimes() { return persistirCadastro('leadtimes'); }
 
 // ── LEADTIMES PENDENTES DE CADASTRO ──
 // Consolida, por rota (Origem cidade/UF x Destino cidade/UF), as viagens ativas e não-CIF
@@ -10863,7 +11022,7 @@ function processarArquivoLeadtime(file) {
   if (!exigirEdicaoAba(8)) return;
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = function(e) {
+  reader.onload = async function(e) {
     try {
       const data = new Uint8Array(e.target.result);
       const wb = XLSX.read(data, { type: 'array' });
@@ -10924,7 +11083,7 @@ function processarArquivoLeadtime(file) {
 
       renderLeadtimeTable();
       renderLeadtimesPendentes();
-      persistirLeadtimes();
+      if (!await persistirLeadtimes()) return; // a falha já foi avisada
 
       mostrarStatus('saved', `${importados} novo(s) e ${atualizados} atualizado(s) a partir de "${file.name}"`);
     } catch(err) {
@@ -20048,7 +20207,7 @@ function processarArquivoFornecedores(file) {
   if (!exigirEdicaoAba(6)) return;
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = function(e) {
+  reader.onload = async function(e) {
     try {
       const data = new Uint8Array(e.target.result);
       const wb = XLSX.read(data, { type: 'array' });
@@ -20110,7 +20269,7 @@ function processarArquivoFornecedores(file) {
       }
 
       renderFornecedoresTable();
-      persistirFornecedores();
+      if (!await persistirFornecedores()) return; // a falha já foi avisada
 
       mostrarStatus('saved', `${importados} novo(s) e ${atualizados} atualizado(s) a partir de "${file.name}"`);
     } catch(err) {
