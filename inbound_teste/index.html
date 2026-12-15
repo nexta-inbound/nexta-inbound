@@ -8081,6 +8081,13 @@ function valorOrigemFiltro(item) {
   return (item.origem || '') + (item.base ? ` (${item.base})` : '');
 }
 
+// Destino como texto. No Frete Retorno o destino é um fornecedor, e o nome se repete entre
+// terminais ("NEXTA"): quem diz qual é a base de atendimento, em destinoBase. Só o retorno tem
+// esse campo — nas demais viagens é o próprio Nome MIS da base.
+function valorDestinoFiltro(v) {
+  return (v.destino || '') + (v.destinoBase ? ` (${v.destinoBase})` : '');
+}
+
 // UF vem do Cadastro de Fornecedores, resolvida por CNPJ (mais preciso) ou por
 // origem + base de atendimento — mesma chave usada em atualizarCnpjOrigemNovaCad().
 function valorUfOrigemFiltro(item) {
@@ -9373,7 +9380,7 @@ function passaFiltrosViagem(v, f, ignorar = '') {
   if (ignorar !== 'programador' && f.programadores.size && !f.programadores.has(valorProgramadorFiltro(v))) return false;
   if (ignorar !== 'uf' && f.ufs.size && !f.ufs.has(valorUfOrigemFiltro(v))) return false;
   if (ignorar !== 'origem' && f.origens.size && !f.origens.has(valorOrigemFiltro(v))) return false;
-  if (ignorar !== 'destino' && f.destinos.size && !f.destinos.has(v.destino)) return false;
+  if (ignorar !== 'destino' && f.destinos.size && !f.destinos.has(valorDestinoFiltro(v))) return false;
   if (ignorar !== 'regional' && f.regionais.size && !f.regionais.has(valorRegionalFiltro(v))) return false;
   if (f.transp && !(v.transportador || '').toLowerCase().includes(f.transp)) return false;
   if (f.buscaTermos.length) {
@@ -9447,7 +9454,7 @@ function atualizarOpcoesFiltrosViagem(f, fonte = viagens) {
   ));
   msVDestino?.setOptions(valoresUnicosOrdenados(
     fonte.filter(v => passaFiltrosViagem(v, f, 'destino')),
-    v => v.destino
+    valorDestinoFiltro
   ));
   msVRegional?.setOptions(valoresUnicosOrdenados(
     fonte.filter(v => passaFiltrosViagem(v, f, 'regional')),
@@ -9465,7 +9472,7 @@ function valorOrdenacao(v, coluna) {
     case 'pedidoMis':      return v.cadenciaOrigem || '';
     case 'produto':        return v.produto || '';
     case 'origem':         return v.origem || '';
-    case 'destino':        return v.destino || '';
+    case 'destino':        return valorDestinoFiltro(v);
     case 'dataDesejada':   return parseDMY(v.dtCarreg) || new Date(8640000000000000);
     case 'dataProgramacao':return parseDMY(v.dtCarregProg || v.dtCarreg) || new Date(8640000000000000);
     case 'volume':         return v.volume || 0;
@@ -9835,7 +9842,7 @@ function renderViagensTable() {
           ${v.cnpjOrigem ? `<br><span style="color:var(--text-dim);font-family:monospace;font-size:10px">${esc(v.cnpjOrigem)}</span>` : ''}
           ${seloCadastroFornecedor(v)}
         </td>
-        <td class="cell-truncate" data-label="Destino" title="${esc(v.destino + (v.cnpjDestino ? ' · ' + v.cnpjDestino : ''))}">
+        <td class="cell-truncate" data-label="Destino" title="${esc(valorDestinoFiltro(v) + (v.cnpjDestino ? ' · ' + v.cnpjDestino : ''))}">
           ${renderSeletorDestino(v, realIdx)}
         </td>
         <td class="cell-periodo col-data-desejada"${(isTransportador() || cancelada) ? '' : ` style="cursor:pointer" onclick="abrirModalDataDesejada(${realIdx})" title="Clique para editar a Data Desejada"`}>
@@ -14294,7 +14301,7 @@ function renderUtilizacaoSemanal(veiculoId) {
     const bloqueado = indisponibilidadeBloqueiaNoDia(veiculoId, d);
     const apenasNota = !!indisp && !bloqueado; // status:'' — observação anexada, veículo continua disponível
     const iso = d.toISOString().slice(0, 10);
-    let titulo = ocupado ? viagensNoDia.map(v => `${v.idViagem} · ${v.destino}`).join('\n') : 'Livre — clique para marcar um status ou observação';
+    let titulo = ocupado ? viagensNoDia.map(v => `${v.idViagem} · ${valorDestinoFiltro(v)}`).join('\n') : 'Livre — clique para marcar um status ou observação';
     // Viagem real de Frete Retorno ocupando o dia conta como RV mesmo sem marcação manual
     // de indisponibilidade (ver diaRetornoVazioNexta) — mesmo código/cor do RV manual.
     const retornoVazioReal = !bloqueado && viagensNoDia.some(v => v.produto === PRODUTO_RETORNO_VAZIO);
@@ -14569,10 +14576,10 @@ function renderLegendaStatusFrota(infos) {
 // viagem (que costuma vir como "FORNECEDOR (BASE)" — verboso demais pro card). Sem
 // cadastro encontrado, cai pro nome cru mesmo (v.origem/v.destino) em vez de sumir.
 function cidadeOrigemViagem(v) {
-  return buscarFornecedorDaViagem(v)?.cidade || v.origem;
+  return pontosDaViagem(v).origem.cidade || v.origem;
 }
 function cidadeDestinoViagem(v) {
-  return buscarBaseDaViagem(v)?.cidade || v.destino;
+  return pontosDaViagem(v).destino.cidade || v.destino;
 }
 
 // Limite (horas) até o qual o tempo parado em T2/T4 (aguardando carga/descarga) ainda
@@ -15109,7 +15116,7 @@ async function confirmarIndisponibilidade() {
     if (diasComViagem.length) {
       const lista = diasComViagem.map(iso => {
         const vs = viagensDoVeiculoNoDia(veiculoId, new Date(iso + 'T00:00:00'));
-        return `${new Date(iso + 'T00:00:00').toLocaleDateString('pt-BR')}: ${vs.map(v => `${v.idViagem} · ${v.destino}`).join(', ')}`;
+        return `${new Date(iso + 'T00:00:00').toLocaleDateString('pt-BR')}: ${vs.map(v => `${v.idViagem} · ${valorDestinoFiltro(v)}`).join(', ')}`;
       }).join('\n');
       if (!confirm(`${diasComViagem.length} dia(s) já têm viagem(ns) alocada(s) a este veículo:\n\n${lista}\n\nMarcar mesmo assim? (isso não cancela as viagens já alocadas — só bloqueia novas alocações nesses dias)`)) return;
     }
@@ -16439,7 +16446,7 @@ function abrirModalDataDesejada(realIdx) {
   if (v.status === 'Viagem Finalizada') { alert('Viagem finalizada — a Data Desejada não pode mais ser alterada.'); return; }
   if (bloqueadoPorCancelamento(v)) return;
   _ddRealIdx = realIdx;
-  document.getElementById('dd-viagem-label').textContent = `Viagem ${v.idViagem} · ${v.origem || ''} → ${v.destino || ''}`;
+  document.getElementById('dd-viagem-label').textContent = `Viagem ${v.idViagem} · ${v.origem || ''} → ${valorDestinoFiltro(v)}`;
   document.getElementById('dd-carreg').value = dataDmyParaIso(v.dtCarreg);
   document.getElementById('dd-desc').value = dataDmyParaIso(v.dtDesc);
   // Backlog puro (ver viagemTemProgramacao) aplica direto sem perguntar (ver
@@ -17678,8 +17685,7 @@ function renderExport() {
   const tbody = document.getElementById('exportBody');
   tbody.innerHTML = filtradas.map(v => {
     const mon = monitoramentoHerrlog[v.idViagem] || null;
-    const fornecedor = buscarFornecedorDaViagem(v);
-    const baseDestino = buscarBaseDaViagem(v);
+    const pontos = pontosDaViagem(v);
     const envioIncerto = Boolean(v.herrlogImportIncertoEm);
     const cancelamentoPendente = Boolean(
       v.herrlogReprocessamentoPendente
@@ -17707,9 +17713,9 @@ function renderExport() {
         <td>${renderCadastroPlaca(v.placa)}</td>
         <td>${prodTag(v.produto)}</td>
         <td>${v.origem}${v.base ? `<span style="color:var(--text-muted)"> (${v.base})</span>` : ''}</td>
-        <td>${renderBadgeCadastroCliente(fornecedor?.codSap)}</td>
+        <td>${renderBadgeCadastroCliente(pontos.origem.codigo)}</td>
         <td>${v.destino}${v.destinoBase ? `<span style="color:var(--text-muted)"> (${v.destinoBase})</span>` : ''}</td>
-        <td>${renderBadgeCadastroCliente(baseDestino?.idHerrlog)}</td>
+        <td>${renderBadgeCadastroCliente(pontos.destino.codigo)}</td>
         <td><strong>${v.dtDesc}</strong></td>
         <td>${v.volume} m³</td>
         <td>${v.transportador}</td>
@@ -18219,7 +18225,7 @@ function passaFiltrosMonitoramento(v, f, ignorar = '') {
   if (ignorar !== 'produto' && f.produtos.size && !f.produtos.has(v.produto)) return false;
   if (ignorar !== 'uf' && f.ufs.size && !f.ufs.has(valorUfOrigemFiltro(v))) return false;
   if (ignorar !== 'origem' && f.origens.size && !f.origens.has(valorOrigemFiltro(v))) return false;
-  if (ignorar !== 'destino' && f.destinos.size && !f.destinos.has(v.destino)) return false;
+  if (ignorar !== 'destino' && f.destinos.size && !f.destinos.has(valorDestinoFiltro(v))) return false;
   if (ignorar !== 'regional' && f.regionais.size && !f.regionais.has(valorRegionalFiltro(v))) return false;
   if (f.transp && !(v.transportador || '').toLowerCase().includes(f.transp)) return false;
   if (f.frota === 'sim' && !v.veiculoDedicadoId) return false;
@@ -18250,7 +18256,7 @@ function atualizarOpcoesFiltrosMonitoramento(monitoradas, f) {
     monitoradas.filter(v => passaFiltrosMonitoramento(v, f, 'origem')), valorOrigemFiltro
   ));
   msMonDestino?.setOptions(valoresUnicosOrdenados(
-    monitoradas.filter(v => passaFiltrosMonitoramento(v, f, 'destino')), v => v.destino
+    monitoradas.filter(v => passaFiltrosMonitoramento(v, f, 'destino')), valorDestinoFiltro
   ));
   msMonRegional?.setOptions(valoresUnicosOrdenados(
     monitoradas.filter(v => passaFiltrosMonitoramento(v, f, 'regional')), valorRegionalFiltro
@@ -18278,7 +18284,7 @@ function valorOrdenacaoMon(l, coluna) {
     case 'frete':           return v.modal === 'CIF' ? 1 : 0;
     case 'produto':         return v.produto || '';
     case 'origem':          return v.origem || '';
-    case 'destino':         return v.destino || '';
+    case 'destino':         return valorDestinoFiltro(v);
     case 'volume':          return v.volume || 0;
     case 'transportador':   return v.transportador || '';
     case 'frotaDedicada':   return v.veiculoDedicadoId ? 1 : 0;
@@ -18444,7 +18450,7 @@ function renderMonitoramento() {
         <td>${renderBadgeFrete(v)}</td>
         <td class="col-produto">${prodTag(v.produto)}</td>
         <td class="col-origem-dest">${esc(v.origem)}${v.base ? `<span style="color:var(--text-muted)"> (${esc(v.base)})</span>` : ''}</td>
-        <td class="col-origem-dest">${esc(v.destino)}</td>
+        <td class="col-origem-dest">${esc(v.destino)}${v.destinoBase ? `<span style="color:var(--text-muted)"> (${esc(v.destinoBase)})</span>` : ''}</td>
         <td style="font-size:12px">${renderPedagioCelulaMon(v)}</td>
         <td>${v.volume} m³</td>
         <td>${esc(v.transportador)}</td>
@@ -18934,7 +18940,7 @@ function abrirModalAnotacao(idViagem) {
   const v = viagensAtivo().find(x => x.idViagem === idViagem);
   if (!v) return;
   _anotacaoIdViagemAtual = idViagem;
-  document.getElementById('anotacao-viagem-label').textContent = `Viagem ${idViagem} · ${v.origem || ''} → ${v.destino || ''}`;
+  document.getElementById('anotacao-viagem-label').textContent = `Viagem ${idViagem} · ${v.origem || ''} → ${valorDestinoFiltro(v)}`;
   document.getElementById('anotacao-texto').value = '';
   document.getElementById('modalAnotacaoViagem').classList.add('open');
   setTimeout(() => document.getElementById('anotacao-texto').focus(), 50);
@@ -18982,7 +18988,7 @@ function abrirHistoricoAnotacoes(idViagem) {
   if (!v) return;
   _anotacaoIdViagemAtual = idViagem;
   const anotacoes = Array.isArray(v.anotacoes) ? v.anotacoes : [];
-  document.getElementById('historico-anotacoes-label').textContent = `Viagem ${idViagem} · ${v.origem || ''} → ${v.destino || ''}`;
+  document.getElementById('historico-anotacoes-label').textContent = `Viagem ${idViagem} · ${v.origem || ''} → ${valorDestinoFiltro(v)}`;
   document.getElementById('lista-anotacoes').innerHTML = anotacoes.length
     ? anotacoes.slice().reverse().map(formatarAnotacaoItem).join('')
     : '<div style="color:var(--text-muted)">Nenhuma anotação registrada ainda.</div>';
@@ -19154,6 +19160,25 @@ function buscarBaseDaViagem(v) {
   return bases.find(b => b.nomeMis === v.destino)
     || (v.cnpjDestino && bases.find(b => b.cnpj && soDigitos(b.cnpj) === soDigitos(v.cnpjDestino)))
     || null;
+}
+
+// De onde a viagem sai e aonde ela chega, com a cidade do cadastro e o código do cliente na
+// Herrlog (Fornecedores.codSap / Bases.idHerrlog). Viagem normal: fornecedor → base. No Frete
+// Retorno o caminhão sai vazio da Base e chega no fornecedor, então os dois trocam — sem isso a
+// RV-000004 (15/12/2026, Betim → Paulínia) nasceu na Herrlog com carregamento em Paulínia e
+// descarga em Betim. Mesma regra de codigos_origem_destino() em importar_viagens_herrlog.py
+// (envio automático): mudar nos dois.
+function pontosDaViagem(v) {
+  const retorno = v.produto === PRODUTO_RETORNO_VAZIO;
+  const fornecedor = buscarFornecedorDaViagem(v);
+  const base = buscarBaseDaViagem(v);
+  const pontoFornecedor = { nome: retorno ? v.destino : v.origem, cidade: fornecedor?.cidade, codigo: fornecedor?.codSap };
+  const pontoBase = { nome: retorno ? v.origem : v.destino, cidade: base?.cidade, codigo: base?.idHerrlog };
+  return {
+    fornecedor, base, pontoFornecedor, pontoBase,
+    origem: retorno ? pontoBase : pontoFornecedor,
+    destino: retorno ? pontoFornecedor : pontoBase,
+  };
 }
 
 // ── LEADTIME APLICADO À PROGRAMAÇÃO ──
@@ -19505,16 +19530,12 @@ function exportarHerrlog() {
     if (!confirm(`${provisorias.length} viagem(ns) ainda estão com pedido MIS provisório:\n\n${lista}\n\nExportar assim mesmo?`)) return;
   }
 
-  const resolvidas = prontas.map(v => ({
-    v,
-    fornecedor: buscarFornecedorDaViagem(v),
-    base: buscarBaseDaViagem(v),
-  }));
+  const resolvidas = prontas.map(v => ({ v, ...pontosDaViagem(v) }));
 
   const faltantes = [];
-  resolvidas.forEach(({ v, fornecedor, base }) => {
-    if (!fornecedor) faltantes.push(`Viagem ${v.idViagem}: fornecedor "${v.origem}" sem Código SAP cadastrado em Fornecedores`);
-    if (!base) faltantes.push(`Viagem ${v.idViagem}: base "${v.destino}" sem ID Herrlog cadastrado em Bases`);
+  resolvidas.forEach(({ v, fornecedor, base, pontoFornecedor, pontoBase }) => {
+    if (!fornecedor) faltantes.push(`Viagem ${v.idViagem}: fornecedor "${pontoFornecedor.nome}" sem Código SAP cadastrado em Fornecedores`);
+    if (!base) faltantes.push(`Viagem ${v.idViagem}: base "${pontoBase.nome}" sem ID Herrlog cadastrado em Bases`);
   });
   if (faltantes.length) {
     alert('Não foi possível gerar a planilha — cadastre os dados faltantes antes de exportar:\n\n' + faltantes.join('\n'));
@@ -19530,7 +19551,7 @@ function exportarHerrlog() {
   const linhasViagens = [];
   const linhasEventos = [];
 
-  resolvidas.forEach(({ v, fornecedor, base }) => {
+  resolvidas.forEach(({ v, base, origem, destino }) => {
     const dataCarregamento = parseDataHora(v.dtCarregProg || v.dtCarreg, v.horaCarregProg)
       || parseDataHora(v.dtDescProg || v.dtDesc, v.horaDescProg);
     const dataDescarga = parseDataHora(v.dtDescProg || v.dtDesc, v.horaDescProg) || dataCarregamento;
@@ -19545,14 +19566,14 @@ function exportarHerrlog() {
       'Viagem comum',
     ]);
 
-    linhasEventos.push([v.idViagem, fornecedor.codSap, 'Carregamento', paraSerialExcel(dataCarregamento)]);
+    linhasEventos.push([v.idViagem, origem.codigo, 'Carregamento', paraSerialExcel(dataCarregamento)]);
     if (exigePassagemSemDescarga(v, base)) {
       const dataPassagem = dataDescarga
         ? new Date(dataDescarga.getTime() - PASSAGEM_SEM_DESCARGA_HORAS_ANTES_DESCARGA * 60 * 60 * 1000)
         : null;
       linhasEventos.push([v.idViagem, base.idHerrlog, 'Passagem sem descarga', paraSerialExcel(dataPassagem)]);
     }
-    linhasEventos.push([v.idViagem, base.idHerrlog, 'Descarga', paraSerialExcel(dataDescarga)]);
+    linhasEventos.push([v.idViagem, destino.codigo, 'Descarga', paraSerialExcel(dataDescarga)]);
   });
 
   const wb = XLSX.utils.book_new();
@@ -23304,7 +23325,7 @@ function _hoMontarLinhas() {
       const quem = _hoQuem(h);
       linhas.push({
         quemTipo: quem.tipo, quemNome: quem.nome,
-        data: h.data || '', semana, idViagem: v.idViagem, destino: v.destino || '', produto: v.produto || '',
+        data: h.data || '', semana, idViagem: v.idViagem, destino: valorDestinoFiltro(v), produto: v.produto || '',
         // Carregamento que valia na hora do evento (27/11/2026: a usuária quer ver o 25/11 da recusa da
         // NXT-007751, não a programação de hoje 27/11 → 30/11; coluna de descarga saiu)
         volume: v.volume || '', carregamento: carregNaHora,
