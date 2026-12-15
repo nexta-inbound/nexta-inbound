@@ -571,16 +571,15 @@ body:not(.menu-recolhido):has(> #abas-bar:not([hidden])) header>.brand,body:not(
 @media(max-width:560px){.matriz-legenda{grid-template-columns:1fr}}
 /* telão: "Saída: VMD reprojetada" numa caixa menor embaixo do título */
 .telao-fonte-vendas .telao-rotulo-saida{display:table;margin:10px auto 0;padding:6px 16px;border:1px solid #8dc83066;border-radius:999px;background:#8dc83014;color:var(--dim);letter-spacing:.08em}
-/* Painel de alertas (telão) com fundo branco (usuária 15/12/2026). Só nesta tela; as cores das situações não mudam. */
-body.modo-telao{--bg:#FFFFFF;--surface:#FFFFFF;--panel:#F2F6EE;--border:#D6E0CC;--text:#18261C;--dim:#3D5434;--muted:#6A7E5C;background:#FFFFFF;color:var(--text)}
-body.modo-telao #dia-view{background:#FFFFFF;border-color:transparent;box-shadow:none}
-body.modo-telao .telao-fonte-vendas{color:#2F5410}
-body.modo-telao .telao-fonte-vendas .telao-rotulo-saida{background:#F2F6EE;border-color:#B9CCA6;color:#3D5434}
-body.modo-telao #sync-status{background:#F2F6EE;color:var(--text);border:1px solid var(--border)}
-body.modo-telao .matriz-risco thead th{background:#EEF3E8;color:#3D5434}
-body.modo-telao .matriz-risco tbody th{background:transparent;color:#18261C}
-body.modo-telao .matriz-risco tr.regiao-linha th{background:#E3EEDA;color:#2F5410}
-body.modo-telao .matriz-risco td.vazio{color:#9AAA8E}
-body.modo-telao .matriz-risco td button:hover,body.modo-telao .matriz-risco td button:focus-visible{outline-color:#2F5410}
-body.modo-telao .matriz-legenda>div{background:#F7FAF4;color:#3D5434}
-body.modo-telao #dia-fechar{color:#3D5434;border-color:var(--border)}
+/* Painel de alertas (telão) com fundo PRETO (usuária 15/12/2026: tentou branco, "coloca preto mesmo"). Só nesta tela. */
+body.modo-telao{--bg:#000000;--surface:#000000;--panel:#121212;--border:#2A2F2A;--text:#F4F8EE;--dim:#C9D6BC;--muted:#8A9A80;background:#000000;color:var(--text)}
+body.modo-telao #dia-view{background:#000000;border-color:transparent;box-shadow:none}
+body.modo-telao .telao-fonte-vendas{color:#EEFE7A}
+body.modo-telao .telao-fonte-vendas .telao-rotulo-saida{background:#121212;border-color:#8dc83066;color:var(--dim)}
+body.modo-telao #sync-status{background:#121212;color:var(--text);border:1px solid var(--border)}
+body.modo-telao .matriz-risco thead th{background:#161816;color:var(--dim)}
+body.modo-telao .matriz-risco tbody th{background:transparent;color:var(--text)}
+body.modo-telao .matriz-risco tr.regiao-linha th{background:#8dc8301f;color:#EEFE7A}
+body.modo-telao .matriz-risco td.vazio{color:#555}
+body.modo-telao .matriz-legenda>div{background:#0E0E0E;color:var(--muted)}
+body.modo-telao #dia-fechar{color:var(--dim);border-color:var(--border);background:transparent}
