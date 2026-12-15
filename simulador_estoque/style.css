@@ -583,5 +583,5 @@ body.modo-telao .matriz-risco tr.regiao-linha th{background:#8dc8301f;color:#EEF
 body.modo-telao .matriz-risco td.vazio{color:#555}
 body.modo-telao .matriz-legenda>div{background:#0E0E0E;color:var(--muted)}
 body.modo-telao #dia-fechar{color:var(--dim);border-color:var(--border);background:transparent}
-/* Faixa atrás do título "Painel de alertas" (usuária 15/12/2026: "uma faixa no fundo, pra destacar") — azul escuro (ela: "num cinza, num azul escuro") */
-body.modo-telao #dia-view .section-title>div:first-child{background:linear-gradient(135deg,#0A1628,#12284A 55%,#0A1628);border:1px solid #23406B;border-radius:14px;padding:clamp(14px,1.4vw,26px) 16px}
+/* Faixa atrás do título "Painel de alertas" (usuária 15/12/2026: "uma faixa no fundo, pra destacar") — cinza #605E5C (escolha dela, 15/12/2026) */
+body.modo-telao #dia-view .section-title>div:first-child{background:#605E5C;border:1px solid #7A7876;border-radius:14px;padding:clamp(14px,1.4vw,26px) 16px}
