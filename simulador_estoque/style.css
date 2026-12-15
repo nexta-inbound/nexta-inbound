@@ -564,8 +564,8 @@ body.menu-recolhido .abas-bar button[data-aba-alvo]{justify-content:center;paddi
 body:not(.menu-recolhido):has(> #abas-bar:not([hidden])) header>.brand,body:not(.menu-recolhido):has(> #abas-bar:not([hidden])) header>.divider{display:none}
 @media(max-width:760px){body:has(> #abas-bar:not([hidden])) header>.brand{display:flex!important}}
 /* Tanque cheio nos Alertas (usuária 15/12/2026): roxo */
-.semana-barra .cheio,.matriz-risco td.cheio button,.ranking-barra.cheio{background:#A855F7;color:#fff}
-.matriz-legenda .cheio{border-left-color:#A855F7}
+.semana-barra .cheio,.matriz-risco td.cheio button,.ranking-barra.cheio{background:#A21CAF;color:#fff}
+.matriz-legenda .cheio{border-left-color:#A21CAF}
 .matriz-legenda{grid-template-columns:repeat(5,minmax(0,1fr))}
 @media(max-width:1200px){.matriz-legenda{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:560px){.matriz-legenda{grid-template-columns:1fr}}
