@@ -83,7 +83,8 @@
       if (critico && primeiroCritico === null) primeiroCritico = i;
       if (!critico && content.min !== null && fechamento <= content.min) atencao = true;
       if (fechamento < 0 && ruptura === null) ruptura = i;
-      picos.push(i === inicio ? Math.max(resultado[i].opening, fechamento) : fechamento);
+      // Pro "Tanque cheio": o que chega no dia e quanto fica no tanque logo depois de descarregar.
+      picos.push({chegada: resultado[i].incoming || 0, aposDescarga: resultado[i].opening + (resultado[i].incoming || 0)});
     }
     const situacao = primeiroCritico !== null ? (primeiroCritico === inicio ? 'critico-hoje' : 'critico') : atencao ? 'atencao' : 'ok';
     // Sem venda prevista (VMD) na janela: fica fora dos Alertas (usuaria, 2026-10-14), mas segue no Cenario.
@@ -126,20 +127,22 @@
       const p = SITUACOES[it.situacao].peso - SITUACOES[atual.pior.situacao].peso;
       if (p < 0 || (p === 0 && it.menor < atual.pior.menor)) atual.pior = it;
     }
-    // Tanque cheio e' da CIDADE (usuaria, 15/12/2026: "ate' a capacidade maxima daquela cidade"): soma o estoque de
-    // todos os depositos/empresas com tanque e compara com a soma dos tanques, dia a dia de hoje ate' D+5. Por
-    // deposito nao daria: em tanque compartilhado a capacidade e' dividida por empresa e o estoque nao.
+    // Tanque cheio e' da CIDADE (usuaria, 15/12/2026: "ate' a capacidade maxima daquela cidade") e so' quando TEM
+    // CAMINHAO CHEGANDO que nao cabe ("quero so' se tiver transito acima do estoque mesmo"): num dia de hoje ate' D+5
+    // com entrada, o estoque do inicio do dia + o que chega, somando os depositos com tanque, passa da soma dos
+    // tanques. Acima do tanque sem nada chegando (so' vendendo) nao e' alerta: segue OK/Atencao. Por deposito nao
+    // daria: em tanque compartilhado a capacidade e' dividida por empresa e o estoque nao.
     // Critico continua na frente; tanque cheio fica na frente de Atencao e de OK.
     for (const c of celulas.values()) {
       const comTanque = c.itens.filter(it => it.capacidade > 0);
       if (!comTanque.length || c.pior.situacao.startsWith('critico')) continue;
       const capacidade = comTanque.reduce((t, it) => t + it.capacidade, 0);
-      const dias = Math.max(...comTanque.map(it => it.picos.length));
+      const dias = Math.min(...comTanque.map(it => it.picos.length));
       for (let k = 0; k < dias; k++) {
-        const total = comTanque.reduce((t, it) => t + (it.picos[k] ?? it.picos[it.picos.length - 1]), 0);
-        if (total > capacidade) {
-          c.cheio = {capacidade, total: Math.max(...Array.from({length: dias}, (_, j) => comTanque.reduce((t, it) => t + (it.picos[j] ?? it.picos[it.picos.length - 1]), 0))),
-            dia: iso(indiceHoje() + k)};
+        const chegada = comTanque.reduce((t, it) => t + it.picos[k].chegada, 0);
+        const total = comTanque.reduce((t, it) => t + it.picos[k].aposDescarga, 0);
+        if (chegada > 0 && total > capacidade) {
+          c.cheio = {capacidade, total, chegada, dia: iso(indiceHoje() + k)};
           c.pior = {...c.pior, situacao: 'cheio'};
           break;
         }
@@ -161,7 +164,7 @@
     const it = c.pior;
     const depositos = [...c.itens].sort((a, b) => SITUACOES[a.situacao].peso - SITUACOES[b.situacao].peso || a.menor - b.menor);
     return `<strong>${esc(it.cidade)} · ${esc(it.produto)}</strong><p>${esc(SITUACOES[it.situacao].rotulo)}, de ${dataCurta(it.inicio)} a ${dataCurta(it.fim)}</p>`
-      + (c.cheio ? `<p>Somando os depósitos, chega a ${fmt(c.cheio.total)} m³ para um tanque de ${fmt(c.cheio.capacidade)} m³ (passa em ${dataCurta(c.cheio.dia)}).</p>` : '')
+      + (c.cheio ? `<p>Em ${dataCurta(c.cheio.dia)} chegam ${fmt(c.cheio.chegada)} m³ e, somando os depósitos, o tanque fica com ${fmt(c.cheio.total)} m³ para ${fmt(c.cheio.capacidade)} m³ de capacidade.</p>` : '')
       + `<dl>${depositos.map(d => `<div><dt>${esc(depositoDe(d.registro))} · ${esc(empresaDe(d.registro))}</dt><dd>${esc(SITUACOES[d.situacao].rotulo)} · menor ${fmt(d.menor)} m³ em ${dataCurta(d.diaMenor)}${d.capacidade > 0 ? ` · tanque ${fmt(d.capacidade)} m³` : ''}${d.ruptura ? ` · ruptura ${dataCurta(d.ruptura)}` : ''}</dd></div>`).join('')}</dl>`
       + `<p>Clique para abrir ${depositos.length > 1 ? 'o pior depósito' : 'este depósito'} no simulador.</p>`;
   }
