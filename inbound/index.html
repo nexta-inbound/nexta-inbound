@@ -5041,13 +5041,14 @@
         <input type="time" class="config-input" id="fr-horaSaida" value="12:00" onchange="atualizarChegadaFreteRetorno()">
       </div>
       <div class="modal-field">
-        <div class="modal-label">Data de Chegada <span style="font-weight:400;text-transform:none;letter-spacing:0" title="Calculada automaticamente pelo leadtime da rota, quando cadastrado — sem carregamento, só o deslocamento">(auto, se houver leadtime)</span></div>
-        <input type="date" class="config-input" id="fr-dtChegada">
+        <div class="modal-label">Data de Chegada <span style="font-weight:400;text-transform:none;letter-spacing:0" title="Calculada automaticamente pelo leadtime da rota, quando cadastrado — sem carregamento, só o deslocamento — e ajustada para o horário de recebimento (08h às 15h)">(auto, se houver leadtime)</span></div>
+        <input type="date" class="config-input" id="fr-dtChegada" oninput="mostrarAjusteChegadaFreteRetorno('')">
+        <div id="fr-chegada-janela" style="display:none;font-size:11px;color:var(--warn,#d97706);margin-top:4px"></div>
         <div id="fr-chegada-aviso" style="display:none;font-size:11px;color:var(--danger);margin-top:4px">⚠ Sem leadtime cadastrado para esta rota — preencha a data manualmente ou cadastre em "Leadtime".</div>
       </div>
       <div class="modal-field">
         <div class="modal-label">Hora de Chegada</div>
-        <input type="time" class="config-input" id="fr-horaChegada" value="12:00">
+        <input type="time" class="config-input" id="fr-horaChegada" value="12:00" oninput="mostrarAjusteChegadaFreteRetorno('')">
       </div>
     </div>
 
@@ -15418,36 +15419,48 @@ function origemAtualFreteRetorno() {
   return ref ? ref.destino : document.getElementById('fr-origem-base').value;
 }
 
+// Chegada calculada com o que está preenchido no modal. Passa pela mesma função da edição em
+// Gerir Viagens (recalcularDescargaPorLeadtime: leadtime + folga de domingo + janela das
+// 08h–15h) — até 15/12/2026 aqui era só saída + leadtime, e a viagem nascia com chegada às
+// 18:14 que qualquer ajuste depois jogava pro dia seguinte às 08h.
+// horas: undefined = falta preencher algum campo; null = rota sem leadtime cadastrado.
+function calcularChegadaFreteRetorno() {
+  const origem = origemAtualFreteRetorno();
+  const destino = document.getElementById('fr-destino').value;
+  const destinoBase = document.getElementById('fr-destino-base').value;
+  const dtSaidaIso = document.getElementById('fr-dtSaida').value;
+  if (!origem || !destino || !destinoBase || !dtSaidaIso) return { horas: undefined };
+  const v = {
+    produto: PRODUTO_RETORNO_VAZIO, origem, destino, destinoBase,
+    dtCarregProg: isoParaDMY(dtSaidaIso),
+    horaCarregProg: document.getElementById('fr-horaSaida').value || '12:00',
+  };
+  const horas = recalcularDescargaPorLeadtime(v); // preenche dtDescProg/horaDescProg/descargaAjusteAviso em v
+  return { ...v, horas };
+}
+
+function mostrarAjusteChegadaFreteRetorno(motivo) {
+  const el = document.getElementById('fr-chegada-janela');
+  el.textContent = motivo ? `🕗 Ajustada para as 08h: ${motivo}` : '';
+  el.style.display = motivo ? '' : 'none';
+}
+
 // Data/hora de chegada = saída + leadtime da rota (Origem/Base → Fornecedor/Base de
 // Atendimento), sem somar tempo de carregamento (ver nota em buscarLeadtimeHorasParaViagem)
 // — é só o deslocamento vazio de volta. Sem leadtime cadastrado pra essa rota, não mexe no
 // campo (fica pro usuário preencher manualmente, mesmo padrão do resto do app).
 function atualizarChegadaFreteRetorno() {
   const aviso = document.getElementById('fr-chegada-aviso');
-  const origemNome = origemAtualFreteRetorno();
-  const destinoNome = document.getElementById('fr-destino').value;
-  const destinoBase = document.getElementById('fr-destino-base').value;
-  const dtSaidaIso = document.getElementById('fr-dtSaida').value;
+  mostrarAjusteChegadaFreteRetorno('');
+  const chegada = calcularChegadaFreteRetorno();
   // Sem base de atendimento escolhida ainda, nem tenta — fica esperando o usuário
   // completar o destino (não é "sem leadtime", é "faltando informação").
-  if (!origemNome || !destinoNome || !destinoBase || !dtSaidaIso) { aviso.style.display = 'none'; return; }
-  const horas = buscarLeadtimeHorasParaViagem({
-    produto: PRODUTO_RETORNO_VAZIO,
-    origem: origemNome,
-    destino: destinoNome,
-    destinoBase,
-  });
-  if (horas === null) { aviso.style.display = ''; return; }
+  if (chegada.horas === undefined) { aviso.style.display = 'none'; return; }
+  if (chegada.horas === null) { aviso.style.display = ''; return; }
   aviso.style.display = 'none';
-  const horaSaida = document.getElementById('fr-horaSaida').value || '12:00';
-  const [hh, mm] = horaSaida.split(':').map(Number);
-  const saida = new Date(dtSaidaIso + 'T00:00:00');
-  saida.setHours(hh, mm, 0, 0);
-  const chegada = new Date(saida.getTime() + horas * 60 * 60 * 1000);
-  document.getElementById('fr-dtChegada').value =
-    `${chegada.getFullYear()}-${String(chegada.getMonth() + 1).padStart(2, '0')}-${String(chegada.getDate()).padStart(2, '0')}`;
-  document.getElementById('fr-horaChegada').value =
-    `${String(chegada.getHours()).padStart(2, '0')}:${String(chegada.getMinutes()).padStart(2, '0')}`;
+  document.getElementById('fr-dtChegada').value = chegada.dtDescProg.split('/').reverse().join('-');
+  document.getElementById('fr-horaChegada').value = chegada.horaDescProg;
+  mostrarAjusteChegadaFreteRetorno(chegada.descargaAjusteAviso);
 }
 
 // Reflete a troca de transportador (manual, ou copiado da viagem de referência) na lista de
@@ -15543,6 +15556,10 @@ async function criarViagemFreteRetorno() {
   const vd = veiculosDedicados.find(x => x.id === veiculoDedicadoId);
   const criadoEm = new Date().toISOString();
   const criadoPor = _authUsuarioAtual?.nome || '';
+  // Aviso 🕗 só quando a chegada gravada é a calculada; digitada à mão vale como está.
+  const chegadaCalc = calcularChegadaFreteRetorno();
+  const descargaAjusteAviso = chegadaCalc.dtDescProg === dtDesc && chegadaCalc.horaDescProg === horaChegada
+    ? (chegadaCalc.descargaAjusteAviso || '') : '';
   const novaViagem = {
     idCadencia: '', cadenciaOrigem: '',
     produto: PRODUTO_RETORNO_VAZIO,
@@ -15554,6 +15571,7 @@ async function criarViagemFreteRetorno() {
     cnpjDestino: fornecedorDestino?.cnpj || '',
     dtCarreg, dtDesc, dtCarregProg: dtCarreg, dtDescProg: dtDesc,
     horaCarregProg: horaSaida, horaDescProg: horaChegada,
+    descargaAjusteAviso,
     volume: 0,
     modal: 'FOB',
     // Sem veículo dedicado cadastrado, não dá pra marcar "Frota Dedicada" (status que em
@@ -15575,7 +15593,8 @@ async function criarViagemFreteRetorno() {
     criadoEm, criadoPor,
     historicoProgramacao: [{
       data: criadoEm, usuario: criadoPor,
-      evento: 'Viagem de Frete Retorno criada' + (refViagem ? ` a partir de ${refViagem.idViagem}` : ''),
+      evento: 'Viagem de Frete Retorno criada' + (refViagem ? ` a partir de ${refViagem.idViagem}` : '')
+        + (descargaAjusteAviso ? ` · Descarga ${dtDesc} ${horaChegada}${sufixoAjusteDescarga({ descargaAjusteAviso })}` : ''),
     }],
   };
 
