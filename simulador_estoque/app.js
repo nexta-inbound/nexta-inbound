@@ -7,7 +7,7 @@ const fmt=v=>v===null||v===undefined?'—':Math.round(v).toLocaleString('pt-BR')
 function viagensContadas(r,iso,modal,entrada,comFiltro){const ids=idsTransfEntrada(r);return (D.transitoAoVivo?.[r.bi?.emp_dep]?.[r.bi?.material]?.[iso]?.viagens||[])
  .filter(v=>v.modal===modal&&!ids.has(v.idViagem)&&(v.grupo!=='programado'||(modal==='fob'&&incluiNaoProg(entrada))))
  .filter(v=>!comFiltro||!filtroStatusAtivo()||filtroStatusViagem.has(categoriaViagem(v)));}
-const textoCarretas=n=>`${n} ${n===1?'carreta':'carretas'}`;
+const textoCarretas=n=>`${n} cts`;
 function carretasGrade(k,i){const ent=entradaNoDia($('entrada')?.value||'auto',day(i));if(ent==='cadencia')return'';
  const ids=new Set();for(const r of registrosReais())for(const v of viagensContadas(r,day(i),k,ent,true))ids.add(v.idViagem||`${r.bi?.emp_dep}|${ids.size}`);
  return ids.size?`<small class="carretas" title="Viagens no trânsito ao vivo deste dia">${textoCarretas(ids.size)}</small>`:'';}

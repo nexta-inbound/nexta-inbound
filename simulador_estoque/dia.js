@@ -268,10 +268,10 @@
     const pares = (c, destaque) => {
       if (!c) return '<td class="cons-vazio">—</td><td class="cons-vazio"></td>';
       const p = ocupacao(c), apagado = soAlertas && !destaque && !ehAlerta(p);
-      const est = `<td class="cons-estoque${apagado ? ' cons-apagado' : ''}">${fmt(c.estoque)}${c.transito ? `<small title="Em trânsito de hoje em diante (FOB + CIF com placa, o mesmo da simulação)">🚚 ${fmt(c.transito)}${c.viagens.size ? ` · ${textoCarretas(c.viagens.size)}` : ''}</small>` : ''}</td>`;
-      if (p == null) return est + `<td class="cons-ocup cons-sem${apagado ? ' cons-apagado' : ''}" title="Sem capacidade estabelecida"><span>—</span></td>`;
+      const est = `<td class="cons-estoque${apagado ? ' cons-apagado' : ''}">${fmt(c.estoque)} <span class="cons-un">m³</span>${c.transito ? `<small title="Em trânsito de hoje em diante (FOB + CIF com placa, o mesmo da simulação)">🚚 ${fmt(c.transito)} m³${c.viagens.size ? ` · ${c.viagens.size} cts` : ''}</small>` : ''}</td>`;
+      if (p == null) return est + `<td class="cons-ocup cons-sem${apagado ? ' cons-apagado' : ''}" title="Sem capacidade estabelecida"><span>—</span><small class="cons-tanque">sem capacidade</small></td>`;
       const pct = Math.round(p * 100), faixa = faixaOcupacao(p);
-      return est + `<td class="cons-ocup${apagado ? ' cons-apagado' : ''}" title="${esc(`${fmt(c.estoque)} m³ de ${fmt(c.tanque)} m³ de tanque`)}"><span class="cons-pct ${faixa}">${faixa === 'cons-acima' ? '<span class="cons-aviso" title="Acima da capacidade do tanque">⚠</span>' : ''}${pct}%</span><span class="cons-trilho"><span class="cons-barra ${faixa}" style="width:${Math.min(100, Math.max(2, pct))}%"></span></span></td>`;
+      return est + `<td class="cons-ocup${apagado ? ' cons-apagado' : ''}" title="${esc(`${fmt(c.estoque)} m³ de ${fmt(c.tanque)} m³ de tanque`)}"><span class="cons-pct ${faixa}">${faixa === 'cons-acima' ? '<span class="cons-aviso" title="Acima da capacidade do tanque">⚠</span>' : ''}${pct}%</span><span class="cons-trilho"><span class="cons-barra ${faixa}" style="width:${Math.min(100, Math.max(2, pct))}%"></span></span><small class="cons-tanque" title="Capacidade do tanque considerada na conta">tanque ${fmt(c.tanque)} m³</small></td>`;
     };
     if (!cidades.length) { tabelaCons.innerHTML = `<tbody><tr><td class="cons-vazio">${soAlertas ? 'Nenhuma cidade com ocupação até 20% ou acima da capacidade.' : 'Sem dados para montar a visão.'}</td></tr></tbody>`; return; }
     const totalProduto = p => soma(itens.filter(it => it.produto === p));
@@ -295,8 +295,8 @@
       return `<tr><th><button type="button" class="cons-mais" data-cons-abrir="${esc(cid)}" aria-expanded="${aberta}" title="${aberta ? 'Fechar' : 'Abrir por depósito e empresa'}">${aberta ? '−' : '+'}</button><button type="button" class="cons-cidade${cid === cidadeRanking ? ' selecionada' : ''}" data-cons-cidade="${esc(cid)}">${esc(cid)}</button></th>${colunas.map(([p]) => pares(celula.get(`${cid}|${p}`))).join('')}</tr>`
         + (aberta ? linhasDeposito(cid) : '');
     };
-    tabelaCons.innerHTML = `<colgroup><col class="cons-col-cidade">${colunas.map(() => '<col><col>').join('')}</colgroup><thead><tr><th rowspan="2">Cidade</th>${colunas.map(([, rotulo]) => `<th colspan="2" class="cons-produto">${esc(rotulo)}</th>`).join('')}</tr>
-      <tr>${colunas.map(() => '<th>Estoque</th><th>% ocupação</th>').join('')}</tr></thead>
+    tabelaCons.innerHTML = `<colgroup><col class="cons-col-cidade">${colunas.map(() => '<col><col>').join('')}</colgroup><thead><tr><th rowspan="2" class="cons-th-cidade">Cidade</th>${colunas.map(([, rotulo]) => `<th colspan="2" class="cons-produto">${esc(rotulo)}</th>`).join('')}</tr>
+      <tr>${colunas.map(() => '<th>Estoque (m³)</th><th>% ocupação</th>').join('')}</tr></thead>
       <tbody><tr class="cons-total"><th>Total geral</th>${colunas.map(([p]) => pares(totalProduto(p), true)).join('')}</tr>`
       + REGIONAIS.map(([codigo, rotulo]) => {
         const doGrupo = cidades.filter(cid => regiaoDaCidade.get(cid) === codigo || (codigo === 'OUTRAS' && !REGIONAIS.some(([r]) => r === regiaoDaCidade.get(cid))));
