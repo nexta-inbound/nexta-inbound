@@ -1,10 +1,16 @@
 'use strict';
 const $=id=>document.getElementById(id), E=window.StockEngine;let D=window.ESTOQUE_DATA;
 const fmt=v=>v===null||v===undefined?'—':Math.round(v).toLocaleString('pt-BR');
-// Quantidade de carretas (volume / 60 m³) embaixo do transito (usuaria, 2026-12-14: "divida por 60 pra termos uma ideia").
-const carretas=v=>(Math.max(+v||0,0)/60).toLocaleString('pt-BR',{maximumFractionDigits:1});
-const carretasHtml=v=>(+v||0)>0?`<small class="carretas">${carretas(v)} cts</small>`:'<small class="carretas"></small>';
-document.addEventListener('input',e=>{const t=e.target;if(!t.matches?.('input[data-row="fob"],input[data-row="cif"]'))return;const s=t.nextElementSibling;if(s?.classList.contains('carretas'))s.textContent=(+t.value||0)>0?`${carretas(t.value)} cts`:'';});
+// Quantidade de carretas = viagens reais do transito ao vivo que formam o FOB/CIF (usuaria, 2026-12-14: "n tem logica
+// 7,3 carros", trocou a conta volume / 60). Mesma regra do fresh(): com placa; no "+ Não programado" o FOB sem placa
+// tambem; transferencias de entrada ficam fora (linha propria). comFiltro = respeita o filtro de Status da viagem.
+function viagensContadas(r,iso,modal,entrada,comFiltro){const ids=idsTransfEntrada(r);return (D.transitoAoVivo?.[r.bi?.emp_dep]?.[r.bi?.material]?.[iso]?.viagens||[])
+ .filter(v=>v.modal===modal&&!ids.has(v.idViagem)&&(v.grupo!=='programado'||(modal==='fob'&&incluiNaoProg(entrada))))
+ .filter(v=>!comFiltro||!filtroStatusAtivo()||filtroStatusViagem.has(categoriaViagem(v)));}
+const textoCarretas=n=>`${n} ${n===1?'carreta':'carretas'}`;
+function carretasGrade(k,i){const ent=entradaNoDia($('entrada')?.value||'auto',day(i));if(ent==='cadencia')return'';
+ const ids=new Set();for(const r of registrosReais())for(const v of viagensContadas(r,day(i),k,ent,true))ids.add(v.idViagem||`${r.bi?.emp_dep}|${ids.size}`);
+ return ids.size?`<small class="carretas" title="Viagens no trânsito ao vivo deste dia">${textoCarretas(ids.size)}</small>`:'';}
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=i=>{const d=new Date(D.date+'T12:00:00');d.setDate(d.getDate()+i);return d.toISOString().slice(0,10);};
 const label=i=>new Date(day(i)+'T12:00:00').toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
@@ -594,7 +600,7 @@ function render(rebuild=false){const result=E.calculate(state,n),original=E.calc
   const controlCell=k===entradaKeys[0]?`<th rowspan="${entradaKeys.length}" class="row-controls" id="entrada-controls-cell"></th>`
    :k===saidaKeys[0]?`<th rowspan="${saidaKeys.length+(mostrarInfoGrade&&saidaKeys[0]==='sale'?INFO_VENDAS:0)}" class="row-controls" id="scenario-controls-cell"></th>`:'';
   const rotulo=(k==='fob'?'Trânsito FOB · programado (com placa)':k==='planned'?'Cadência sugerida':l)+horaFonte({fob:'transito',cif:'transito',pump:'cadencia',sale:fonteDaVenda()}[k]);
-  html+=`<tr class="${sign>0?'entry':'exit'}">${controlCell}<th class="row-label">${sign>0?'+':'−'} ${rotulo}</th>`+offsets.map(i=>i<0?`<td class="history${i===0?' today':''}"${['fob','cif'].includes(k)?` data-transito="${k}" data-day="${i}"`:''} title="${k==='sale'?'Venda real do dia (faturamento), igual ao BI':['fob','cif'].includes(k)?'':'Informação histórica da fonte'}">${['fob','cif'].includes(k)?fmt(transitoPassado(i,k))+carretasHtml(transitoPassado(i,k)):fmt(k==='planned'?null:k==='sale'?(vendaRealPassado(i)??estoqueHistoricoDoDia(i)?.sale):estoqueHistoricoDoDia(i)?.[k])}</td>`:`<td class="${i===0?'today':''}"><input type="number" step="any" min="0" data-row="${k}" data-day="${i}" aria-label="${l} ${label(i)}" value="${Math.round(state.movements[k][i])}" title="${esc(sourceNote(k,i))}">${['fob','cif'].includes(k)?carretasHtml(state.movements[k][i]):''}</td>`).join('')+'</tr>';
+  html+=`<tr class="${sign>0?'entry':'exit'}">${controlCell}<th class="row-label">${sign>0?'+':'−'} ${rotulo}</th>`+offsets.map(i=>i<0?`<td class="history${i===0?' today':''}"${['fob','cif'].includes(k)?` data-transito="${k}" data-day="${i}"`:''} title="${k==='sale'?'Venda real do dia (faturamento), igual ao BI':['fob','cif'].includes(k)?'':'Informação histórica da fonte'}">${['fob','cif'].includes(k)?fmt(transitoPassado(i,k))+carretasGrade(k,i):fmt(k==='planned'?null:k==='sale'?(vendaRealPassado(i)??estoqueHistoricoDoDia(i)?.sale):estoqueHistoricoDoDia(i)?.[k])}</td>`:`<td class="${i===0?'today':''}"><input type="number" step="any" min="0" data-row="${k}" data-day="${i}" aria-label="${l} ${label(i)}" value="${Math.round(state.movements[k][i])}" title="${esc(sourceNote(k,i))}">${['fob','cif'].includes(k)?carretasGrade(k,i):''}</td>`).join('')+'</tr>';
   if(k==='sale'){
    html+=infoRow('VMD reprojetada',i=>record.bi?.days[day(i)]?.vmd,true,'vmd');
    html+=infoRow('LE vigente (sem reprojeção)',i=>record.bi?.days?.[day(i)]?.le??record.bi?.semana?.porDia?.[day(i)]?.le,true,'le');
