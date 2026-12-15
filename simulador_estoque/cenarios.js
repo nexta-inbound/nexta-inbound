@@ -192,11 +192,11 @@
  function posicionarOpcoesGrafico(){
   const chart=$('chart'),rotulos=document.querySelector('#grid thead th.row-label');
   if(!chart||!painelGrafico)return;
-  const caixa=chart.getBoundingClientRect(),livre=rotulos?rotulos.getBoundingClientRect().right-caixa.left-70:0;
+  const caixa=rectPagina(chart),livre=rotulos?rectPagina(rotulos).right-caixa.left-70:0;
   const lado=livre>=150;
   opcoesGrafico.classList.toggle('graf-lado',lado);
-  if(lado){painelGrafico.style.position='relative';opcoesGrafico.style.left=(caixa.left-painelGrafico.getBoundingClientRect().left)+'px';
-   opcoesGrafico.style.top=(caixa.top-painelGrafico.getBoundingClientRect().top+8)+'px';opcoesGrafico.style.width=livre+'px';}
+  if(lado){painelGrafico.style.position='relative';opcoesGrafico.style.left=(caixa.left-rectPagina(painelGrafico).left)+'px';
+   opcoesGrafico.style.top=(caixa.top-rectPagina(painelGrafico).top+8)+'px';opcoesGrafico.style.width=livre+'px';}
   else{opcoesGrafico.style.left=opcoesGrafico.style.top=opcoesGrafico.style.width='';}
  }
  window.addEventListener('resize',posicionarOpcoesGrafico);
@@ -274,9 +274,9 @@
   popup.innerHTML=tipo==='fob'||tipo==='cif'?conteudoPopupTransito(index,tipo):tipo==='opening'?conteudoPopupAbertura():conteudoPopupVendas(index);
   input.setAttribute('aria-describedby','sales-popover');
   popup.hidden=false;
-  const rect=input.getBoundingClientRect(),width=popup.offsetWidth,height=popup.offsetHeight;
-  popup.style.left=Math.max(8,Math.min(rect.left,innerWidth-width-8))+'px';
-  popup.style.top=Math.max(8,rect.bottom+height+8<=innerHeight?rect.bottom+8:rect.top-height-8)+'px';
+  const rect=rectPagina(input),t=telaPagina(),width=popup.offsetWidth,height=popup.offsetHeight;
+  popup.style.left=Math.max(8,Math.min(rect.left,t.w-width-8))+'px';
+  popup.style.top=Math.max(8,rect.bottom+height+8<=t.h?rect.bottom+8:rect.top-height-8)+'px';
  }
  // [data-transito]: celulas FOB/CIF dos dias de historico (texto, nao input) — abrem o mesmo popup.
  const salesInput=target=>target instanceof Element?(target.closest('[data-row="sale"], [data-row="fob"], [data-row="cif"], [data-transito], [data-edit-key="sale"], [data-result="opening"][data-day="0"]')||target.closest('td, label')?.querySelector('[data-row="sale"], [data-row="fob"], [data-row="cif"], [data-edit-key="sale"]')):null;

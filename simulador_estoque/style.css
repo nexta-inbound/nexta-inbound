@@ -585,3 +585,6 @@ body.modo-telao .matriz-legenda>div{background:#0E0E0E;color:var(--muted)}
 body.modo-telao #dia-fechar{color:var(--dim);border-color:var(--border);background:transparent}
 /* Faixa atrás do título "Painel de alertas" (usuária 15/12/2026: "uma faixa no fundo, pra destacar") — azul escuro; fundo da tela PRETO (ela testou cinza na faixa e no fundo e voltou pra isto) */
 body.modo-telao #dia-view .section-title>div:first-child{background:linear-gradient(135deg,#0A1628,#12284A 55%,#0A1628);border:1px solid #23406B;border-radius:14px;padding:clamp(14px,1.4vw,26px) 16px}
+/* Página em 80% por padrão (usuária 15/12/2026: "80% a padrão quando abrir o navegador"). Fora o Painel de alertas
+   (telão), que já é dimensionado pra TV. Popups convertem a posição por rectPagina/telaPagina (app.js). */
+html:not(:has(body.modo-telao)){zoom:.8}

@@ -403,9 +403,9 @@
   function mostrarPopup(botao) {
     const c = celulasAtuais.get(botao.dataset.celula); if (!c) return;
     popup.innerHTML = popupCelula(c); popup.hidden = false;
-    const r = botao.getBoundingClientRect(), w = popup.offsetWidth, h = popup.offsetHeight;
-    const esquerda = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
-    const topo = r.bottom + 8 + h <= innerHeight - 8 ? r.bottom + 8 : Math.max(8, r.top - h - 8);
+    const r = rectPagina(botao), t = telaPagina(), w = popup.offsetWidth, h = popup.offsetHeight;
+    const esquerda = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), t.w - w - 8);
+    const topo = r.bottom + 8 + h <= t.h - 8 ? r.bottom + 8 : Math.max(8, r.top - h - 8);
     popup.style.left = `${esquerda}px`; popup.style.top = `${topo}px`;
   }
   const fecharPopup = () => { popup.hidden = true; };

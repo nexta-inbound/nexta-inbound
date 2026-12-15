@@ -1,4 +1,9 @@
 'use strict';
+// Pagina em 80% (usuaria, 15/12/2026: "80% a padrao quando abrir o navegador"; style.css html{zoom:.8}). Com zoom,
+// getBoundingClientRect/innerWidth vem na escala da tela e o style.left/top na da pagina: os popups convertem por aqui.
+window.zoomPagina=()=>parseFloat(getComputedStyle(document.documentElement).zoom)||1;
+window.rectPagina=el=>{const r=el.getBoundingClientRect(),z=zoomPagina();return {left:r.left/z,right:r.right/z,top:r.top/z,bottom:r.bottom/z,width:r.width/z,height:r.height/z};};
+window.telaPagina=()=>{const z=zoomPagina();return {w:innerWidth/z,h:innerHeight/z};};
 const $=id=>document.getElementById(id), E=window.StockEngine;let D=window.ESTOQUE_DATA;
 const fmt=v=>v===null||v===undefined?'—':Math.round(v).toLocaleString('pt-BR');
 // Quantidade de carretas = viagens reais do transito ao vivo que formam o FOB/CIF (usuaria, 2026-12-14: "n tem logica
@@ -409,7 +414,7 @@ function popupTransferencia(campo,i){
   +`<dl class="viagens">${itens.map(t=>`<div><dt>${saida?'→ '+esc(cidadeBase(t.para)):'← '+esc(cidadeBase(t.de))} · ${fmt(t.volume)} m³${saida?'':emViagemTransf(t)?` · <span style="color:#C4B5FD">${esc(t.statusViagem)}</span>`:' · <span style="color:#F9A8D4">sem status de viagem</span>'}</dt><dd>carregamento ${dataTransf(t.carga)} · descarga ${dataTransf(t.descarga)} · ${esc(t.fonte)}${t.viagem?` · ${esc(t.viagem)}`:''}${t.status?` (${esc(t.status)})`:''}${!saida&&t.conta&&t.conta!=='naoprog'?` · retirada do Trânsito ${t.conta==='cif'?'CIF':'FOB'} para não somar duas vezes`:''}${!saida&&!emViagemTransf(t)&&!incluiNaoProg($('entrada')?.value)?' · <em>sem status de viagem: só entra na conta em "Trânsito real + Não programado" e "LE"</em>':''}</dd></div>`).join('')}</dl>`;
 }
 function mostrarPopupTransf(el){const pop=$('transf-popover');if(!pop)return;pop.innerHTML=el.dataset.transf==='bombeioPortal'?popupBombeioPortal(+el.dataset.day):popupTransferencia(el.dataset.transf,+el.dataset.day);pop.hidden=false;
- const r=el.getBoundingClientRect(),w=pop.offsetWidth,h=pop.offsetHeight;pop.style.left=`${Math.min(Math.max(8,r.left+r.width/2-w/2),innerWidth-w-8)}px`;pop.style.top=`${r.bottom+8+h<=innerHeight-8?r.bottom+8:Math.max(8,r.top-h-8)}px`;}
+ const r=rectPagina(el),t=telaPagina(),w=pop.offsetWidth,h=pop.offsetHeight;pop.style.left=`${Math.min(Math.max(8,r.left+r.width/2-w/2),t.w-w-8)}px`;pop.style.top=`${r.bottom+8+h<=t.h-8?r.bottom+8:Math.max(8,r.top-h-8)}px`;}
 document.addEventListener('pointerover',e=>{const el=e.target.closest?.('#grid [data-transf]');if(el)mostrarPopupTransf(el);});
 document.addEventListener('pointerout',e=>{if(e.target.closest?.('#grid [data-transf]')&&$('transf-popover'))$('transf-popover').hidden=true;});
 // Aviso de capacidade excedida (pedido da usuaria, 2026-10-14: "se extrapolar a capacidade maxima, aparece
@@ -849,12 +854,12 @@ function mostrarPopupGrafico(el){
  const fixado=diaFixadoGrafico===i;
  popup.innerHTML=(fixado?'<p class="aviso-fixado">Selecione o texto para copiar · clique no mesmo dia, fora do gráfico ou Esc para fechar</p>':'')+popupGrafico(i);
  popup.classList.toggle('fixado',fixado);popup.hidden=false;
- const rect=el.getBoundingClientRect(),width=popup.offsetWidth,height=popup.offsetHeight;
+ const rect=rectPagina(el),t=telaPagina(),width=popup.offsetWidth,height=popup.offsetHeight;
  // Abre AO LADO da coluna do dia (direita, ou esquerda se nao couber) e sempre inteiro dentro da tela —
  // abrindo embaixo, o popup passava do fim da janela e cortava as viagens (2026-10-09).
  const direita=rect.right+8,esquerda=rect.left-width-8;
- popup.style.left=(direita+width<=innerWidth-8?direita:Math.max(8,esquerda))+'px';
- popup.style.top=Math.max(8,Math.min(rect.top,innerHeight-height-8))+'px';
+ popup.style.left=(direita+width<=t.w-8?direita:Math.max(8,esquerda))+'px';
+ popup.style.top=Math.max(8,Math.min(rect.top,t.h-height-8))+'px';
 }
 // Popup FIXO ao clicar (pedido da usuaria, 2026-10-16): passar o mouse so' mostra; clicar num dia fixa o popup
 // (nao some ao tirar o mouse nem troca ao passar por outro dia). Clicar no mesmo dia, fora do grafico/popup ou
