@@ -2689,6 +2689,14 @@
       await update(ref(db), updates);
       return ids.length;
     },
+    // NF original da troca de NF, em base64 (ver PROTOCOLO DE TROCA DE NF). Leitura sempre pontual, ao gerar.
+    salvarNotaTrocaNf: async (idViagem, idNota, nota) => {
+      await set(ref(db, 'notasTrocaNf/' + idViagem + '/' + idNota), nota);
+    },
+    lerNotaTrocaNf: async (idViagem, idNota) => {
+      const snap = await get(ref(db, 'notasTrocaNf/' + idViagem + '/' + idNota));
+      return snap.exists() ? snap.val() : null;
+    },
     // Libera a viagem travada por pedágio comprado, depois do estorno na Pamcard (perfil com
     // estornoPedagio — ver informarEstornoPedagio). Mesmo efeito dos scripts manuais
     // exports/liberar_viagem_*.py, numa gravação só (tudo ou nada):
@@ -5866,6 +5874,16 @@
         </div>
         <div class="tf-hint" id="tn-previsao-hint"></div>
       </div>
+    </div>
+    <div class="modal-field">
+      <div class="modal-label">NF original em PDF (opcional)</div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <button type="button" class="btn btn-secondary btn-sm" id="tn-nota-anexar" style="white-space:nowrap" onclick="document.getElementById('tn-nota-arquivo').click()">📎 Anexar PDF</button>
+        <span id="tn-nota-nome" style="flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">—</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="tn-nota-retirar" style="display:none" onclick="retirarNotaTrocaNf()">Retirar</button>
+        <input type="file" id="tn-nota-arquivo" accept="application/pdf,.pdf" style="display:none" onchange="selecionarNotaTrocaNf(this)">
+      </div>
+      <div class="tf-hint">Vai junto no protocolo de troca que o Faturamento recebe. Pode ser anexada depois.</div>
     </div>
     <div class="alert alert-warn" id="tn-pedagio-aviso" style="font-size:12px"></div>
     <div class="modal-actions">
@@ -10102,6 +10120,7 @@ function renderViagensTable() {
             ` : `
               <button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px" onclick="openModal(${realIdx})" title="Editar">✏️</button>
               <button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px" onclick="gerarOrdemRetirada(${realIdx})" title="Gerar Ordem de Retirada">📄</button>
+              ${!isTransportador() && !cancelada && trocasNfDaViagem(v).length ? `<button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px" onclick="gerarProtocoloTrocaNf(${realIdx}, -1, this)" title="Protocolo de troca de NF: PDF com os dados da troca e a NF original, para enviar ao Faturamento">NF</button>` : ''}
               ${!isTransportador() && !cancelada && v.veiculoDedicadoId && v.produto !== PRODUTO_RETORNO_VAZIO ? `<button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px" onclick="abrirModalFreteRetorno(${realIdx})" title="Criar viagem de Frete Retorno a partir desta entrega">🔄</button>` : ''}
               ${renderBotaoComprovantePamcard(v)}
               ${renderBotaoEstadiaLinha(v)}
@@ -16746,6 +16765,7 @@ function salvarCnpjTransportadorInline(realIdx, cnpj) {
 //     frete: { valor, transportador... } R$/m³ do trecho novo (CTe da NF nova); mesmo formato e
 //                                        mesma regra de v.freteOferta (some se trocar de transportador)
 //     previsaoManual, previsaoAnterior,  ver descargaManualPorTrocaNf
+//     nota: { id, nome }                 PDF da NF original, opcional (ver PROTOCOLO DE TROCA DE NF)
 //     pedagio: 'automatico' | 'pendente' | 'comprado' | 'dispensado', pedagioEm, pedagioPor, compraPedagioDesligada }
 //                                        ver pedagioAutomaticoNaTroca; sem o campo = CIF ou finalizada
 // O que continua valendo pelo destino ORIGINAL (destinoOriginalViagem): casamento com a cadência
@@ -16757,7 +16777,7 @@ function salvarCnpjTransportadorInline(realIdx, cnpj) {
 const TROCA_NF_TRANSFERENCIA = 'Pedido de transferência';
 const TROCA_NF_ORDEM_VENDA = 'Ordem de venda';
 let filtroPedagioTrocaNf = false; // chip "💳 Pedágio manual" do Gerir Viagens
-let _trocaNf = null; // janela aberta: { idViagem, destino, qtd, edicao, sugestao, vinculo }
+let _trocaNf = null; // janela aberta: { idViagem, destino, qtd, edicao, sugestao, vinculo, nota, notaAntes }
 
 function trocasNfDaViagem(v) {
   return Array.isArray(v?.trocasNf) ? v.trocasNf.filter(Boolean) : [];
@@ -16972,7 +16992,12 @@ function renderAvisosTrocaNf(v) {
       ${t.pedagio === 'comprado' ? 'comprado à mão' : 'não precisa'} — ${esc(t.pedagioPor || '—')}, ${esc(fmtIsoShort(t.pedagioEm))}
       ${editavel ? `<a href="#" onclick="marcarPedagioTrocaNf(${i}, 'pendente');return false" style="color:var(--accent)">voltar para pendente</a>` : ''}</div>`;
   }).join('');
-  return avisos + (editavel ? `<div style="margin-top:8px">${botao('✏️ Corrigir ou desfazer a última troca', 'abrirTrocaNf(true)')}</div>` : '');
+  const protocolos = viagemCancelada(v) ? '' : trocas.map((t, i) => `
+    <div style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--text-muted)">
+      ${botao(`🧾 Protocolo${trocas.length > 1 ? ` da ${i + 1}ª troca` : ' de troca'}`, `gerarProtocoloTrocaNf(editingIdx, ${i}, this)`)}
+      <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.nota ? `📎 ${esc(t.nota.nome)}` : 'sem a NF original anexada'}</span>
+    </div>`).join('');
+  return avisos + protocolos + (editavel ? `<div style="margin-top:8px">${botao('✏️ Corrigir ou desfazer a última troca', 'abrirTrocaNf(true)')}</div>` : '');
 }
 
 // Gravações da troca saem na hora (não esperam o Salvar do modal), e o eco delas fecha o modal da
@@ -17028,7 +17053,8 @@ function abrirTrocaNf(edicao = false) {
   const ultima = edicao ? trocas.at(-1) : null;
   if (edicao && !ultima) return;
   if (!confirmarDescartarFormularioViagem()) return;
-  _trocaNf = { idViagem: v.idViagem, destino: v.destino, qtd: trocas.length, edicao, sugestao: null, vinculo: null };
+  const notaAntes = ultima?.nota || null;
+  _trocaNf = { idViagem: v.idViagem, destino: v.destino, qtd: trocas.length, edicao, sugestao: null, vinculo: null, nota: notaAntes, notaAntes };
 
   const el = id => document.getElementById(id);
   el('tn-titulo').textContent = edicao ? '🔁 Corrigir troca de NF' : '🔁 Operação de troca de NF';
@@ -17048,6 +17074,8 @@ function abrirTrocaNf(edicao = false) {
   el('tn-pedagio-aviso').style.display = edicao || v.modal === 'CIF' || v.status === 'Viagem Finalizada' ? 'none' : '';
   el('tn-desfazer').style.display = edicao ? '' : 'none';
   el('tn-salvar').textContent = edicao ? 'Salvar correção' : 'Registrar troca de NF';
+  el('tn-salvar').disabled = false;
+  renderNotaTrocaNf();
   el('modalTrocaNf').classList.add('open');
   atualizarTrocaNf();
 }
@@ -17191,6 +17219,13 @@ async function salvarTrocaNf() {
   const erroData = descargaAntesDoCarregamento(v.dtCarregProg || v.dtCarreg, v.horaCarregProg, data, hora);
   if (erroData) { alert(`⛔ Não salvo: ${erroData}`); return; }
 
+  // O PDF vai antes de mexer na viagem. Depois do envio confere tudo de novo, com a viagem como estiver agora.
+  if (aberta.nota?.pdf) {
+    if (!await enviarNotaTrocaNf(aberta, v.idViagem) || _trocaNf !== aberta) return;
+    return salvarTrocaNf();
+  }
+  const nota = aberta.nota;
+
   const sugestao = aberta.sugestao;
   const seguiuLeadtime = !!sugestao && sugestao.data === data && sugestao.hora === hora;
   const campos = { tipoDocumento, documento, previsaoManual: !seguiuLeadtime };
@@ -17210,14 +17245,17 @@ async function salvarTrocaNf() {
       docAntes !== docNovo ? `${docAntes} → ${docNovo}` : '',
       freteAntes !== freteNovo ? `frete ${textoFrete(freteAntes)} → ${textoFrete(freteNovo)}` : '',
       mudouPrevisao ? `descarga ${previsaoAntes.data || '—'} ${previsaoAntes.hora} → ${data} ${hora}` : '',
+      (troca.nota?.id || '') !== (nota?.id || '') ? (nota ? `NF original anexada (${nota.nome})` : 'NF original retirada') : '',
     ].filter(Boolean);
     if (!mudou.length) { fecharTrocaNf(); return; }
     Object.assign(troca, campos);
     if (freteAntes !== freteNovo) { if (frete) troca.frete = frete; else delete troca.frete; }
+    if (nota) troca.nota = nota; else delete troca.nota;
     registrarHistoricoTrocaNf(v, `Troca de NF corrigida (${troca.destinoAnterior} → ${troca.destinoNovo}): ${mudou.join(' · ')}`);
   } else {
     troca = { em: new Date().toISOString(), por: _authUsuarioAtual?.nome || '', ...trecho, ...campos, previsaoAnterior: previsaoAntes };
     if (frete) troca.frete = frete;
+    if (nota) troca.nota = nota;
     // CIF: o frete não é nosso. Finalizada: não há mais o que comprar.
     if (v.modal !== 'CIF' && v.status !== 'Viagem Finalizada') {
       troca.pedagio = pedagioAutomaticoNaTroca(v) ? 'automatico' : 'pendente';
@@ -17235,7 +17273,8 @@ async function salvarTrocaNf() {
       + ` · frete do trecho novo ${textoFrete(frete ? frete.valor : null)}`
       + (mudouPrevisao ? ` · descarga ${previsaoAntes.data || '—'} ${previsaoAntes.hora} → ${data} ${hora}` : '')
       + (troca.compraPedagioDesligada ? ' · compra automática de pedágio desligada'
-        : troca.pedagio === 'automatico' ? ' · pedágio automático pela rota nova' : ''));
+        : troca.pedagio === 'automatico' ? ' · pedágio automático pela rota nova' : '')
+      + (nota ? ` · NF original anexada (${nota.nome})` : ''));
   }
   v.dtDescProg = data;
   v.horaDescProg = hora;
@@ -17287,6 +17326,282 @@ function avisarHerrlogTrocaNf(v, troca, desfeita) {
     ? `Troca de NF desfeita no portal.\n\nFalta ajustar a viagem ${v.idViagem} na Herrlog: retirar o evento "Troca de nota" e voltar a Descarga para ${v.destino}.`
     : `Troca de NF registrada no portal.\n\nFalta ajustar a viagem ${v.idViagem} na Herrlog: incluir o evento "Troca de nota" em ${troca.destinoAnterior} `
       + `e mudar a Descarga para ${v.destino}. Sem isso, a viagem não finaliza no destino certo.`);
+}
+
+// ── PROTOCOLO DE TROCA DE NF (pedido da Logística, 16/12/2026) ──
+// PDF que a equipe manda para o Faturamento emitir a NF nova: os dados da troca na 1ª página e, quando
+// anexada na janela da troca, a NF original em seguida, no mesmo arquivo.
+// O PDF da NF fica em notasTrocaNf/<idViagem>/<id> (base64, só equipe interna), e não no Storage: o bucket do
+// inbound não tem CORS, e sem isso o navegador não consegue ler o arquivo para juntar ao protocolo. É um nó à
+// parte porque a viagem desce inteira a cada mudança; a nota só é lida ao gerar o protocolo. Na troca fica só
+// nota: { id, nome }. NF substituída ou retirada continua guardada lá (a regra não deixa trocar nem apagar).
+const NOTA_TROCA_NF_MAX_MB = 3; // a regra do banco limita o texto em base64 ao equivalente
+const PDF_LIB_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js';
+let _pdfLib = null;
+
+function carregarPdfLib() {
+  if (window.PDFLib) return Promise.resolve(window.PDFLib);
+  _pdfLib = _pdfLib || new Promise((ok, falha) => {
+    const s = document.createElement('script');
+    const limite = setTimeout(() => falha(new Error('tempo esgotado ao baixar a biblioteca de PDF')), 20000);
+    s.src = PDF_LIB_URL;
+    s.onload = () => { clearTimeout(limite); window.PDFLib ? ok(window.PDFLib) : falha(new Error('biblioteca de PDF indisponível')); };
+    s.onerror = () => { clearTimeout(limite); s.remove(); falha(new Error('sem conexão com o servidor da biblioteca de PDF')); };
+    document.head.appendChild(s);
+  }).catch(e => { _pdfLib = null; throw e; });
+  return _pdfLib;
+}
+
+// ── anexo, na janela da troca (_trocaNf.nota: { nome, pdf } escolhida agora, { id, nome } já guardada) ──
+async function selecionarNotaTrocaNf(input) {
+  const arquivo = input.files[0];
+  input.value = ''; // escolher o mesmo arquivo de novo também dispara o onchange
+  const aberta = _trocaNf;
+  if (!arquivo || !aberta) return;
+  if (arquivo.size > NOTA_TROCA_NF_MAX_MB * 1024 * 1024) {
+    alert(`O arquivo tem ${(arquivo.size / 1024 / 1024).toFixed(1).replace('.', ',')} MB. O limite é ${NOTA_TROCA_NF_MAX_MB} MB: use o PDF original da nota, não uma foto ou digitalização.`);
+    return;
+  }
+  let pdf = '';
+  try {
+    pdf = await new Promise((ok, falha) => {
+      const leitor = new FileReader();
+      leitor.onload = () => ok(String(leitor.result).split(',')[1] || '');
+      leitor.onerror = () => falha(leitor.error);
+      leitor.readAsDataURL(arquivo);
+    });
+  } catch (e) { alert('Não foi possível ler o arquivo: ' + e.message); return; }
+  if (!atob(pdf.slice(0, 1368)).includes('%PDF-')) { alert(`"${arquivo.name}" não é um PDF. Anexe o PDF da nota fiscal (DANFE).`); return; }
+  if (_trocaNf !== aberta) return;
+  aberta.nota = { nome: arquivo.name, pdf };
+  renderNotaTrocaNf();
+}
+
+function retirarNotaTrocaNf() {
+  if (!_trocaNf) return;
+  _trocaNf.nota = null;
+  renderNotaTrocaNf();
+}
+
+function renderNotaTrocaNf() {
+  const nota = _trocaNf?.nota;
+  document.getElementById('tn-nota-nome').textContent = nota ? `📎 ${nota.nome}` : 'Nenhum arquivo anexado';
+  document.getElementById('tn-nota-anexar').textContent = nota ? 'Trocar' : '📎 Anexar PDF';
+  document.getElementById('tn-nota-retirar').style.display = nota ? '' : 'none';
+}
+
+// Guarda o PDF antes de a viagem ser gravada. true = pode seguir (guardou, ou a pessoa aceitou ir sem o anexo).
+async function enviarNotaTrocaNf(aberta, idViagem) {
+  const nota = aberta.nota;
+  const btn = document.getElementById('tn-salvar');
+  const texto = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Enviando a NF…';
+  try {
+    const id = String(Date.now());
+    await window._fb.salvarNotaTrocaNf(idViagem, id,
+      { nome: nota.nome, pdf: nota.pdf, em: new Date().toISOString(), por: _authUsuarioAtual?.nome || '' });
+    if (aberta.nota === nota) aberta.nota = { id, nome: nota.nome };
+    return true;
+  } catch (e) {
+    console.error('Erro ao guardar a NF da troca:', e);
+    if (_trocaNf !== aberta || !confirm(`Não foi possível guardar o PDF da NF (${e.message}).\n\nSalvar a troca sem esse anexo? `
+      + 'Dá para anexar depois, em "Corrigir ou desfazer a última troca".')) return false;
+    aberta.nota = aberta.notaAntes;
+    return true;
+  } finally {
+    if (_trocaNf === aberta) { btn.disabled = false; btn.textContent = texto; renderNotaTrocaNf(); }
+  }
+}
+
+// ── dados do protocolo ──
+// Número e série da NF pela chave de acesso, que o emissor costuma pôr no nome do arquivo ("NFE-3526....pdf").
+// Só vale com o dígito verificador certo; sem ela, o protocolo sai sem essas linhas.
+function notaFiscalPeloNome(nome) {
+  const chave = (String(nome || '').match(/(?<!\d)\d{44}(?!\d)/) || [])[0];
+  if (!chave || chave.slice(20, 22) !== '55') return null;
+  const soma = [...chave.slice(0, 43)].reverse().reduce((s, d, i) => s + Number(d) * (2 + i % 8), 0);
+  const dv = soma % 11 < 2 ? 0 : 11 - soma % 11;
+  return dv !== Number(chave[43]) ? null
+    : { chave, numero: Number(chave.slice(25, 34)).toLocaleString('pt-BR'), serie: String(Number(chave.slice(22, 25))) };
+}
+
+// A 1ª troca parte da NF da origem (pedido MIS); da 2ª em diante, da NF emitida na troca anterior.
+function dadosProtocoloTrocaNf(v, i) {
+  const t = trocasNfDaViagem(v)[i];
+  const anterior = trocasNfDaViagem(v)[i - 1];
+  const daBase = (destino, cnpjDestino) => {
+    const b = buscarBaseDaViagem({ destino, cnpjDestino });
+    return { nome: destino || '', razao: b?.razaoSocial || destino || '', cnpj: cnpjDestino || b?.cnpj || '',
+      cidade: [b?.cidade, b?.estado].filter(Boolean).join('/'), empresa: b?.empresa || '' };
+  };
+  const transp = buscarCnpjEntry(v.transportador, v.transportadorCnpj);
+  const dtDesc = v.dtDescProg || v.dtDesc;
+  return {
+    emissor: anterior ? daBase(anterior.destinoAnterior, anterior.cnpjDestinoAnterior)
+      : { razao: `${v.origem || ''}${v.base ? ` (${v.base})` : ''}`, cnpj: v.cnpjOrigem || '' },
+    inicial: daBase(t.destinoAnterior, t.cnpjDestinoAnterior),
+    final: daBase(t.destinoNovo, t.cnpjDestinoNovo),
+    documentoInicial: anterior ? textoDocumentoTrocaNf(anterior) : `Pedido MIS ${v.cadenciaOrigem || ''}`,
+    notaFiscal: notaFiscalPeloNome(t.nota?.nome),
+    transportadora: transp?.razaoSocial || v.transportador || '', cnpjTransportadora: transp?.cnpj || v.transportadorCnpj || '',
+    descarga: dtDesc && dtDesc !== '-' ? `${dtDesc} ${v.horaDescProg || '12:00'}` : '',
+  };
+}
+
+function faltandoNoProtocoloTrocaNf(v, d) {
+  return [['transportadora', d.transportadora], ['CNPJ da transportadora', d.cnpjTransportadora], ['placa', v.placa],
+    ['motorista', v.nomeMotorista], ['CPF do motorista', v.cpfMotorista], ['CNPJ do destino final', d.final.cnpj]]
+    .filter(([, valor]) => !String(valor || '').trim()).map(([rotulo]) => rotulo);
+}
+
+// ── PDF ──
+// Só o que a fonte padrão do PDF (WinAnsi) desenha: letra fora dela perde o acento ou sai do texto.
+function textoPdf(valor) {
+  return String(valor ?? '').replace(/\s+/g, ' ').trim()
+    .replace(/[^\x20-\x7E\xA0-\xFF–—‘’“”•…]/g, c => c.normalize('NFD').replace(/[^\x20-\x7E]/g, ''));
+}
+
+function desenharProtocoloTrocaNf(pagina, fontes, rgb, v, t, d) {
+  const [normal, negrito] = fontes;
+  const L = pagina.getWidth(), M = 40, largura = L - 2 * M, rotuloL = 138;
+  const preto = rgb(0, 0, 0), vermelho = rgb(0.75, 0.1, 0.1), fundo = rgb(0.82, 0.82, 0.82);
+  let y = pagina.getHeight() - M;
+  // Texto que não cabe diminui até 7 pt; abaixo disso, corta com reticências.
+  const escrever = (texto, x, yy, max, { fonte = normal, tam = 10, cor = preto, centro = false } = {}) => {
+    let s = textoPdf(texto);
+    while (tam > 7 && fonte.widthOfTextAtSize(s, tam) > max) tam -= 0.5;
+    if (fonte.widthOfTextAtSize(s, tam) > max) {
+      while (s && fonte.widthOfTextAtSize(s + '…', tam) > max) s = s.slice(0, -1);
+      s += '…';
+    }
+    pagina.drawText(s, { x: centro ? x + (max - fonte.widthOfTextAtSize(s, tam)) / 2 : x, y: yy, size: tam, font: fonte, color: cor });
+  };
+  const caixa = (x, yy, l, a, cor) => pagina.drawRectangle({ x, y: yy, width: l, height: a, borderColor: preto, borderWidth: 0.7, ...(cor ? { color: cor } : {}) });
+
+  // Cabeçalho no padrão da Ordem de Carregamento: marca da empresa que recebeu a NF e vai emitir a nova.
+  const empresa = (d.inicial.empresa || 'Nexta').toUpperCase();
+  caixa(M, y - 46, 92, 46, empresa === 'SIM' ? rgb(0.1, 0.235, 0.55) : rgb(0.1, 0.36, 0.22));
+  escrever(empresa, M + 6, y - 29, 80, { fonte: negrito, tam: 17, cor: rgb(1, 1, 1), centro: true });
+  caixa(M + 92, y - 46, largura - 192, 46);
+  escrever('PROTOCOLO DE TROCA DE NF', M + 98, y - 28, largura - 204, { fonte: negrito, tam: 15, centro: true });
+  caixa(L - M - 100, y - 18, 100, 18, fundo);
+  escrever('VIAGEM', L - M - 96, y - 12.5, 92, { fonte: negrito, tam: 8.5, centro: true });
+  caixa(L - M - 100, y - 46, 100, 28);
+  escrever(v.idViagem, L - M - 96, y - 36, 92, { fonte: negrito, tam: 12, centro: true });
+  y -= 60;
+
+  const secao = titulo => {
+    caixa(M, y - 20, largura, 20, fundo);
+    escrever(titulo, M + 8, y - 13.5, largura - 16, { fonte: negrito, tam: 10 });
+    y -= 20;
+  };
+  // obrigatorio: sem valor, a linha sai como "NÃO INFORMADO" em vermelho.
+  const linha = (rotulo, valor, { destaque = false, obrigatorio = false } = {}) => {
+    const alt = destaque ? 27 : 20, vazio = !String(valor || '').trim();
+    caixa(M, y - alt, rotuloL, alt, rgb(0.93, 0.93, 0.93));
+    caixa(M + rotuloL, y - alt, largura - rotuloL, alt);
+    escrever(rotulo.toUpperCase(), M + 8, y - alt / 2 - 3, rotuloL - 14, { fonte: negrito, tam: 8 });
+    escrever(vazio ? (obrigatorio ? 'NÃO INFORMADO' : '—') : valor, M + rotuloL + 8, y - alt / 2 - (destaque ? 5 : 3.5), largura - rotuloL - 16,
+      { fonte: destaque || (vazio && obrigatorio) ? negrito : normal, tam: destaque ? 14 : 10, cor: vazio && obrigatorio ? vermelho : preto });
+    y -= alt;
+  };
+
+  secao('NF ORIGINAL (A TROCAR)');
+  if (d.notaFiscal) {
+    linha('Número / série', `${d.notaFiscal.numero} / ${d.notaFiscal.serie}`);
+    linha('Chave de acesso', d.notaFiscal.chave.replace(/(\d{4})(?=\d)/g, '$1 '));
+  }
+  linha('Origem', d.emissor.razao);
+  linha('CNPJ origem', d.emissor.cnpj);
+  linha('Destino inicial', d.inicial.cidade || d.inicial.nome);
+  linha('Destinatário', d.inicial.razao);
+  linha('CNPJ destinatário', d.inicial.cnpj);
+  linha('Documento', d.documentoInicial);
+  y -= 12;
+
+  secao('NF NOVA (EMITIR)');
+  linha('Destino final', d.final.cidade || d.final.nome, { destaque: true });
+  linha('Destinatário', d.final.razao);
+  linha('CNPJ destinatário', d.final.cnpj, { obrigatorio: true });
+  linha(t.tipoDocumento, t.documento, { destaque: true });
+  linha('Produto', v.produto);
+  linha('Volume', v.volume ? `${String(v.volume).replace('.', ',')} m³` : '');
+  y -= 12;
+
+  secao('TRANSPORTE');
+  linha('Transportadora', d.transportadora, { obrigatorio: true });
+  linha('CNPJ transportadora', d.cnpjTransportadora, { obrigatorio: true });
+  linha('Motorista', v.nomeMotorista, { obrigatorio: true });
+  linha('CPF', v.cpfMotorista, { obrigatorio: true });
+  linha('Placas', v.placa ? [v.placa, v.placaCarreta1, v.placaCarreta2].filter(Boolean).join(' / ') : '', { obrigatorio: true });
+  linha('Previsão de descarga', d.descarga);
+}
+
+function baixarPdf(conteudo, nome) {
+  const url = URL.createObjectURL(new Blob([conteudo], { type: 'application/pdf' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nome;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// i: posição da troca (-1 = a última). Baixa o arquivo em vez de abrir para impressão: ele é anexado na
+// mensagem para o Faturamento.
+async function gerarProtocoloTrocaNf(idx, i = -1, btn = null) {
+  const v = viagensAtivo()[idx];
+  const trocas = trocasNfDaViagem(v);
+  const posicao = i < 0 ? trocas.length - 1 : i;
+  const t = trocas[posicao];
+  if (!t || isTransportador()) return;
+  const d = dadosProtocoloTrocaNf(v, posicao);
+  const faltando = faltandoNoProtocoloTrocaNf(v, d);
+  if (faltando.length && !confirm(`Falta na viagem: ${faltando.join(', ')}.\n\nGerar o protocolo assim mesmo? Esses campos saem como "NÃO INFORMADO".`)) return;
+  const textoBotao = btn?.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = '…'; }
+  try {
+    const { PDFDocument, StandardFonts, rgb } = await carregarPdfLib();
+    let nota = null;
+    if (t.nota) {
+      try {
+        nota = await window._fb.lerNotaTrocaNf(v.idViagem, t.nota.id);
+        if (!nota?.pdf) throw new Error('arquivo não encontrado');
+      } catch (e) {
+        console.error('Erro ao ler a NF da troca:', e);
+        if (!confirm(`Não foi possível ler a NF anexada (${e.message}).\n\nGerar só a página do protocolo?`)) return;
+        nota = null;
+      }
+    }
+    const pdf = await PDFDocument.create();
+    pdf.setTitle(`Protocolo de troca de NF ${v.idViagem}`);
+    const pagina = pdf.addPage([595.28, 841.89]); // A4
+    let separada = false;
+    if (nota) {
+      try {
+        const original = await PDFDocument.load(nota.pdf, { ignoreEncryption: true });
+        if (original.isEncrypted) throw new Error('PDF protegido: o pdf-lib não decifra');
+        (await pdf.copyPages(original, original.getPageIndices())).forEach(p => pdf.addPage(p));
+      } catch (e) {
+        console.warn('NF da troca vai separada do protocolo.', e);
+        separada = true;
+      }
+    }
+    const fontes = [await pdf.embedFont(StandardFonts.Helvetica), await pdf.embedFont(StandardFonts.HelveticaBold)];
+    desenharProtocoloTrocaNf(pagina, fontes, rgb, v, t, d);
+    baixarPdf(await pdf.save(), `Protocolo_Troca_NF_${v.idViagem}${trocas.length > 1 ? `_${posicao + 1}` : ''}.pdf`);
+    if (separada) {
+      baixarPdf(Uint8Array.from(atob(nota.pdf), c => c.charCodeAt(0)), nota.nome);
+      alert('A NF anexada é um PDF protegido ou com defeito e não pôde ser juntada ao protocolo. Baixei os dois arquivos: envie ambos.');
+    }
+  } catch (e) {
+    console.error('Erro ao gerar o protocolo de troca de NF:', e);
+    alert('Não foi possível gerar o protocolo: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = textoBotao; }
+  }
 }
 
 // ── TROCA DE DESTINO (mesma CNPJ) ──
