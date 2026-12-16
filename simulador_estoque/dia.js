@@ -564,6 +564,8 @@
     fechar.before($('sync-status'));
     fechar.textContent = 'Voltar ao simulador';
     fechar.onclick = () => location.assign(raiz.href);
+    // Conta da TV (online.js, contasSoTelao): so' o painel, sem o botao de voltar ao simulador
+    if (window.SIM_AUTH?.soTelao === true) fechar.hidden = true;
     document.body.dataset.aba = 'alertas';
     window.addEventListener('simulador:fontes-atualizadas', render);
     render();

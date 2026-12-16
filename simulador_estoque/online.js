@@ -2,13 +2,21 @@ import { firebaseAuth as auth, firebaseDatabase as db } from './firebase.js';
 import { onAuthStateChanged, signInWithCustomToken } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
 import { ref, get, set, update, push, runTransaction, serverTimestamp, onValue } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js';
 import { entrarPeloCentral, sairDeTudo, irParaLogin, irParaTrocarSenha, gerenciaUsuarios } from '/central/sso.js';
+// Mesmo modulo (mesmo endereco, sem ?v=) que o sso.js usa: o relogio de inatividade e' um so'
+import { usuarioAtual, dispensarInatividade } from '/central/cliente.js';
 
 const el = id => document.getElementById(id);
 const contasTelao = new Set([
   'amanda.borges@nexta.com.br',
   'matheus.sanches@nexta.com.br',
   'eric.fumo@nexta.com.br',
+  'telao.nextoques@nexta.com.br',
 ]);
+// Conta da TV (usuaria, 16/12/2026: "login que nao expire de 2 em 2 horas e tenha acesso SOMENTE a aba e somente
+// LEITURA"): perfil 'leitura' no simulador (as regras do banco nao deixam gravar), so' abre o Painel de alertas e,
+// nessa pagina, nao sai por falta de uso. As outras contas seguem com o prazo de 2h do central.
+const contasSoTelao = new Set(['telao.nextoques@nexta.com.br']);
+const rotaTelao = /\/alertas(?:\/index\.html|\/)?$/.test(location.pathname);
 let started = false;
 let generation = 0;
 function status(text) { el('login-status').textContent = text; }
@@ -21,7 +29,7 @@ function errorText(error) {
 }
 // Versao dos arquivos do site (2026-10-19): preparar_site.py troca 'dev' por um codigo que muda a cada
 // alteracao; o ?v=<codigo> obriga o navegador a baixar o arquivo novo (antes ficava com o antigo em cache).
-const VERSAO_SITE = 'd10c9586af';
+const VERSAO_SITE = '6854742c83';
 function script(name) {
   return new Promise((resolve, reject) => {
     const tag = document.createElement('script');
@@ -102,7 +110,12 @@ function falhaEntrada(texto) { status(texto); el('login-switch').hidden = false;
 status('Entrando com o seu login Nexta…');
 // Entra pelo login central e so' entao acompanha a sessao deste projeto (o SDK daqui e' o 12.x: vai a propria
 // signInWithCustomToken)
-entrarPeloCentral('simulador', auth, {entrarComToken: signInWithCustomToken})
+// Conta da TV no Painel de alertas: sem prazo de inatividade (antes de entrarPeloCentral ligar o relogio)
+const dispensarSeTelao = rotaTelao
+  ? usuarioAtual().then(pessoa => { if (contasSoTelao.has(pessoa?.email?.toLowerCase())) dispensarInatividade(); }).catch(() => {})
+  : Promise.resolve();
+dispensarSeTelao
+  .then(() => entrarPeloCentral('simulador', auth, {entrarComToken: signInWithCustomToken}))
   .then(() => onAuthStateChanged(auth, aoMudarSessao))
   .catch(error => { console.error(error); falhaEntrada(error.message); });
 async function aoMudarSessao(user) {
@@ -125,9 +138,13 @@ async function aoMudarSessao(user) {
     // negam os dados a quem ficou com ela.
     if (profile.acessoBloqueado === true) throw new Error('Seu acesso ao Nextoques está bloqueado. Fale com o administrador.');
     const podeVerTelao = contasTelao.has(user.email?.toLowerCase());
-    if (/\/alertas(?:\/index\.html|\/)?$/.test(location.pathname) && !podeVerTelao) {
+    if (rotaTelao && !podeVerTelao) {
       throw new Error('Sua conta não tem acesso ao Telão de alertas. Abra o simulador pelo menu inicial.');
     }
+    const soTelao = contasSoTelao.has(user.email?.toLowerCase());
+    if (soTelao && profile.perfil !== 'leitura') throw new Error('A conta do telão precisa do perfil Leitura no simulador.');
+    // Conta da TV abriu o simulador normal: vai para o Painel de alertas (o unico lugar dela)
+    if (soTelao && !rotaTelao) { location.replace(new URL('alertas/', new URL('./', document.baseURI)).href); return; }
     // Aba Aberturas (2026-10-16): as bases preenchem a abertura do dia no portal, no lugar da planilha.
     // Layout (cidades > terminais > produtos) vem de cadastros/aberturas, gerado da planilha por
     // gerar_layout_aberturas.py. Valores em aberturas/<dia>/<empDep>/<produtoHex>; cada alteracao vira
@@ -213,7 +230,7 @@ async function aoMudarSessao(user) {
     try { await virarDiaSemRobo(data); } catch (e) { console.warn('[virada do dia sem o robô]', e); }
     if (version !== generation || auth.currentUser?.uid !== user.uid) return;
     window.ESTOQUE_DATA = data;
-    window.SIM_AUTH = {uid: user.uid, email: user.email, profile, podeVerTelao};
+    window.SIM_AUTH = {uid: user.uid, email: user.email, profile, podeVerTelao, soTelao};
     window.SIM_CLOUD = {
       // Edita qualquer base: administrador e regional; perfil 'leitura' (Thiago/Thales) só consulta.
       canEdit(base) { return profile.admin === true || profile.perfil === 'regional'; },
