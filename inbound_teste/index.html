@@ -798,6 +798,12 @@
   .modal-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .modal-actions { display: flex; gap: 10px; margin-top: 24px; justify-content: flex-end; }
 
+  /* ── EVENTOS DA VIAGEM (modal, ver renderEventosViagem) ── */
+  .ev-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; }
+  .ev-tabela th, .ev-tabela td { padding: 7px 10px; font-size: 12px; vertical-align: top; position: static; white-space: normal; }
+  .ev-tabela td:last-child, .ev-tabela .tf-num { white-space: nowrap; }
+  .ev-tabela tbody tr:last-child td { border-bottom: none; }
+
   /* ── TABELA DE FRETE (ver renderTabelaFrete) ── */
   #tabelaFreteTable td { white-space: nowrap; }
   .tf-num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -2865,10 +2871,17 @@
     },
     // Cadastros lidos na abertura: com ETag (ver lerComEtag) — sem mudança desde a última abertura, não descem.
     carregarTransportadores: () => lerComEtag('transportadores'),
-    salvarTransportadores: async (lista) => {
-      await set(ref(db, 'transportadores'), lista);
+    // Aplica as mudanças de um cadastro em lista (transportadores, bases, fornecedores, leadtimes,
+    // metasShareRegional) sobre a versão ATUAL do Firebase, numa transação — nunca a lista inteira da
+    // aba (ver persistirCadastro). `aplicar` recebe e devolve a lista; pode rodar mais de uma vez
+    // (a 1ª costuma vir vazia, palpite do SDK). Devolve a lista como ficou no banco.
+    mesclarCadastro: async (caminho, aplicar) => {
+      const emLista = val => (Array.isArray(val) ? val : Object.values(val || {})).filter(Boolean);
+      const resultado = await runTransaction(ref(db, caminho), atual => aplicar(emLista(atual)));
+      return emLista(resultado.snapshot.val());
     },
     carregarBases: () => lerComEtag('bases'),
+    // salvarBases/salvarFornecedores: só para a carga inicial (banco vazio). Alteração vai por mesclarCadastro.
     salvarBases: async (lista) => {
       await set(ref(db, 'bases'), lista);
     },
@@ -2877,9 +2890,6 @@
       await set(ref(db, 'fornecedores'), lista);
     },
     carregarLeadtimes: () => lerComEtag('leadtimes'),
-    salvarLeadtimes: async (lista) => {
-      await set(ref(db, 'leadtimes'), lista);
-    },
     carregarVeiculosDedicados: () => lerComEtag('veiculosDedicados'),
     salvarVeiculosDedicados: async (lista) => {
       await set(ref(db, 'veiculosDedicados'), lista);
@@ -2904,9 +2914,6 @@
     // mapa chaveado), mesmo motivo de leadtimes/veiculosDedicados: nome de transportadora
     // pode ter caractere inválido como chave do RTDB.
     carregarMetasShareRegional: () => lerComEtag('metasShareRegional'),
-    salvarMetasShareRegional: async (lista) => {
-      await set(ref(db, 'metasShareRegional'), lista);
-    },
     // Tabela de Frete (trecho origem/destino × transportador). Mapa chaveado por ID gerado
     // (push key), não lista como leadtimes: cada gravação mexe só no trecho/vínculo alterado
     // (update multi-path), sem regravar a tabela inteira por cima da edição de outro
@@ -3583,6 +3590,8 @@
             <div class="chip" data-status="Viagem Finalizada" onclick="filterViagens('Viagem Finalizada')" title="Clique para somar/remover este status à seleção">Finalizadas</div>
             <div class="chip" id="chipCif" data-status="CIF" onclick="filterViagens('CIF')" title="Clique para somar/remover este status à seleção">CIF</div>
             <div class="chip" id="chipCancelado" data-status="Cancelado" onclick="filterViagens('Cancelado')" title="Clique para somar/remover este status à seleção">Canceladas</div>
+            <div class="chip" id="chipPedagioTrocaNf" style="display:none" onclick="filtrarPedagioTrocaNf()"
+              title="Só as viagens com troca de NF em que o pedágio precisa ser comprado à mão. Combina com os demais filtros.">💳 Pedágio manual <span id="chipPedagioTrocaNfQtd"></span></div>
             <span class="chip-sep" id="chipSepCadastroSap" style="display:none"></span>
             <div class="chip" id="chipCadastroSap" style="display:none" onclick="filtrarAlertaCadastroSap()"
               title="Só as viagens cujo conjunto (cavalo + carreta 1 + carreta 2) não tem cadastro no SAP, está em outra ordem no SAP ou tem qualificação vencida até a descarga — sem isso a descarga trava em T4. Combina com os demais filtros.">⚠ Cadastro SAP <span id="chipCadastroSapQtd"></span></div>
@@ -4817,11 +4826,8 @@
     <div class="modal-row">
       <div class="modal-field">
         <div class="modal-label">Pedido MIS *</div>
-        <input type="text" class="config-input" id="nc-id" placeholder="45.000000.10">
-        <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--text-muted);cursor:pointer">
-          <input type="checkbox" id="nc-provisorio" style="width:14px;height:14px;accent-color:var(--accent)">
-          Pedido Provisório (ainda não tenho o número oficial do MIS)
-        </label>
+        <input type="text" class="config-input" id="nc-id" inputmode="decimal" maxlength="16" autocomplete="off" placeholder="Número do pedido" oninput="soNumeroPedido(this)">
+        <div class="tf-hint">Obrigatório, só números. Ex.: 45.217611.40 ou 47.3958.10</div>
       </div>
       <div class="modal-field">
         <div class="modal-label">Produto *</div>
@@ -5101,6 +5107,12 @@
       </div>
     </div>
 
+    <!-- Carregamento → Troca(s) de NF → Descarga (ver renderEventosViagem) -->
+    <div class="modal-field" id="campo-eventos-viagem">
+      <div class="modal-label">🧭 Eventos da Viagem</div>
+      <div id="m-eventos"></div>
+    </div>
+
     <div class="modal-field" id="campo-historico-oferta" style="display:none">
       <div class="modal-label">📜 Histórico de Ofertas</div>
       <div id="m-historico" style="max-height:110px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:8px 10px;background:var(--panel-soft);font-size:12px"></div>
@@ -5113,6 +5125,8 @@
 
     <div class="modal-actions">
       <button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
+      <button class="btn btn-secondary" id="btnTrocaNf" style="display:none" onclick="abrirTrocaNf()"
+        title="Redirecionar a carga para outro destino com nota fiscal nova, sem cancelar a viagem">🔁 Troca de NF</button>
       <button class="btn btn-secondary" onclick="gerarOrdemRetirada(editingIdx)" style="gap:6px">📄 Ordem PDF</button>
       <button class="btn btn-danger" id="btnRecusarOferta" style="display:none" onclick="recusarOfertaTransportador()">❌ Recusar oferta</button>
       <button class="btn btn-success" id="btnAceitarOferta" style="display:none" onclick="aceitarOfertaTransportador()">✅ Aceitar oferta</button>
@@ -5214,13 +5228,14 @@
         <input type="time" class="config-input" id="fr-horaSaida" value="12:00" onchange="atualizarChegadaFreteRetorno()">
       </div>
       <div class="modal-field">
-        <div class="modal-label">Data de Chegada <span style="font-weight:400;text-transform:none;letter-spacing:0" title="Calculada automaticamente pelo leadtime da rota, quando cadastrado — sem carregamento, só o deslocamento">(auto, se houver leadtime)</span></div>
-        <input type="date" class="config-input" id="fr-dtChegada">
+        <div class="modal-label">Data de Chegada <span style="font-weight:400;text-transform:none;letter-spacing:0" title="Calculada automaticamente pelo leadtime da rota, quando cadastrado — sem carregamento, só o deslocamento — e ajustada para o horário de recebimento (08h às 15h)">(auto, se houver leadtime)</span></div>
+        <input type="date" class="config-input" id="fr-dtChegada" oninput="mostrarAjusteChegadaFreteRetorno('')">
+        <div id="fr-chegada-janela" style="display:none;font-size:11px;color:var(--warn,#d97706);margin-top:4px"></div>
         <div id="fr-chegada-aviso" style="display:none;font-size:11px;color:var(--danger);margin-top:4px">⚠ Sem leadtime cadastrado para esta rota — preencha a data manualmente ou cadastre em "Leadtime".</div>
       </div>
       <div class="modal-field">
         <div class="modal-label">Hora de Chegada</div>
-        <input type="time" class="config-input" id="fr-horaChegada" value="12:00">
+        <input type="time" class="config-input" id="fr-horaChegada" value="12:00" oninput="mostrarAjusteChegadaFreteRetorno('')">
       </div>
     </div>
 
@@ -5807,6 +5822,60 @@
   </div>
 </div>
 
+<!-- MODAL: Troca de NF (aberta de dentro do Gerenciar Viagem, ver abrirTrocaNf) -->
+<div class="modal-overlay" id="modalTrocaNf">
+  <div class="modal" style="width:560px;max-width:96vw;max-height:92vh;overflow-y:auto">
+    <div class="modal-title" id="tn-titulo">🔁 Operação de troca de NF</div>
+    <div class="modal-sub" id="tn-viagem-label">—</div>
+    <div class="modal-row">
+      <div class="modal-field">
+        <div class="modal-label">Destino da NF atual</div>
+        <div id="tn-atual" style="min-height:40px;display:flex;align-items:center;font-weight:600">—</div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-label">Novo destino *</div>
+        <select class="config-input" id="tn-destino" onchange="atualizarTrocaNf()"></select>
+      </div>
+    </div>
+    <div class="modal-row">
+      <div class="modal-field">
+        <div class="modal-label">Documento *</div>
+        <select class="config-input" id="tn-tipo">
+          <option value="">Selecione...</option>
+          <option value="Pedido de transferência">Pedido de transferência</option>
+          <option value="Ordem de venda">Ordem de venda</option>
+        </select>
+        <div class="tf-hint" id="tn-tipo-hint"></div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-label">Número *</div>
+        <input type="text" class="config-input" id="tn-documento" inputmode="decimal" maxlength="16" placeholder="Só números" autocomplete="off" oninput="soNumeroPedido(this)">
+      </div>
+    </div>
+    <div class="modal-row">
+      <div class="modal-field">
+        <div class="modal-label">Frete do trecho novo (R$/m³)</div>
+        <input type="text" class="config-input" id="tn-frete" inputmode="decimal" placeholder="0,00" autocomplete="off" oninput="this.dataset.auto=''">
+        <div class="tf-hint" id="tn-frete-hint"></div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-label">Nova previsão de descarga *</div>
+        <div style="display:flex;gap:8px">
+          <input type="date" class="config-input" id="tn-data" style="flex:1.5;min-width:0" oninput="this.dataset.auto=''">
+          <input type="time" class="config-input" id="tn-hora" style="flex:1;min-width:0" oninput="document.getElementById('tn-data').dataset.auto=''">
+        </div>
+        <div class="tf-hint" id="tn-previsao-hint"></div>
+      </div>
+    </div>
+    <div class="alert alert-warn" id="tn-pedagio-aviso" style="font-size:12px"></div>
+    <div class="modal-actions">
+      <button class="btn btn-danger" id="tn-desfazer" style="display:none;margin-right:auto" onclick="desfazerTrocaNf()">↩ Desfazer troca</button>
+      <button class="btn btn-secondary" onclick="fecharTrocaNf()">Cancelar</button>
+      <button class="btn btn-primary" id="tn-salvar" onclick="salvarTrocaNf()">Registrar troca de NF</button>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL: Nova Anotação de Viagem (aba Monitoramento) -->
 <div class="modal-overlay" id="modalAnotacaoViagem">
   <div class="modal" style="width:440px;max-width:94vw">
@@ -6354,6 +6423,7 @@ function formatarHistoricoProgramacaoItem(h) {
     ? ''
     : dt.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const icone = h.evento && h.evento.startsWith('Volume') ? '📦'
+    : h.evento && h.evento.startsWith('Troca de NF') ? '🔁'
     : h.evento && h.evento.startsWith('Pedágio estornado') ? '💳' : '📅';
   const motivo = h.motivo ? ` <span style="color:var(--text-dim)">(${esc(h.motivo)})</span>` : '';
   return `<div style="padding:4px 0;border-bottom:1px dashed var(--border)">${icone} ${esc(h.evento)}${motivo} — ${esc(h.usuario || '—')} <span style="color:var(--text-muted);float:right">${dataFmt}</span></div>`;
@@ -6904,7 +6974,7 @@ function editarGrupo(idxs) {
         <button class="btn btn-danger btn-sm" onclick="removerPedidoDoGrupo(${idx})" title="Remover este pedido do agrupamento">✕ Remover</button>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
-        ${roField('ID Pedido', c.id)}
+        ${cadenciaSemPedido(c) ? `<div><div class="modal-label">ID Pedido *</div>${campoPedidoCadencia(`ge-id-${i}`, c)}</div>` : roField('ID Pedido', c.id)}
         ${roField('Produto', c.produto)}
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
@@ -6939,9 +7009,12 @@ function salvarGrupo() {
       alert(`Verifique o ano das datas no registro ${i + 1} — parece um erro de digitação (ex: 2062 em vez de 2026).`);
       return;
     }
+    const problemaPedido = problemaEdicaoPedidoCadencia(`ge-id-${i}`, cadencias[editingGrupoIdxs[i]]);
+    if (problemaPedido) { alert(`Registro ${i + 1}: ${problemaPedido}`); return; }
     if (!confirmarDatasCadenciaManual({ dtCarreg, dtDesc }, `Registro ${i + 1}:\n`)) return;
   }
   editingGrupoIdxs.forEach((idx, i) => {
+    aplicarPedidoCadencia(`ge-id-${i}`, cadencias[idx]);
     cadencias[idx].dtCarreg = document.getElementById(`ge-dtcarreg-${i}`).value.trim() || '-';
     cadencias[idx].dtDesc   = document.getElementById(`ge-dtdesc-${i}`).value.trim();
     cadencias[idx].volume   = parseFloat(document.getElementById(`ge-volume-${i}`).value) || 0;
@@ -7210,12 +7283,12 @@ function periodoGrupoOferta(grupoViagens) {
   return min.getTime() === max.getTime() ? fmt(min) : `${fmt(min)} a ${fmt(max)}`;
 }
 
-// frete: R$/m³ da oferta (freteParaEnvioOferta) ou null
+// frete: R$/m³ da oferta (freteParaEnvioOferta), null, ou texto pronto quando há troca de NF (textoFretesComTrocasNf)
 function linhaResumoViagemOferta(v, frete) {
-  const rota = `${v.origem}${v.base ? ' (' + v.base + ')' : ''} → ${v.destino}`;
+  const rota = rotaComTrocasNf(v);
   const periodo = `${fmtShort(v.dtCarreg)} a ${fmtShort(v.dtDesc)}`;
   return `${v.idViagem} — ${v.produto} — ${rota} — ${periodo} — ${v.volume} m³`
-    + (frete !== null ? ` — Frete ${formatarValorFrete(frete)}/m³` : '');
+    + (typeof frete === 'string' ? ` — Frete ${frete}` : frete !== null ? ` — Frete ${formatarValorFrete(frete)}/m³` : '');
 }
 
 const ESTILO_CABECALHO_OFERTA = {
@@ -7253,7 +7326,8 @@ function gerarPlanilhaOferta(grupoViagens, nomeArquivo, nomeTransportador, frete
     const cnpjEntry = buscarCnpjEntry(nomeTransportador, v.transportadorCnpj);
     const transportadoraTexto = nomeTransportador + (cnpjEntry?.cnpj ? `\n${cnpjEntry.cnpj}` : '');
     const origem  = v.origem + (v.base ? ` (${v.base})` : '') + (v.cnpjOrigem ? `\n${v.cnpjOrigem}` : '');
-    const destino = v.destino + (v.cnpjDestino ? `\n${v.cnpjDestino}` : '');
+    const destino = v.destino + (v.cnpjDestino ? `\n${v.cnpjDestino}` : '')
+      + trocasNfDaViagem(v).map(t => `\nTroca de NF em ${t.destinoAnterior}${t.cnpjDestinoAnterior ? ` (${t.cnpjDestinoAnterior})` : ''}`).join('');
     const periodo = (v.dtCarreg && v.dtCarreg !== '-') ? `${v.dtCarreg} → ${v.dtDesc}` : v.dtDesc;
     const frete = freteDe(v);
     return [v.idViagem, transportadoraTexto, v.cadenciaOrigem, v.produto, origem, destino, periodo, v.volume, frete ?? '', '', '', '', '', '', ''];
@@ -7333,7 +7407,8 @@ async function enviarOfertaPorEmail() {
   let fonteFrete = null;
   try { fonteFrete = await fonteTabelaFreteOferta(); }
   catch (e) { console.error('Erro ao ler a Tabela de Frete para a oferta:', e); }
-  const freteDe = (v) => freteParaEnvioOferta(v, fonteFrete);
+  const freteDe = (v) => trocasNfDaViagem(v).length
+    ? textoFretesComTrocasNf(v, freteParaEnvioOferta(v, fonteFrete), fonteFrete) : freteParaEnvioOferta(v, fonteFrete);
 
   const grupos = agruparPorTransportador(selecionadas);
   const semEmail = [];
@@ -7557,6 +7632,7 @@ function reaplicarPedagioNoModal() {
   const v = viagensAtivo()[editingIdx];
   if (!v) return;
   ajustarModalParaTipoUsuario(v);
+  renderEventosViagem(v);
   atualizarHintCompraPedagio();
   atualizarFreteInfoModal();
 }
@@ -8059,6 +8135,82 @@ function loadSampleData() {
   agendarAutosave();
 }
 
+// ── NÚMERO DO PEDIDO ──
+// Pedido da Logística (16/12/2026): todo pedido é número de verdade — sem texto, sem número inventado e sem a
+// opção "Pedido Provisório". Vale em Inserir Linha, na planilha de cadência, na edição em Gerir Viagens e na
+// troca de NF. Formatos do MIS conferidos em ~5 mil pedidos de set–dez/2026 (as exceções eram erro de digitação):
+//   45.217611.40 (compra) e 47.3958.10 (transferência), com ou sem os pontos, ou o número inteiro do SAP
+//   (4500217611, 4700003958), com ou sem o item.
+const EXEMPLO_PEDIDO_MIS = '45.217611.40 ou 47.3958.10';
+
+// Número do pedido sem a série e sem o item ('217611', '3958'); null se não tem o formato.
+function nucleoPedidoMis(texto) {
+  const s = String(texto || '').trim();
+  const m = /^(4[57])00(\d{6})(?:\.?\d{2})?$/.exec(s)
+    || /^(45)\.?(\d{6})\.?\d{2}$/.exec(s)
+    || /^(47)\.?(\d{4})\.?\d{2}$/.exec(s)
+    || /^(47)\.(\d{5,6})\.\d{2}$/.exec(s); // quando as transferências passarem de 9999
+  return m ? { serie: m[1], numero: String(Number(m[2])) } : null;
+}
+
+function digitosInventados(n) {
+  return /^(\d)\1*$/.test(n) || '01234567890'.includes(n) || '09876543210'.includes(n);
+}
+
+// '' = pedido válido; senão, o motivo para mostrar a quem digitou.
+function problemaPedidoMis(texto) {
+  const s = String(texto || '').trim();
+  if (!s) return 'Informe o número do pedido MIS.';
+  if (/[^\d.]/.test(s)) return `"${s}" não é número de pedido. Use só números, como ${EXEMPLO_PEDIDO_MIS}.`;
+  const p = nucleoPedidoMis(s);
+  if (!p) return `"${s}" não tem o formato de pedido MIS: confira os dígitos. Exemplo: ${EXEMPLO_PEDIDO_MIS}.`;
+  const inventado = p.serie === '45'
+    // 234567: único em sequência perto da numeração atual (231 mil em dez/2026), pode ser pedido real.
+    ? p.numero.length < 6 || (digitosInventados(p.numero) && p.numero !== '234567')
+    // Transferência tem só 4 dígitos e está em 4127 (dez/2026): 4444, 4567, 5555... serão pedidos reais, e o
+    // 47.3456.10 já foi. Só barra o que ficou para trás ou não existe.
+    : p.numero.length < 4 || ['1111', '1234', '2222', '3333', '9999'].includes(p.numero)
+      || (p.numero.length > 4 && digitosInventados(p.numero));
+  return inventado ? `"${s}" não é um pedido real (número zerado, repetido ou em sequência). Informe o número do MIS.` : '';
+}
+
+// Ordem de venda do SAP não segue a série 45/47: vale qualquer número de 5 a 12 dígitos que não seja inventado.
+function problemaOrdemVenda(texto) {
+  const s = String(texto || '').trim();
+  if (!s) return 'Informe o número da ordem de venda.';
+  if (/[^\d.]/.test(s)) return `"${s}" não é número de ordem de venda. Use só números.`;
+  const n = s.replace(/\./g, '');
+  if (n.length > 12 || (n.length < 5)) return `"${s}" não tem o tamanho de uma ordem de venda: confira os dígitos.`;
+  const semZeros = n.replace(/^0+/, '');
+  return semZeros.length < 5 || digitosInventados(semZeros)
+    ? `"${s}" não é uma ordem de venda real (número zerado, repetido ou em sequência).` : '';
+}
+
+// Pedidos agrupados na mesma viagem ficam em "45.217619.30 / 45.217619.40" (ver reconciliarViagensComCadencias).
+function problemaPedidosAgrupados(texto) {
+  return String(texto || '').split('/').map(problemaPedidoMis).find(Boolean) || '';
+}
+
+// Viagem criada antes da regra, com texto no lugar do número.
+function viagemSemPedido(v) {
+  return v.produto !== PRODUTO_RETORNO_VAZIO && !!problemaPedidosAgrupados(v.cadenciaOrigem);
+}
+
+// O pedido só muda na viagem enquanto não é definitivo: sem número, ou marcado com a antiga opção "Pedido
+// Provisório" (não existe mais; as viagens antigas guardam pedidoProvisorio = true até alguém informar o número).
+function podeInformarPedido(v) {
+  return viagemSemPedido(v) || (!!v.pedidoProvisorio && v.produto !== PRODUTO_RETORNO_VAZIO);
+}
+
+// oninput dos campos de pedido: letra nem entra. `varios` = aceita a barra dos pedidos agrupados.
+function soNumeroPedido(el, varios = false) {
+  const limpo = el.value.replace(varios ? /[^\d./ ]/g : /[^\d.]/g, '');
+  if (limpo === el.value) return;
+  const pos = Math.max(0, el.selectionStart - (el.value.length - limpo.length));
+  el.value = limpo;
+  el.setSelectionRange(pos, pos);
+}
+
 function agruparCadencias(arr) {
   const mapa = new Map();
   arr.forEach((c, originalIdx) => {
@@ -8449,7 +8601,8 @@ function renderPreview() {
          </div>`;
 
     tr.innerHTML = `
-      <td class="cell-truncate-xs cell-preview-id" title="${esc(g.ids.join(', '))}">${idDisplay}</td>
+      <td class="cell-truncate-xs cell-preview-id" title="${esc(g.ids.join(', '))}">${idDisplay}${g.ids.some(problemaPedidoMis)
+        ? `<br><span class="badge badge-danger" style="margin-top:3px;font-size:9px;padding:2px 7px" title="Sem número de pedido MIS: novas viagens desta linha não são criadas. Informe em ✏ Editar.">⚠ Sem pedido</span>` : ''}</td>
       <td>${prodTag(g.produto)}</td>
       <td>${g.modal === 'CIF'
         ? '<span class="badge" style="color:var(--pet-blue);background:rgba(34,85,204,0.14)" title="CIF — frota do fornecedor, não precisa de transportador">CIF</span>'
@@ -8481,6 +8634,30 @@ function esc(s) {
   return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
+// Linha de cadência de antes da regra (texto ou "Pedido Provisório"): o pedido vira campo na edição. Quem só
+// quer ajustar data ou volume salva sem mexer nele; mudou, tem que ser número de verdade.
+function cadenciaSemPedido(c) {
+  return !!c.provisorio || !!problemaPedidoMis(c.id);
+}
+
+function campoPedidoCadencia(id, c) {
+  return `<input class="config-input" id="${id}" value="${esc(c.id)}" maxlength="16" inputmode="decimal" autocomplete="off" oninput="soNumeroPedido(this)"
+    title="Informe o número do pedido MIS" style="width:110px;padding:5px 8px;font-size:11px;min-width:unset${problemaPedidoMis(c.id) ? ';border-color:var(--danger)' : ''}">`;
+}
+
+// Problema do pedido digitado na edição ('' = pode salvar).
+function problemaEdicaoPedidoCadencia(idCampo, c) {
+  const el = document.getElementById(idCampo);
+  return el && el.value.trim() !== String(c.id || '').trim() ? problemaPedidoMis(el.value) : '';
+}
+
+function aplicarPedidoCadencia(idCampo, c) {
+  const el = document.getElementById(idCampo);
+  if (!el || el.value.trim() === String(c.id || '').trim()) return;
+  c.id = el.value.trim();
+  delete c.provisorio;
+}
+
 function editarLinha(gi, idx) {
   const c = cadencias[idx];
   const tr = document.getElementById(`cad-row-${gi}`);
@@ -8494,7 +8671,7 @@ function editarLinha(gi, idx) {
       <option value="CIF" ${val === 'CIF' ? 'selected' : ''}>CIF</option>
     </select>`;
   tr.innerHTML = `
-    <td>${ro(c.id)}</td>
+    <td>${cadenciaSemPedido(c) ? campoPedidoCadencia(`ei-id-${gi}`, c) : ro(c.id)}</td>
     <td>${ro(c.produto)}</td>
     <td>${selModal(`ei-modal-${gi}`, c.modal)}</td>
     <td style="vertical-align:middle">${ro(c.origem, c.base)}</td>
@@ -8524,7 +8701,10 @@ function salvarLinha(gi, idx) {
     alert('Verifique o ano das datas informadas — parece um erro de digitação (ex: 2062 em vez de 2026).');
     return;
   }
+  const problemaPedido = problemaEdicaoPedidoCadencia(`ei-id-${gi}`, cadencias[idx]);
+  if (problemaPedido) { alert(problemaPedido); return; }
   if (!confirmarDatasCadenciaManual({ dtCarreg, dtDesc })) return;
+  aplicarPedidoCadencia(`ei-id-${gi}`, cadencias[idx]);
   cadencias[idx].dtCarreg = dtCarreg;
   cadencias[idx].dtDesc   = dtDesc;
   cadencias[idx].volume   = parseFloat(document.getElementById(`ei-volume-${gi}`).value) || 0;
@@ -8685,7 +8865,6 @@ function abrirModalNovaCadencia() {
   });
   document.getElementById('nc-produto').value = '';
   document.getElementById('nc-modal').value = 'FOB';
-  document.getElementById('nc-provisorio').checked = false;
   popularSelectOrigemFornecedor('nc-origem', '');
   popularSelectBaseFornecedor('nc-base', '', '');
   popularSelectBaseDestino('nc-destino', '');
@@ -8709,9 +8888,11 @@ function salvarNovaCadencia() {
   const dtDesc  = isoParaDMY(document.getElementById('nc-dtdesc').value);
   const volume  = parseFloat(document.getElementById('nc-volume').value) || 0;
   if (!id || !produto || !destino || !dtDesc || !volume) {
-    alert('Preencha os campos obrigatórios: ID, Produto, Destino, Dt Descarga e Volume.');
+    alert('Preencha os campos obrigatórios: Pedido MIS, Produto, Destino, Dt Descarga e Volume.');
     return;
   }
+  const problemaPedido = problemaPedidoMis(id);
+  if (problemaPedido) { alert(problemaPedido); document.getElementById('nc-id').focus(); return; }
   if (!anoPlausivel(dtCarreg) || !anoPlausivel(dtDesc)) {
     alert('Verifique o ano das datas informadas — parece um erro de digitação (ex: 2062 em vez de 2026).');
     return;
@@ -8738,7 +8919,6 @@ function salvarNovaCadencia() {
     cnpjDestino: document.getElementById('nc-cnpjDestino').value.trim(),
     volume,
     modal:       document.getElementById('nc-modal').value === 'CIF' ? 'CIF' : 'FOB',
-    provisorio:  document.getElementById('nc-provisorio').checked,
   });
   fecharModalNovaCad();
   renderPreview();
@@ -8775,7 +8955,7 @@ function assinaturaGrupoViagem(v) {
     v.produto || '',
     v.origem || '',
     v.base || '',
-    v.destino || '',
+    destinoOriginalViagem(v).destino, // com troca de NF, o destino da cadência
     v.dtCarregOriginal || v.dtCarreg || '',
     v.dtDescOriginal   || v.dtDesc   || '',
     v.modal || 'FOB'
@@ -8783,7 +8963,7 @@ function assinaturaGrupoViagem(v) {
 }
 
 function viagemTemProgramacao(v) {
-  return (v.status && v.status !== 'Backlog') || v.transportador || v.placa || v.obs;
+  return (v.status && v.status !== 'Backlog') || v.transportador || v.placa || v.obs || trocasNfDaViagem(v).length > 0;
 }
 
 function ordenarViagensDoGrupo(a, b) {
@@ -8815,7 +8995,8 @@ function reconciliarViagensComCadencias(grupos, cap) {
   // resto) — gerarViagens() usa isso pra reaplicar a seleção do usuário numa releitura.
   const ops = [];
   const gruposAtuais = new Set();
-  const resumo = { mantidas: 0, criadas: 0, atualizadas: 0, removidas: 0, preservadasComProgramacao: 0 };
+  //   semPedido  — viagem que a cadência geraria, mas não é criada: linha sem número de pedido (informativo)
+  const resumo = { mantidas: 0, criadas: 0, atualizadas: 0, removidas: 0, preservadasComProgramacao: 0, semPedido: 0 };
   const idsRemovidos = [];
   const opSaida = (v, motivo) => {
     // Frete Retorno nasce sem cadência por design (ver criarViagemFreteRetorno) — não é
@@ -8841,6 +9022,7 @@ function reconciliarViagensComCadencias(grupos, cap) {
     const n = Math.ceil(g.volume / cap);
     const volPorViagem = +(g.volume / n).toFixed(1);
     const cadOrigem = g.ids.join(' / ');
+    const grupoSemPedido = g.ids.some(problemaPedidoMis);
     const dtCarregProgPadrao = ajustarCarregamentoParaJanela(g.dtCarreg, g);
 
     for (let i = 1; i <= n; i++) {
@@ -8862,12 +9044,14 @@ function reconciliarViagensComCadencias(grupos, cap) {
       };
 
       if (anterior) {
-        // Uma vez que o pedido provisório é confirmado (flag false), trava cadenciaOrigem/flag
-        // contra sobrescrita por reimportações futuras que ainda contenham o pedido provisório original.
-        const travado = anterior.pedidoProvisorio === false;
+        // Pedido já informado na viagem (flag false) não é sobrescrito por reimportação que ainda traga o
+        // provisório original. Texto não trava: a correção feita na cadência chega à viagem.
+        const travado = anterior.pedidoProvisorio === false && !problemaPedidosAgrupados(anterior.cadenciaOrigem);
         const atualizada = {
           ...anterior,
           ...baseViagem,
+          // Troca de NF: a cadência continua apontando para o destino original.
+          ...(trocasNfDaViagem(anterior).length ? { destino: anterior.destino, cnpjDestino: anterior.cnpjDestino || '' } : {}),
           cadenciaOrigem: travado ? anterior.cadenciaOrigem : baseViagem.cadenciaOrigem,
           pedidoProvisorio: travado ? false : baseViagem.pedidoProvisorio,
           volume: anterior.volumeAjustadoManualmente ? anterior.volume : baseViagem.volume,
@@ -8901,6 +9085,9 @@ function reconciliarViagensComCadencias(grupos, cap) {
           ops.push({ tipo: 'manter', chave: 'id:' + anterior.idViagem, viagem: atualizada, anterior });
           resumo.mantidas++;
         }
+      } else if (grupoSemPedido) {
+        ops.push({ tipo: 'semPedido', chave: `sempedido:${key}#${i}`, viagem: baseViagem });
+        resumo.semPedido++;
       } else {
         const criadoEm = new Date().toISOString();
         const criadoPor = _authUsuarioAtual?.nome || '';
@@ -9030,9 +9217,14 @@ function revisarQuebraViagens(plano) {
     `<span class="badge">${r.preservadasComProgramacao} programada(s) preservada(s)</span>`,
     `<span class="badge">${r.mantidas} sem alteração</span>`,
     cadSairam.size ? `<span class="badge badge-danger">${cadSairam.size} cadência(s) saíram da planilha</span>` : '',
+    r.semPedido ? `<span class="badge badge-danger">${r.semPedido} não criada(s): sem nº do pedido</span>` : '',
   ].join('');
 
   document.getElementById('rqSecoes').innerHTML = [
+    secao('semPedido', 'Não serão criadas: cadência sem número de pedido', 'badge-danger', 'informe o número em ✏ Editar, na prévia da cadência, e quebre de novo',
+      ['Pedido atual', 'Produto', 'Rota', 'Carreg.', 'Desc.', 'Volume', 'Modal'],
+      op => `<td>${esc(op.viagem.cadenciaOrigem) || '—'}</td><td>${esc(op.viagem.produto)}</td><td>${rota(op.viagem)}</td><td>${esc(op.viagem.dtCarreg)}</td><td>${esc(op.viagem.dtDesc)}</td><td>${vol(op.viagem)}</td><td>${esc(op.viagem.modal)}</td>`,
+      porTipo('semPedido')),
     secao('criar', 'Viagens a criar', 'badge-success', 'desmarcada = não cria agora',
       ['Motivo', 'ID Cadência', 'Produto', 'Rota', 'Carreg.', 'Desc.', 'Volume', 'Modal'],
       op => `<td><span class="badge ${op.motivo === 'Cadência nova' ? 'badge-accent' : 'badge-success'}">${esc(op.motivo)}</span></td><td>${esc(op.viagem.idCadencia)}</td><td>${esc(op.viagem.produto)}</td><td>${rota(op.viagem)}</td><td>${esc(op.viagem.dtCarreg)}</td><td>${esc(op.viagem.dtDesc)}</td><td>${vol(op.viagem)}</td><td>${esc(op.viagem.modal)}</td>`,
@@ -9054,7 +9246,7 @@ function revisarQuebraViagens(plano) {
   const atualizarContagem = () => {
     document.getElementById('rqContagem').textContent = `${marcadas.size} de ${acionaveis.length} alteração(ões) selecionada(s)`;
     document.querySelectorAll('#rqSecoes tr[data-rq-linha]').forEach(tr => {
-      if (tr.dataset.rqTipo !== 'preservar') tr.classList.toggle('rq-desmarcada', !marcadas.has(tr.dataset.rqLinha));
+      if (!['preservar', 'semPedido'].includes(tr.dataset.rqTipo)) tr.classList.toggle('rq-desmarcada', !marcadas.has(tr.dataset.rqLinha));
     });
     document.querySelectorAll('#rqSecoes input[data-rq-todos]').forEach(cb => {
       const doTipo = acionaveis.filter(op => op.tipo === cb.dataset.rqTodos);
@@ -9135,6 +9327,9 @@ async function gerarViagens() {
     // vai criar/atualizar/remover e deixa o usuário escolher o que subir. Sem nenhuma
     // operação a revisar (só viagens sem mudança), segue direto pra gravação.
     let selecionadas = null;
+    if (!acionaveis(plano).length && plano.resumo.semPedido) {
+      alert(`${plano.resumo.semPedido} viagem(ns) não foram criadas: a linha da cadência está sem número de pedido MIS.\n\nInforme o número em ✏ Editar, na prévia da cadência, e clique em Quebrar em Viagens de novo.`);
+    }
     if (acionaveis(plano).length) {
       if (btn) btn.textContent = 'Aguardando revisão...';
       selecionadas = await revisarQuebraViagens(plano);
@@ -9177,6 +9372,7 @@ async function gerarViagens() {
     mostrarStatusSalvo();
     mostrarStatus('saved', `Viagens atualizadas · ${qtd('criar')} criada(s) · ${qtd('atualizar')} atualizada(s) · ${qtd('remover')} removida(s)` +
       (plano.resumo.preservadasComProgramacao ? ` · ${plano.resumo.preservadasComProgramacao} programada(s) preservada(s)` : '') +
+      (plano.resumo.semPedido ? ` · ${plano.resumo.semPedido} não criada(s) por falta do nº do pedido` : '') +
       (ignoradas ? ` · ${ignoradas} não aplicada(s)` : ''));
     switchTab(1);
   } catch (e) {
@@ -9319,6 +9515,8 @@ function sincronizarChipsStatus() {
       c.classList.toggle('active', st === 'todos' ? activeFilter.size === 0 : activeFilter.has(st));
     } else if (c.id === 'chipCadastroSap') {
       c.classList.toggle('active', filtroAlertaCadastroSap);
+    } else if (c.id === 'chipPedagioTrocaNf') {
+      c.classList.toggle('active', filtroPedagioTrocaNf);
     } else if (c.dataset.agend !== undefined) {
       c.classList.toggle('active', activeAgendamento.has(c.dataset.agend));
     }
@@ -9361,6 +9559,7 @@ function estadoFiltrosViagem() {
     programadores: new Set(msVProgramador?.getSelected() || []),
     indicadorTest: activeIndicador ? testeIndicador(activeIndicador) : null,
     alertaSap: filtroAlertaCadastroSap && !!cadastroSap && !isTransportador(),
+    pedagioTrocaNf: filtroPedagioTrocaNf && !isTransportador(),
   };
 }
 
@@ -9375,6 +9574,7 @@ function passaFiltrosViagem(v, f, ignorar = '') {
   if (ignorar !== 'status' && activeFilter.size && !activeFilter.has(v.status)) return false;
   if (activeAgendamento.size && !activeAgendamento.has(v.statusAgendamento || 'Não Agendado')) return false;
   if (f.alertaSap && !temAlertaCadastroSap(situacaoCadastroSapViagem(v))) return false;
+  if (f.pedagioTrocaNf && !pedagioTrocaNfPendente(v)) return false;
   if (ignorar !== 'indicador' && f.indicadorTest && !f.indicadorTest(v)) return false;
   if (ignorar !== 'produto' && f.produtos.size && !f.produtos.has(v.produto)) return false;
   if (ignorar !== 'programador' && f.programadores.size && !f.programadores.has(valorProgramadorFiltro(v))) return false;
@@ -9384,7 +9584,7 @@ function passaFiltrosViagem(v, f, ignorar = '') {
   if (ignorar !== 'regional' && f.regionais.size && !f.regionais.has(valorRegionalFiltro(v))) return false;
   if (f.transp && !(v.transportador || '').toLowerCase().includes(f.transp)) return false;
   if (f.buscaTermos.length) {
-    const hay = [v.idViagem, v.cadenciaOrigem, v.placa].join(' ').toLowerCase();
+    const hay = [v.idViagem, v.cadenciaOrigem, v.placa, ...trocasNfDaViagem(v).map(t => t.documento)].join(' ').toLowerCase();
     if (!f.buscaTermos.some(t => hay.includes(t))) return false;
   }
   // Por padrão (modo "todas") casa pela data desejada OU pela data de programação (o que
@@ -9524,7 +9724,7 @@ function termosBuscaTransp() {
 
 function passaBuscaTransp(v, termos) {
   if (!termos.length) return true;
-  const hay = [v.idViagem, v.cadenciaOrigem, v.placa].join(' ').toLowerCase();
+  const hay = [v.idViagem, v.cadenciaOrigem, v.placa, ...trocasNfDaViagem(v).map(t => t.documento)].join(' ').toLowerCase();
   return termos.some(t => hay.includes(t));
 }
 
@@ -9796,6 +9996,7 @@ function renderViagensTable() {
   currentFilteredIdxs = filtered.map(v => idxPorViagem.get(v));
   updateKPIs(paraKpis);
   updatePipeline(paraPipeline);
+  atualizarChipPedagioTrocaNf(filtered);
   atualizarChipCadastroSap(filtered); // com o chip ligado, filtered já são só os alertas: a contagem é a mesma
   const tbody = document.getElementById('viagensBody');
   // Só a página atual vira HTML (ver paginar).
@@ -9810,7 +10011,7 @@ function renderViagensTable() {
     const progDesc   = v.dtDescProg   || v.dtDesc   || '-';
     const horaCarreg = v.horaCarregProg || '12:00';
     const horaDesc   = v.horaDescProg   || '12:00';
-    const semLeadtime = buscarLeadtimeHorasParaViagem(v) === null;
+    const semLeadtime = !descargaManualPorTrocaNf(v) && buscarLeadtimeHorasParaViagem(v) === null;
     // Descarga é travada (calculada via leadtime) na maioria dos status. Em viagens CIF
     // (frete por conta do cliente/destino) a Nexta não controla o transporte até a
     // descarga, então libera o ajuste manual da data — mesmo padrão do carregamento.
@@ -9831,10 +10032,11 @@ function renderViagensTable() {
         <td class="cell-pedido-mis col-pedido-mis">
           <input class="placa-input" style="width:100px;text-transform:none;font-size:12px;font-family:var(--font-cond)"
             value="${esc(v.cadenciaOrigem || '')}" placeholder="Pedido MIS" title="${esc(v.cadenciaOrigem)}"
+            oninput="soNumeroPedido(this, true)"
             onblur="salvarPedidoMisInline(${realIdx}, this.value)"
             onkeydown="if(event.key==='Enter')this.blur()"
-            ${(isTransportador() || !v.pedidoProvisorio || pedagioTravado || cancelada) ? 'disabled' : ''}>
-          ${v.pedidoProvisorio ? `<br><span class="badge badge-warn" style="margin-top:3px;font-size:9px;padding:2px 7px;display:inline-block" title="Pedido MIS ainda não confirmado — edite e informe o número oficial">⏳ Provisório</span>` : ''}
+            ${(isTransportador() || !podeInformarPedido(v) || pedagioTravado || cancelada) ? 'disabled' : ''}>
+          ${!isTransportador() && viagemSemPedido(v) && !['Viagem Finalizada', 'Cancelado'].includes(v.status) ? `<br><span class="badge badge-warn" style="margin-top:3px;font-size:9px;padding:2px 7px;display:inline-block" title="${pedagioTravado ? 'Viagem sem número de pedido MIS. Com o pedágio comprado, o campo fica travado' : `Viagem sem número de pedido MIS — informe aqui, só números. Ex.: ${EXEMPLO_PEDIDO_MIS}`}">⏳ Informar pedido</span>` : ''}
         </td>
         <td data-label="Produto">${prodTag(v.produto)}</td>
         <td class="cell-truncate" data-label="Origem" title="${esc(origemDisplay + (v.cnpjOrigem ? ' · ' + v.cnpjOrigem : ''))}">
@@ -9867,7 +10069,7 @@ function renderViagensTable() {
               onblur="salvarDataProgramacaoInline(${realIdx}, 'desc', this.value)"
               onkeydown="if(event.key==='Enter')this.blur()"
               ${descEditavel ? '' : 'disabled'}
-              title="${descEditavel ? 'Viagem CIF — data de descarga editável manualmente' : 'Calculado automaticamente a partir do carregamento + leadtime (Fornecedores + aba Leadtime) — não editável diretamente'}">
+              title="${descEditavel ? 'Viagem CIF — data de descarga editável manualmente' : descargaManualPorTrocaNf(v) ? 'Previsão informada na troca de NF — corrija em ✏️ Editar' : 'Calculado automaticamente a partir do carregamento + leadtime (Fornecedores + aba Leadtime) — não editável diretamente'}">
             ${marcaAvisoData(alertaDesc)}
             ${descEditavel ? '' : marcaAjusteDescarga(v)}
             ${(!descEditavel && semLeadtime) ? `<span style="color:var(--danger);font-size:13px;cursor:help;flex-shrink:0" title="Sem leadtime cadastrado para Origem × Destino desta viagem — a descarga não é calculada automaticamente. Cadastre a rota na aba Leadtime (casando as cidades de Fornecedores e Bases) e reedite o carregamento.">⚠</span>` : ''}
@@ -10204,16 +10406,15 @@ async function carregarTransportadoresFirebase() {
     const raw = await window._fb.carregarTransportadores();
     if (raw !== null && raw !== undefined) {
       transportadores = (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean).map(normalizarTransportador);
+      marcarCadastroLido('transportadores');
     }
   } catch (e) { console.error('Erro ao carregar transportadores:', e); }
 }
 
 // Aba dona de cada cadastro — rede de segurança do modo só visualização (as ações já conferem exigirEdicaoAba;
 // aqui é silencioso porque também roda sozinho, ex.: migração de status ao carregar os veículos).
-const ABA_DO_CADASTRO = {
-  salvarTransportadores: 4, salvarBases: 5, salvarFornecedores: 6, salvarVeiculosDedicados: 7,
-  salvarLeadtimes: 8, salvarMetasShareRegional: 9,
-};
+// Os cadastros gravados por diferença têm a aba em CADASTROS (abaixo).
+const ABA_DO_CADASTRO = { salvarVeiculosDedicados: 7 };
 
 async function persistirEmFirebase(metodo, dados, label) {
   if (!window._fb?.[metodo]) return;
@@ -10226,9 +10427,172 @@ async function persistirEmFirebase(metodo, dados, label) {
   } catch (e) { console.error(`Erro ao salvar ${label}:`, e); }
 }
 
-async function persistirTransportadores() {
-  await persistirEmFirebase('salvarTransportadores', transportadores, 'transportadores');
+// ── CADASTROS GRAVADOS POR DIFERENÇA ──
+// Estas listas só são lidas na abertura da página. Até 15/12/2026 cada gravação regravava a lista inteira:
+// quem estava com a aba aberta desde antes apagava, sem aviso, o que outra pessoa tinha cadastrado nesse
+// meio-tempo (leadtimes cadastrados "voltavam" para Pendentes no dia seguinte). Agora vai pro Firebase só o
+// que ESTE usuário mudou — registro incluído, campos alterados, registro removido —, aplicado numa transação
+// sobre a versão atual do banco (mesclarCadastro). Mesma ideia de persistirVeiculosDedicados; lá o registro
+// tem id, aqui a identidade é a `chave` (a mesma combinação que a tela não deixa repetir).
+//   base      = a lista como estava na última leitura/gravação; o que difere dela é do usuário
+//   pendentes = mudanças ainda não confirmadas pelo servidor, na ordem em que foram feitas
+//   editando  = modal aberto guardando a POSIÇÃO do registro: não troca a lista por baixo dele
+const CADASTROS = {
+  transportadores: {
+    rotulo: 'transportadores', aba: 4, chave: t => [t.nomeFantasia || t.razaoSocial],
+    ler: () => transportadores, trocar: l => { transportadores = l.map(normalizarTransportador); },
+    editando: () => editingTranspIdx != null, desenhar: () => renderTransportadoresTable(),
+  },
+  bases: {
+    rotulo: 'bases', aba: 5, chave: b => [b.nomeMis],
+    ler: () => bases, trocar: l => { bases = l; },
+    editando: () => editingBaseIdx != null, desenhar: () => renderBasesTable(),
+  },
+  fornecedores: {
+    rotulo: 'fornecedores', aba: 6, chave: f => [f.origem, f.baseAtendimento],
+    ler: () => fornecedores, trocar: l => { fornecedores = l; },
+    editando: () => editingFornecedorIdx != null, desenhar: () => renderFornecedoresTable(),
+  },
+  leadtimes: {
+    rotulo: 'leadtimes', aba: 8, chave: l => [l.origemCidade, l.origemUf, l.destinoCidade, l.destinoUf],
+    ler: () => leadtimes, trocar: l => { leadtimes = l; },
+    editando: () => editingLeadtimeIdx != null, desenhar: () => { renderLeadtimeTable(); renderLeadtimesPendentes(); },
+  },
+  metasShareRegional: {
+    rotulo: 'metas de share', aba: 9, chave: m => [m.transportador, m.regional],
+    ler: () => metasShareRegional, trocar: l => { metasShareRegional = l; },
+    // Sem redesenho: a tabela é de campos digitáveis e redesenhar apagaria o que está sendo digitado no próximo.
+    editando: () => false, desenhar: () => {},
+  },
+};
+Object.values(CADASTROS).forEach(cad => Object.assign(cad, { base: [], pendentes: [], envio: null }));
+const AVISO_GRAVACAO_LENTA_MS = 15000;
+
+const copiarCadastro = lista => JSON.parse(JSON.stringify(lista));
+
+// Texto comparável de um valor: o Firebase devolve os campos em ordem alfabética e não guarda nulo nem lista vazia.
+function textoComparavel(valor) {
+  return JSON.stringify(valor, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).filter(([, x]) => x != null && !(Array.isArray(x) && !x.length)).sort(([a], [b]) => (a < b ? -1 : 1)))
+    : v);
 }
+
+function marcarCadastroLido(nome) {
+  const cad = CADASTROS[nome];
+  cad.base = copiarCadastro(cad.ler());
+}
+
+// chave do registro -> posição na lista. O "#n" separa registros repetidos (VIBRA/ARAUCARIA está 2x em
+// Fornecedores): sem ele, um sumiria dentro do outro.
+function indexarCadastro(cad, lista) {
+  const vezes = new Map(), indice = new Map();
+  lista.forEach((registro, i) => {
+    const chave = JSON.stringify(cad.chave(registro).map(s => String(s ?? '').trim().toLowerCase()));
+    vezes.set(chave, (vezes.get(chave) || 0) + 1);
+    indice.set(chave + '#' + vezes.get(chave), i);
+  });
+  return indice;
+}
+
+// O que mudou de `antes` para `agora`: {gravar: [{chave, de?, registro, campos}], removidos: [chave...]}, ou
+// null. `campos` = só os alterados, para não desfazer o que outra pessoa mudou em outro campo do registro.
+function diferencaCadastro(cad, antes, agora) {
+  const indiceAntes = indexarCadastro(cad, antes), indiceAgora = indexarCadastro(cad, agora);
+  const camposAlterados = (registro, anterior) => Object.fromEntries(
+    Object.entries(registro).filter(([campo, valor]) => textoComparavel(valor) !== textoComparavel(anterior[campo])));
+  const removidos = [...indiceAntes.keys()].filter(k => !indiceAgora.has(k));
+  const novos = [...indiceAgora.keys()].filter(k => !indiceAntes.has(k));
+  // Cada gravação é uma ação do usuário: sumiu uma chave e surgiu outra = o registro teve a chave editada.
+  // Fica na mesma posição (Fornecedores usa a 1ª unidade com o mesmo nome como reserva — ver buscarFornecedorDaViagem).
+  const renomeado = removidos.length === 1 && novos.length === 1 ? removidos.pop() : undefined;
+  const gravar = [];
+  for (const [chave, i] of indiceAgora) {
+    const registro = agora[i];
+    const de = indiceAntes.has(chave) ? undefined : renomeado;
+    const posAnterior = indiceAntes.get(de ?? chave);
+    const campos = posAnterior === undefined ? registro : camposAlterados(registro, antes[posAnterior]);
+    if (Object.keys(campos).length) gravar.push({ chave, de, registro, campos });
+  }
+  return gravar.length || removidos.length ? { gravar, removidos } : null;
+}
+
+// Aplica uma mudança numa lista qualquer (a do banco), sem alterar a recebida. Pura: a transação pode repeti-la.
+function aplicarMudancaCadastro(cad, lista, mudanca) {
+  const indice = indexarCadastro(cad, lista);
+  const nova = [...lista];
+  const fora = new Set(mudanca.removidos.map(k => indice.get(k)));
+  for (const { chave, de, registro, campos } of mudanca.gravar) {
+    const posAntiga = de === undefined ? undefined : indice.get(de);
+    const pos = indice.get(chave);
+    if (posAntiga !== undefined) {
+      nova[posAntiga] = { ...nova[posAntiga], ...campos };
+      if (pos !== undefined) fora.add(pos); // outra pessoa já tinha criado a chave nova: fica um só
+    } else if (pos !== undefined) {
+      nova[pos] = { ...nova[pos], ...(de === undefined ? campos : registro) };
+    } else {
+      nova.push(registro); // novo, ou removido por outra pessoa enquanto este usuário editava
+    }
+  }
+  return nova.filter((_, i) => !fora.has(i));
+}
+
+// Grava o que mudou desde a última leitura/gravação. Chamar logo depois de alterar a lista, sem `await` no meio.
+// Devolve true quando o servidor confirmou.
+function persistirCadastro(nome) {
+  const cad = CADASTROS[nome];
+  if (!window._fb?.mesclarCadastro) return Promise.resolve(false);
+  if (!podeEditarAba(cad.aba)) {
+    console.warn(`${cad.rotulo}: não gravado — acesso só de visualização na aba ${nomeAba(cad.aba)}`);
+    return Promise.resolve(false);
+  }
+  const agora = copiarCadastro(cad.ler());
+  const mudanca = diferencaCadastro(cad, cad.base, agora);
+  cad.base = agora;
+  if (mudanca) cad.pendentes.push(mudanca);
+  // Um envio por vez; o que for alterado durante ele entra na volta seguinte do laço.
+  if (!cad.envio) cad.envio = enviarCadastro(cad, nome).finally(() => { cad.envio = null; });
+  return cad.envio;
+}
+
+async function enviarCadastro(cad, caminho) {
+  if (!cad.pendentes.length) return true;
+  mostrarStatus('saving', `Salvando ${cad.rotulo}...`);
+  // Sem internet a transação não falha, fica esperando a conexão voltar: avisa antes que a pessoa feche a página.
+  const avisoLento = setTimeout(() => alert(
+    `O servidor ainda não confirmou a gravação do cadastro de ${cad.rotulo}. Confira sua internet e não feche nem recarregue a página até aparecer "salvo" no alto da tela.`),
+    AVISO_GRAVACAO_LENTA_MS);
+  try {
+    while (cad.pendentes.length) {
+      const lote = [...cad.pendentes];
+      let noBanco;
+      try {
+        noBanco = await window._fb.mesclarCadastro(caminho, lista => lote.reduce((l, m) => aplicarMudancaCadastro(cad, l, m), lista));
+      } catch (e) {
+        console.error(`Erro ao salvar ${cad.rotulo}:`, e);
+        clearTimeout(avisoLento);
+        mostrarStatus('', `Cadastro de ${cad.rotulo} NÃO salvo`);
+        if (confirm(`⛔ O cadastro de ${cad.rotulo} NÃO foi salvo no servidor.\n\nTentar de novo agora?\n\nSe cancelar, a alteração fica só nesta tela e se perde ao recarregar a página.\n\nDetalhe: ${e?.message || e}`)) continue;
+        return false;
+      }
+      cad.pendentes.splice(0, lote.length);
+      adotarCadastro(cad, noBanco);
+    }
+    mostrarStatus('saved', `Cadastro de ${cad.rotulo} salvo · ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`);
+    return true;
+  } finally { clearTimeout(avisoLento); }
+}
+
+// Traz para a tela o que outras pessoas gravaram, mantendo por cima o que este usuário mudou durante o envio.
+function adotarCadastro(cad, noBanco) {
+  if (cad.editando()) return; // entra na próxima gravação ou recarga
+  const anterior = cad.ler();
+  cad.trocar(cad.pendentes.reduce((l, m) => aplicarMudancaCadastro(cad, l, m), noBanco));
+  if (textoComparavel(cad.ler()) === textoComparavel(anterior)) { cad.trocar(anterior); return; }
+  cad.base = copiarCadastro(cad.ler());
+  if (activeTab === cad.aba) cad.desenhar();
+}
+
+async function persistirTransportadores() { return persistirCadastro('transportadores'); }
 
 // ── CADASTRO DE BASES (carga única, somente consulta) ──
 const BASES_SEED = [
@@ -10275,11 +10639,12 @@ async function carregarBasesFirebase() {
   try {
     const raw = await window._fb.carregarBases();
     if (raw !== null && raw !== undefined) {
-      bases = Array.isArray(raw) ? raw : Object.values(raw);
+      bases = (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean);
     } else {
       bases = [...BASES_SEED];
       await window._fb.salvarBases(bases);
     }
+    marcarCadastroLido('bases');
   } catch (e) { console.error('Erro ao carregar bases:', e); }
 }
 
@@ -10401,9 +10766,7 @@ async function removerBase(idx) {
   await persistirBases();
 }
 
-async function persistirBases() {
-  await persistirEmFirebase('salvarBases', bases, 'bases');
-}
+async function persistirBases() { return persistirCadastro('bases'); }
 
 const FORNECEDORES_SEED = [
   {"origem": "EVO NARANDIBA", "baseAtendimento": "NARANDIBA", "cidade": "NARANDIBA", "uf": "SP", "cnpj": "61.149.589/0046-80", "codSap": "1000113"},
@@ -10714,11 +11077,12 @@ async function carregarFornecedoresFirebase() {
   try {
     const raw = await window._fb.carregarFornecedores();
     if (raw !== null && raw !== undefined) {
-      fornecedores = Array.isArray(raw) ? raw : Object.values(raw);
+      fornecedores = (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean);
     } else {
       fornecedores = FORNECEDORES_SEED.map(f => ({ ...f }));
       await window._fb.salvarFornecedores(fornecedores);
     }
+    marcarCadastroLido('fornecedores');
   } catch (e) { console.error('Erro ao carregar fornecedores:', e); }
 }
 
@@ -10726,7 +11090,8 @@ async function carregarLeadtimesFirebase() {
   if (!window._fb?.carregarLeadtimes) return;
   try {
     const raw = await window._fb.carregarLeadtimes();
-    leadtimes = raw ? (Array.isArray(raw) ? raw : Object.values(raw)) : [];
+    leadtimes = raw ? (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean) : [];
+    marcarCadastroLido('leadtimes');
   } catch (e) { console.error('Erro ao carregar leadtimes:', e); }
 }
 
@@ -10734,13 +11099,12 @@ async function carregarMetasShareRegionalFirebase() {
   if (!window._fb?.carregarMetasShareRegional) return;
   try {
     const raw = await window._fb.carregarMetasShareRegional();
-    metasShareRegional = raw ? (Array.isArray(raw) ? raw : Object.values(raw)) : [];
+    metasShareRegional = raw ? (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean) : [];
+    marcarCadastroLido('metasShareRegional');
   } catch (e) { console.error('Erro ao carregar metas de share regional:', e); }
 }
 
-async function persistirMetasShareRegional() {
-  await persistirEmFirebase('salvarMetasShareRegional', metasShareRegional, 'metas de share regional');
-}
+async function persistirMetasShareRegional() { return persistirCadastro('metasShareRegional'); }
 
 function renderChipsJanelaCarregamentoTabela(f) {
   const dias = f.diasCarregamento ?? diasCarregamentoPadrao(f.origem);
@@ -10893,9 +11257,7 @@ async function removerFornecedor(idx) {
   await persistirFornecedores();
 }
 
-async function persistirFornecedores() {
-  await persistirEmFirebase('salvarFornecedores', fornecedores, 'fornecedores');
-}
+async function persistirFornecedores() { return persistirCadastro('fornecedores'); }
 
 // ── CADASTRO DE LEADTIME (origem/destino) ──
 function renderLeadtimeTable() {
@@ -11000,9 +11362,7 @@ async function removerLeadtime(idx) {
   await persistirLeadtimes();
 }
 
-async function persistirLeadtimes() {
-  await persistirEmFirebase('salvarLeadtimes', leadtimes, 'leadtimes');
-}
+async function persistirLeadtimes() { return persistirCadastro('leadtimes'); }
 
 // ── LEADTIMES PENDENTES DE CADASTRO ──
 // Consolida, por rota (Origem cidade/UF x Destino cidade/UF), as viagens ativas e não-CIF
@@ -11017,7 +11377,7 @@ function calcularLeadtimesPendentes() {
   const fonte = viagensAtivo().filter(v => v.status !== 'Cancelado' && v.status !== 'CIF');
   const mapa = new Map();
   fonte.forEach(v => {
-    if (buscarLeadtimeHorasParaViagem(v) !== null) return;
+    if (descargaManualPorTrocaNf(v) || buscarLeadtimeHorasParaViagem(v) !== null) return;
     const fornecedor = buscarFornecedorDaViagem(v);
     const base = buscarBaseDaViagem(v);
     if (!fornecedor || !base) return;
@@ -11067,7 +11427,7 @@ function processarArquivoLeadtime(file) {
   if (!exigirEdicaoAba(8)) return;
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = function(e) {
+  reader.onload = async function(e) {
     try {
       const data = new Uint8Array(e.target.result);
       const wb = XLSX.read(data, { type: 'array' });
@@ -11128,7 +11488,7 @@ function processarArquivoLeadtime(file) {
 
       renderLeadtimeTable();
       renderLeadtimesPendentes();
-      persistirLeadtimes();
+      if (!await persistirLeadtimes()) return; // a falha já foi avisada
 
       mostrarStatus('saved', `${importados} novo(s) e ${atualizados} atualizado(s) a partir de "${file.name}"`);
     } catch(err) {
@@ -12110,7 +12470,8 @@ function filtrarStatusFretesPendentes(status) {
 function trechoFreteDaViagem(v) {
   if (problemaCadastroFornecedor(v)) return null;
   const fornecedor = buscarFornecedorDaViagem(v);
-  const base = buscarBaseDaViagem(v);
+  // Com troca de NF este é só o 1º trecho (até o destino original); o novo está em trechoFreteTrocaNf.
+  const base = buscarBaseDaViagem({ ...v, ...destinoOriginalViagem(v) });
   if (!fornecedor?.cidade || !fornecedor?.uf || !base?.cidade || !base?.estado) return null;
   const cidadeUf = (s) => String(s || '').trim().replace(/\s+/g, ' ').toUpperCase();
   return {
@@ -12680,6 +13041,7 @@ function freteOfertaDoVinculo(vinculo, transportador, extra = {}) {
 }
 
 function aplicarFreteOferta(v, transportador, fonte) {
+  aplicarFreteTrocasNf(v, transportador, fonte);
   const vinculo = vinculoFreteParaViagem(v, transportador, fonte);
   if (!vinculo) { delete v.freteOferta; return; }
   v.freteOferta = freteOfertaDoVinculo(vinculo, transportador);
@@ -12696,6 +13058,7 @@ async function gravarFreteOferta(v, transportador) {
 
 function limparFreteOfertaDeOutroTransportador(v) {
   if (v?.freteOferta && v.freteOferta.transportador !== (v.transportador || '')) delete v.freteOferta;
+  trocasNfDaViagem(v).forEach(t => { if (t.frete && t.frete.transportador !== (v.transportador || '')) delete t.frete; });
 }
 
 // Gravado na oferta e ainda do transportador atual da viagem — null se não há.
@@ -12716,6 +13079,10 @@ function freteParaEnvioOferta(v, fonte) {
 // (pedido do usuário 21/10/2026); a revisão fica no Histórico de Ofertas, que é da equipe.
 function freteOfertaCardHtml(v) {
   const f = freteOfertaDaViagem(v);
+  // Troca de NF planejada: dois fretes (um por NF/CTe) — só o primeiro pareceria o da viagem toda.
+  if (trocasNfDaViagem(v).length) {
+    return `<div class="transp-frete">🔁 ${esc(rotaComTrocasNf(v))}<br>💲 Frete: <strong>${esc(textoFretesComTrocasNf(v, f ? Number(f.valor) : null, null))}</strong></div>`;
+  }
   return f ? `<div class="transp-frete">💲 Frete: <strong>${esc(formatarValorFrete(f.valor))}/m³</strong></div>` : '';
 }
 
@@ -12869,6 +13236,7 @@ function atualizarFreteInfoModal() {
 function atualizarSelectTransportadorModalAberto() {
   if (editingIdx === null || !document.getElementById('modalOverlay').classList.contains('open')) return;
   popularSelectTransportadorModal();
+  if (viagensAtivo()[editingIdx]) renderEventosViagem(viagensAtivo()[editingIdx]);
 }
 
 // Gravação única de toda a aba — trava o botão e evita duplo clique gerando log duplicado.
@@ -15333,6 +15701,7 @@ async function salvarTransportador() {
         viagens.forEach(v => {
           if (v.transportador !== nomeAntigo) return;
           v.transportador = nomeFantasia;
+          trocasNfDaViagem(v).forEach(t => { if (t.frete?.transportador === nomeAntigo) t.frete.transportador = nomeFantasia; });
           if (v.freteOferta?.transportador === nomeAntigo) v.freteOferta.transportador = nomeFantasia; // senão seria descartado (limparFreteOfertaDeOutroTransportador)
         });
         veiculosDedicados.forEach(vd => { if (vd.transportador === nomeAntigo) vd.transportador = nomeFantasia; });
@@ -15663,36 +16032,48 @@ function origemAtualFreteRetorno() {
   return ref ? ref.destino : document.getElementById('fr-origem-base').value;
 }
 
+// Chegada calculada com o que está preenchido no modal. Passa pela mesma função da edição em
+// Gerir Viagens (recalcularDescargaPorLeadtime: leadtime + folga de domingo + janela das
+// 08h–15h) — até 15/12/2026 aqui era só saída + leadtime, e a viagem nascia com chegada às
+// 18:14 que qualquer ajuste depois jogava pro dia seguinte às 08h.
+// horas: undefined = falta preencher algum campo; null = rota sem leadtime cadastrado.
+function calcularChegadaFreteRetorno() {
+  const origem = origemAtualFreteRetorno();
+  const destino = document.getElementById('fr-destino').value;
+  const destinoBase = document.getElementById('fr-destino-base').value;
+  const dtSaidaIso = document.getElementById('fr-dtSaida').value;
+  if (!origem || !destino || !destinoBase || !dtSaidaIso) return { horas: undefined };
+  const v = {
+    produto: PRODUTO_RETORNO_VAZIO, origem, destino, destinoBase,
+    dtCarregProg: isoParaDMY(dtSaidaIso),
+    horaCarregProg: document.getElementById('fr-horaSaida').value || '12:00',
+  };
+  const horas = recalcularDescargaPorLeadtime(v); // preenche dtDescProg/horaDescProg/descargaAjusteAviso em v
+  return { ...v, horas };
+}
+
+function mostrarAjusteChegadaFreteRetorno(motivo) {
+  const el = document.getElementById('fr-chegada-janela');
+  el.textContent = motivo ? `🕗 Ajustada para as 08h: ${motivo}` : '';
+  el.style.display = motivo ? '' : 'none';
+}
+
 // Data/hora de chegada = saída + leadtime da rota (Origem/Base → Fornecedor/Base de
 // Atendimento), sem somar tempo de carregamento (ver nota em buscarLeadtimeHorasParaViagem)
 // — é só o deslocamento vazio de volta. Sem leadtime cadastrado pra essa rota, não mexe no
 // campo (fica pro usuário preencher manualmente, mesmo padrão do resto do app).
 function atualizarChegadaFreteRetorno() {
   const aviso = document.getElementById('fr-chegada-aviso');
-  const origemNome = origemAtualFreteRetorno();
-  const destinoNome = document.getElementById('fr-destino').value;
-  const destinoBase = document.getElementById('fr-destino-base').value;
-  const dtSaidaIso = document.getElementById('fr-dtSaida').value;
+  mostrarAjusteChegadaFreteRetorno('');
+  const chegada = calcularChegadaFreteRetorno();
   // Sem base de atendimento escolhida ainda, nem tenta — fica esperando o usuário
   // completar o destino (não é "sem leadtime", é "faltando informação").
-  if (!origemNome || !destinoNome || !destinoBase || !dtSaidaIso) { aviso.style.display = 'none'; return; }
-  const horas = buscarLeadtimeHorasParaViagem({
-    produto: PRODUTO_RETORNO_VAZIO,
-    origem: origemNome,
-    destino: destinoNome,
-    destinoBase,
-  });
-  if (horas === null) { aviso.style.display = ''; return; }
+  if (chegada.horas === undefined) { aviso.style.display = 'none'; return; }
+  if (chegada.horas === null) { aviso.style.display = ''; return; }
   aviso.style.display = 'none';
-  const horaSaida = document.getElementById('fr-horaSaida').value || '12:00';
-  const [hh, mm] = horaSaida.split(':').map(Number);
-  const saida = new Date(dtSaidaIso + 'T00:00:00');
-  saida.setHours(hh, mm, 0, 0);
-  const chegada = new Date(saida.getTime() + horas * 60 * 60 * 1000);
-  document.getElementById('fr-dtChegada').value =
-    `${chegada.getFullYear()}-${String(chegada.getMonth() + 1).padStart(2, '0')}-${String(chegada.getDate()).padStart(2, '0')}`;
-  document.getElementById('fr-horaChegada').value =
-    `${String(chegada.getHours()).padStart(2, '0')}:${String(chegada.getMinutes()).padStart(2, '0')}`;
+  document.getElementById('fr-dtChegada').value = chegada.dtDescProg.split('/').reverse().join('-');
+  document.getElementById('fr-horaChegada').value = chegada.horaDescProg;
+  mostrarAjusteChegadaFreteRetorno(chegada.descargaAjusteAviso);
 }
 
 // Reflete a troca de transportador (manual, ou copiado da viagem de referência) na lista de
@@ -15788,6 +16169,10 @@ async function criarViagemFreteRetorno() {
   const vd = veiculosDedicados.find(x => x.id === veiculoDedicadoId);
   const criadoEm = new Date().toISOString();
   const criadoPor = _authUsuarioAtual?.nome || '';
+  // Aviso 🕗 só quando a chegada gravada é a calculada; digitada à mão vale como está.
+  const chegadaCalc = calcularChegadaFreteRetorno();
+  const descargaAjusteAviso = chegadaCalc.dtDescProg === dtDesc && chegadaCalc.horaDescProg === horaChegada
+    ? (chegadaCalc.descargaAjusteAviso || '') : '';
   const novaViagem = {
     idCadencia: '', cadenciaOrigem: '',
     produto: PRODUTO_RETORNO_VAZIO,
@@ -15799,6 +16184,7 @@ async function criarViagemFreteRetorno() {
     cnpjDestino: fornecedorDestino?.cnpj || '',
     dtCarreg, dtDesc, dtCarregProg: dtCarreg, dtDescProg: dtDesc,
     horaCarregProg: horaSaida, horaDescProg: horaChegada,
+    descargaAjusteAviso,
     volume: 0,
     modal: 'FOB',
     // Sem veículo dedicado cadastrado, não dá pra marcar "Frota Dedicada" (status que em
@@ -15820,7 +16206,8 @@ async function criarViagemFreteRetorno() {
     criadoEm, criadoPor,
     historicoProgramacao: [{
       data: criadoEm, usuario: criadoPor,
-      evento: 'Viagem de Frete Retorno criada' + (refViagem ? ` a partir de ${refViagem.idViagem}` : ''),
+      evento: 'Viagem de Frete Retorno criada' + (refViagem ? ` a partir de ${refViagem.idViagem}` : '')
+        + (descargaAjusteAviso ? ` · Descarga ${dtDesc} ${horaChegada}${sufixoAjusteDescarga({ descargaAjusteAviso })}` : ''),
     }],
   };
 
@@ -15889,6 +16276,7 @@ function filterViagens(f) {
     activeFilter.clear();
     activeAgendamento.clear();
     filtroAlertaCadastroSap = false;
+    filtroPedagioTrocaNf = false;
   } else if (activeFilter.has(f)) {
     activeFilter.delete(f);
   } else {
@@ -16044,6 +16432,8 @@ function openModal(idx) {
   renderHistoricoOferta(v);
   renderHistoricoProgramacao(v);
   ajustarModalParaTipoUsuario(v);
+  renderEventosViagem(v);
+  _formularioViagemInicial = valoresFormularioViagem();
 }
 
 function ajustarModalParaTipoUsuario(v) {
@@ -16281,16 +16671,13 @@ function recusarOfertasSelecionadasTransportador() {
 
 function salvarPedidoMisInline(realIdx, valorInput) {
   const v = viagensAtivo()[realIdx];
-  if (!v.pedidoProvisorio) return;
-  if (bloqueadoPorCancelamento(v) || bloqueadoPorPedagio(v)) { renderViagensTable(); return; }
-  const novo = valorInput.trim();
+  if (!podeInformarPedido(v)) return;
   const anterior = v.cadenciaOrigem || '';
-  if (!novo) {
-    alert('Informe o número oficial do pedido do MIS.');
-    renderViagensTable();
-    return;
-  }
-  if (novo === anterior) return;
+  const novo = valorInput.split('/').map(p => p.trim()).join(' / ');
+  if (valorInput.trim() === anterior.trim() || novo === anterior) return; // saiu do campo sem mudar nada
+  if (bloqueadoPorCancelamento(v) || bloqueadoPorPedagio(v)) { renderViagensTable(); return; }
+  const problema = problemaPedidosAgrupados(novo);
+  if (problema) { alert(problema); renderViagensTable(); return; }
   v.cadenciaOrigem = novo;
   v.pedidoProvisorio = false;
   if (!Array.isArray(v.historicoProgramacao)) v.historicoProgramacao = [];
@@ -16348,12 +16735,566 @@ function salvarCnpjTransportadorInline(realIdx, cnpj) {
   renderViagensTable();
 }
 
+// ── TROCA DE NF (pedido da Logística, 16/12/2026) ──
+// Redireciona a carga sem cancelar a viagem: ex. Paulínia → Barra do Garças que vira Senador
+// Canedo. A carga entra virtualmente na base original e sai dela com NF nova — pedido de
+// transferência entre bases da mesma empresa, ordem de venda entre empresas do grupo (campo
+// Empresa do cadastro de Bases). v.destino passa a ser o destino novo (filtros, fila de descarga,
+// Herrlog, BI) e o que existia antes fica em v.trocasNf, uma entrada por troca, na ordem:
+//   { em, por, destinoAnterior, cnpjDestinoAnterior, destinoNovo, cnpjDestinoNovo,
+//     tipoDocumento, documento,          número obrigatório (decisão da Logística, 16/12/2026)
+//     frete: { valor, transportador... } R$/m³ do trecho novo (CTe da NF nova); mesmo formato e
+//                                        mesma regra de v.freteOferta (some se trocar de transportador)
+//     previsaoManual, previsaoAnterior,  ver descargaManualPorTrocaNf
+//     pedagio: 'automatico' | 'pendente' | 'comprado' | 'dispensado', pedagioEm, pedagioPor, compraPedagioDesligada }
+//                                        ver pedagioAutomaticoNaTroca; sem o campo = CIF ou finalizada
+// O que continua valendo pelo destino ORIGINAL (destinoOriginalViagem): casamento com a cadência
+// (assinaturaGrupoViagem — senão o ⚡ Quebrar em Viagens recriaria a viagem antiga), frete do 1º
+// trecho (trechoFreteDaViagem) e destinatário da Ordem de Carregamento (a 1ª NF sai para ele).
+// Na Herrlog: troca registrada antes do envio já nasce lá com o evento "Troca de nota" e a Descarga no destino
+// novo (eventosTrocaNfHerrlog aqui, eventos_troca_nf no importador). Depois do envio a equipe ajusta à mão,
+// porque a importação só cria viagem (ver avisarHerrlogTrocaNf).
+const TROCA_NF_TRANSFERENCIA = 'Pedido de transferência';
+const TROCA_NF_ORDEM_VENDA = 'Ordem de venda';
+let filtroPedagioTrocaNf = false; // chip "💳 Pedágio manual" do Gerir Viagens
+let _trocaNf = null; // janela aberta: { idViagem, destino, qtd, edicao, sugestao, vinculo }
+
+function trocasNfDaViagem(v) {
+  return Array.isArray(v?.trocasNf) ? v.trocasNf.filter(Boolean) : [];
+}
+
+// Destino da cadência/1ª NF. Sem troca, é o próprio destino da viagem.
+function destinoOriginalViagem(v) {
+  const primeira = trocasNfDaViagem(v)[0];
+  return primeira
+    ? { destino: primeira.destinoAnterior || '', cnpjDestino: primeira.cnpjDestinoAnterior || '' }
+    : { destino: v?.destino || '', cnpjDestino: v?.cnpjDestino || '' };
+}
+
+function podeTrocarNf(v) {
+  return !!v && !isTransportador() && podeEditarAba(1) && !viagemCancelada(v) && v.produto !== PRODUTO_RETORNO_VAZIO;
+}
+
+// Troca planejada = caminhão ainda não saiu carregado. "Em Andamento" sozinho não diz isso: a viagem entra
+// nele assim que a Herrlog a cria, ainda em T1 - Programado. Vale o ciclo (T3 em diante = já carregou); sem
+// ciclo conhecido, vale o status.
+function caminhaoJaCarregou(v) {
+  if (v.status === 'Viagem Finalizada') return true;
+  const ciclo = String(monitoramentoComHistorico(v.idViagem)?.statusHerrlog || '');
+  return /^T\d/.test(ciclo) ? /^T[345]/.test(ciclo) : v.status === 'Em Andamento';
+}
+
+// Troca planejada com a compra ligada e ainda não feita: o robô compra sozinho origem → destino novo (a rota
+// dele sai de v.origem e v.destino). SEM_PEDAGIO é definitivo no robô: ele não reavalia a rota nova.
+function pedagioAutomaticoNaTroca(v) {
+  return !caminhaoJaCarregou(v) && compraPedagioAtiva(v) && !pedagioJaEnviadoPamcard(v)
+    && registroPamcard(v)?.statusCompraPedagio !== 'SEM_PEDAGIO';
+}
+
+// Previsão de descarga informada à mão na troca (caminhão já no meio do caminho, ou rota direta sem
+// leadtime): o leadtime conta do carregamento até o destino, então recalcular estragaria a data.
+function descargaManualPorTrocaNf(v) {
+  return !!trocasNfDaViagem(v).at(-1)?.previsaoManual;
+}
+
+// Pedágio da troca por comprar à mão: caminhão já em viagem, ou pedágio já comprado até o destino anterior.
+// Se alguém religar a compra automática que a troca desligou, o robô compra a rota direta e a
+// pendência deixa de existir.
+function pedagioPendenteNaTroca(v, t) {
+  return t.pedagio === 'pendente' && !['Cancelado', 'Viagem Finalizada'].includes(v.status)
+    && !(t.compraPedagioDesligada && compraPedagioAtiva(v));
+}
+
+function pedagioTrocaNfPendente(v) {
+  return trocasNfDaViagem(v).some(t => pedagioPendenteNaTroca(v, t));
+}
+
+function textoDocumentoTrocaNf(t) {
+  return `${t.tipoDocumento} ${t.documento}`;
+}
+
+// ── frete do trecho novo ──
+function trechoFreteTrocaNf(t) {
+  const de = buscarBaseDaViagem({ destino: t.destinoAnterior, cnpjDestino: t.cnpjDestinoAnterior });
+  const para = buscarBaseDaViagem({ destino: t.destinoNovo, cnpjDestino: t.cnpjDestinoNovo });
+  if (!de?.cidade || !de?.estado || !para?.cidade || !para?.estado) return null;
+  return { origemCidade: de.cidade, origemUf: de.estado, destinoCidade: para.cidade, destinoUf: para.estado };
+}
+
+function vinculoFreteTrocaNf(v, t, transportador, fonte) {
+  const dados = transportador && fonte ? trechoFreteTrocaNf(t) : null;
+  const trecho = dados && listaTrechosFrete(fonte).find(x => chaveTrechoFrete(x) === chaveTrechoFrete(dados));
+  const dia = caminhaoJaCarregou(v) && v.status !== 'Viagem Finalizada' ? isoHojeReal() : diaFreteDaViagem(v);
+  return trecho ? freteDoTransportadorNoDia(trecho, transportador, dia) : null;
+}
+
+// Valor gravado para o transportador atual da viagem — null se não há (ver freteOfertaDaViagem).
+function freteTrocaNf(v, t) {
+  const f = t?.frete;
+  return f && temNumeroFrete(f.valor) && f.transportador === (v.transportador || '') ? Number(f.valor) : null;
+}
+
+// Troca planejada antes da oferta: ao ofertar, o trecho novo também recebe o valor da tabela. O que
+// já foi informado para este transportador fica como está.
+function aplicarFreteTrocasNf(v, transportador, fonte) {
+  trocasNfDaViagem(v).forEach(t => {
+    if (t.frete && t.frete.transportador === transportador) return;
+    const vinculo = vinculoFreteTrocaNf(v, t, transportador, fonte);
+    if (vinculo) t.frete = freteOfertaDoVinculo(vinculo, transportador); else delete t.frete;
+  });
+}
+
+// Rota com as trocas no meio, para oferta, cards e títulos.
+function rotaComTrocasNf(v) {
+  return [`${v.origem || ''}${v.base ? ` (${v.base})` : ''}`,
+    ...trocasNfDaViagem(v).map(t => `${t.destinoAnterior} (troca de NF)`), v.destino || ''].join(' → ');
+}
+
+// "R$ 180,00/m³ até BARRA + R$ 95,00/m³ até SEN CANEDO" — freteInicial: R$/m³ do 1º trecho ou null.
+// Trecho sem valor aparece como "a definir", para ninguém ler a soma como completa.
+function textoFretesComTrocasNf(v, freteInicial, fonte) {
+  const trocas = trocasNfDaViagem(v);
+  const valores = [freteInicial, ...trocas.map(t => {
+    const gravado = freteTrocaNf(v, t);
+    if (gravado !== null) return gravado;
+    const vinculo = vinculoFreteTrocaNf(v, t, v.transportador, fonte);
+    return vinculo ? Number(vinculo.valor) : null;
+  })];
+  const chegadas = [...trocas.map(t => t.destinoAnterior), v.destino];
+  return valores.map((x, i) => `${x !== null ? formatarValorFrete(x) + '/m³' : 'a definir'} até ${chegadas[i]}`).join(' + ');
+}
+
+// ── selos e filtro da tabela ──
+function seloTrocaNf(v) {
+  const trocas = trocasNfDaViagem(v);
+  if (!trocas.length) return '';
+  const selo = (texto, classe, dica) => `<br><span class="badge ${classe}"
+    style="margin-top:3px;font-size:9px;padding:2px 7px;display:inline-block" title="${esc(dica)}">${texto}</span>`;
+  let html = selo('🔁 Troca de NF', 'badge-accent', rotaComTrocasNf(v));
+  if (isTransportador()) return html;
+  if (pedagioTrocaNfPendente(v)) {
+    html += selo('💳 Pedágio manual', 'badge-warn', 'A compra automática não cobre a troca de NF — comprar à mão e dar baixa em ✏️ Editar');
+  }
+  return html;
+}
+
+function filtrarPedagioTrocaNf() {
+  filtroPedagioTrocaNf = !filtroPedagioTrocaNf;
+  sincronizarChipsStatus();
+  renderViagensTable();
+}
+
+// Só aparece quando há pedágio por comprar (ou com o filtro ligado, para dar como desligar).
+function atualizarChipPedagioTrocaNf(lista) {
+  const chip = document.getElementById('chipPedagioTrocaNf');
+  if (!chip) return;
+  const qtd = lista.filter(pedagioTrocaNfPendente).length;
+  chip.style.display = !isTransportador() && (qtd || filtroPedagioTrocaNf) ? '' : 'none';
+  document.getElementById('chipPedagioTrocaNfQtd').textContent = `(${qtd})`;
+}
+
+// ── eventos da viagem (modal) ──
+// Carregamento → Troca(s) de NF → Descarga. Cada linha mostra o documento e o frete do trecho que
+// CHEGA naquele local. Montado na hora: só as trocas são gravadas.
+function eventosDaViagem(v) {
+  const trocas = trocasNfDaViagem(v);
+  const gravado = freteOfertaDaViagem(v);
+  const vinculo = !gravado && !isTransportador() && _tabelaFreteCarregada && !_tabelaFreteErro
+    ? vinculoFreteParaViagem(v, v.transportador, trechosFrete) : null;
+  const trechos = [
+    { documento: v.cadenciaOrigem ? `Pedido MIS ${v.cadenciaOrigem}` : '', pendente: viagemSemPedido(v),
+      frete: gravado ? Number(gravado.valor) : vinculo ? Number(vinculo.valor) : null, daTabela: !gravado && !!vinculo },
+    ...trocas.map(t => ({ documento: textoDocumentoTrocaNf(t), frete: freteTrocaNf(v, t) })),
+  ];
+  const dataHora = (data, hora) => data && data !== '-' ? `${fmtDataAno(data)} ${hora || '12:00'}` : '';
+  return [
+    { evento: 'Carregamento', local: `${v.origem || '—'}${v.base ? ` (${v.base})` : ''}`,
+      data: dataHora(v.dtCarregProg || v.dtCarreg, v.horaCarregProg), trecho: null },
+    ...trocas.map((t, i) => ({ evento: 'Troca de NF', local: t.destinoAnterior, data: '', troca: t, trecho: trechos[i] })),
+    { evento: 'Descarga', local: v.destino || '—',
+      data: dataHora(v.dtDescProg || v.dtDesc, v.horaDescProg), trecho: trechos[trechos.length - 1] },
+  ];
+}
+
+function renderEventosViagem(v) {
+  const campo = document.getElementById('campo-eventos-viagem');
+  const btn = document.getElementById('btnTrocaNf');
+  btn.style.display = podeTrocarNf(v) ? '' : 'none';
+  btn.textContent = trocasNfDaViagem(v).length ? '🔁 Nova troca de NF' : '🔁 Troca de NF';
+  campo.style.display = v.produto === PRODUTO_RETORNO_VAZIO ? 'none' : '';
+  const muted = txt => `<span style="color:var(--text-muted)">${txt}</span>`;
+  const icone = { Carregamento: '⛽', 'Troca de NF': '🔁', Descarga: '📍' };
+  const semFrete = v.transportador && !isTransportador() ? muted('não informado') : muted('—');
+  const linhas = eventosDaViagem(v).map(({ evento, local, data, trecho, troca }) => `
+    <tr>
+      <td><strong>${icone[evento]} ${evento}</strong>${troca && !isTransportador()
+        ? `<br>${muted(`registrada ${esc(fmtIsoShort(troca.em))}${troca.por ? ' · ' + esc(troca.por) : ''}`)}` : ''}</td>
+      <td>${esc(local)}</td>
+      <td>${!trecho || !trecho.documento ? muted('—')
+        : trecho.pendente ? `<span style="color:var(--accent2)">⏳ ${esc(trecho.documento)}</span>` : esc(trecho.documento)}</td>
+      <td class="tf-num">${!trecho ? muted('—') : trecho.frete === null ? semFrete
+        : esc(formatarValorFrete(trecho.frete)) + (trecho.daTabela ? ' ' + muted('(tabela)') : '')}</td>
+      <td>${data ? esc(data) : muted('—')}</td>
+    </tr>`).join('');
+  document.getElementById('m-eventos').innerHTML = `
+    <div class="ev-wrap">
+      <table class="ev-tabela">
+        <thead><tr><th>Evento</th><th>Local</th><th>Documento</th><th class="tf-num">Frete (R$/m³)</th><th>Programado</th></tr></thead>
+        <tbody>${linhas}</tbody>
+      </table>
+    </div>${renderAvisosTrocaNf(v)}`;
+}
+
+function renderAvisosTrocaNf(v) {
+  const trocas = trocasNfDaViagem(v);
+  if (isTransportador() || !trocas.length) return '';
+  const editavel = podeTrocarNf(v);
+  const botao = (texto, acao) => `<button type="button" class="btn btn-secondary btn-sm" onclick="${acao}">${texto}</button>`;
+  const avisos = trocas.map((t, i) => {
+    const trecho = t.compraPedagioDesligada
+      ? `${esc(v.origem)} → ${esc(v.destino)} (viagem inteira, porque a compra automática foi desligada)`
+      : `${esc(t.destinoAnterior)} → ${esc(t.destinoNovo)}`;
+    if (pedagioPendenteNaTroca(v, t)) {
+      return `<div class="alert alert-warn" style="margin:8px 0 0;font-size:12px">
+        💳 <strong>Comprar o pedágio à mão:</strong> ${trecho}. Confira onde o caminhão está antes de comprar.
+        ${editavel ? `<div style="display:flex;gap:8px;margin-top:6px">${botao('✅ Pedágio comprado', `marcarPedagioTrocaNf(${i}, 'comprado')`)}
+          ${botao('Não precisa', `marcarPedagioTrocaNf(${i}, 'dispensado')`)}</div>` : ''}
+      </div>`;
+    }
+    if (t.pedagio === 'automatico') {
+      // Duas trocas planejadas: a compra é uma só, até o último destino.
+      if (trocas[i + 1]?.pedagio === 'automatico' || !(compraPedagioAtiva(v) || pedagioJaEnviadoPamcard(v))) return '';
+      return `<div style="margin-top:6px;font-size:12px;color:var(--text-muted)">💳 Pedágio ${esc(v.origem)} → ${esc(t.destinoNovo)}:
+        ${pedagioCompradoConfirmado(v) ? 'comprado pelo robô' : 'o robô compra pela rota nova'}</div>`;
+    }
+    if (!['comprado', 'dispensado'].includes(t.pedagio)) return '';
+    return `<div style="margin-top:6px;font-size:12px;color:var(--text-muted)">💳 Pedágio ${trecho}:
+      ${t.pedagio === 'comprado' ? 'comprado à mão' : 'não precisa'} — ${esc(t.pedagioPor || '—')}, ${esc(fmtIsoShort(t.pedagioEm))}
+      ${editavel ? `<a href="#" onclick="marcarPedagioTrocaNf(${i}, 'pendente');return false" style="color:var(--accent)">voltar para pendente</a>` : ''}</div>`;
+  }).join('');
+  return avisos + (editavel ? `<div style="margin-top:8px">${botao('✏️ Corrigir ou desfazer a última troca', 'abrirTrocaNf(true)')}</div>` : '');
+}
+
+// Gravações da troca saem na hora (não esperam o Salvar do modal), e o eco delas fecha o modal da
+// viagem (fecharModalSeViagemAbertaMudou). Por isso quem mexeu no formulário é avisado antes.
+let _formularioViagemInicial = '';
+
+function valoresFormularioViagem() {
+  return ['m-transportador', 'm-transportador-cnpj', 'm-status', 'm-veiculo-dedicado', 'm-placa', 'm-placaCarreta1', 'm-placaCarreta2',
+    'm-nomeMotorista', 'm-cpfMotorista', 'm-obs', 'm-programador', 'm-compraPedagio']
+    .map(id => { const el = document.getElementById(id); return el.type === 'checkbox' ? el.checked : el.value; })
+    .concat([[..._editingDiasDsr].sort().join(','), !!_revisaoFreteModal]).join('¦');
+}
+
+function confirmarDescartarFormularioViagem() {
+  return valoresFormularioViagem() === _formularioViagemInicial
+    || confirm('Há alterações nesta viagem que ainda não foram salvas. Se continuar, elas serão descartadas.\n\nContinuar sem salvar?');
+}
+
+function registrarHistoricoTrocaNf(v, evento) {
+  if (!Array.isArray(v.historicoProgramacao)) v.historicoProgramacao = [];
+  v.historicoProgramacao.push({ data: new Date().toISOString(), usuario: _authUsuarioAtual?.nome || '', evento });
+}
+
+function gravarViagemComTrocaNf(v) {
+  closeModal();
+  marcarEAgendar(v);
+  updatePipeline();
+  renderViagensTable();
+}
+
+function marcarPedagioTrocaNf(i, situacao) {
+  const v = editingIdx !== null ? viagensAtivo()[editingIdx] : null;
+  const t = trocasNfDaViagem(v)[i];
+  if (!t || !podeTrocarNf(v) || !confirmarDescartarFormularioViagem()) return;
+  t.pedagio = situacao;
+  t.pedagioEm = new Date().toISOString();
+  t.pedagioPor = _authUsuarioAtual?.nome || '';
+  registrarHistoricoTrocaNf(v, `Troca de NF — pedágio ${t.destinoAnterior} → ${t.destinoNovo}: `
+    + ({ comprado: 'comprado à mão', dispensado: 'não precisa', pendente: 'voltou para pendente' })[situacao]);
+  gravarViagemComTrocaNf(v);
+}
+
+// ── janela da troca ──
+function viagemDaTrocaNf() {
+  return _trocaNf ? viagensAtivo().find(v => v.idViagem === _trocaNf.idViagem) || null : null;
+}
+
+// edicao = true: corrige a última troca (tipo, número, frete, previsão); o destino só muda desfazendo.
+function abrirTrocaNf(edicao = false) {
+  const v = editingIdx !== null ? viagensAtivo()[editingIdx] : null;
+  if (!v || !exigirEdicaoAba(1) || !podeTrocarNf(v)) return;
+  const trocas = trocasNfDaViagem(v);
+  const ultima = edicao ? trocas.at(-1) : null;
+  if (edicao && !ultima) return;
+  if (!confirmarDescartarFormularioViagem()) return;
+  _trocaNf = { idViagem: v.idViagem, destino: v.destino, qtd: trocas.length, edicao, sugestao: null, vinculo: null };
+
+  const el = id => document.getElementById(id);
+  el('tn-titulo').textContent = edicao ? '🔁 Corrigir troca de NF' : '🔁 Operação de troca de NF';
+  el('tn-viagem-label').textContent = `Viagem ${v.idViagem} · ${rotaComTrocasNf(v)}`;
+  el('tn-atual').textContent = ultima ? ultima.destinoAnterior : v.destino;
+  popularSelectBaseDestino('tn-destino', ultima ? ultima.destinoNovo : '');
+  if (!edicao) [...el('tn-destino').options].forEach(o => { if (o.value && o.value === v.destino) o.remove(); });
+  el('tn-destino').disabled = edicao;
+  el('tn-tipo').value = ultima?.tipoDocumento || '';
+  el('tn-documento').value = ultima?.documento || '';
+  const freteAtual = ultima ? freteTrocaNf(v, ultima) : null;
+  el('tn-frete').value = freteAtual !== null ? numeroParaInputFrete(freteAtual) : '';
+  el('tn-frete').dataset.auto = freteAtual !== null ? '' : '1';
+  el('tn-frete').disabled = !v.transportador;
+  el('tn-data').dataset.auto = edicao ? '' : '1';
+  preencherPrevisaoAtualTrocaNf(v);
+  el('tn-pedagio-aviso').style.display = edicao || v.modal === 'CIF' || v.status === 'Viagem Finalizada' ? 'none' : '';
+  el('tn-desfazer').style.display = edicao ? '' : 'none';
+  el('tn-salvar').textContent = edicao ? 'Salvar correção' : 'Registrar troca de NF';
+  el('modalTrocaNf').classList.add('open');
+  atualizarTrocaNf();
+}
+
+function fecharTrocaNf() {
+  fecharModal('modalTrocaNf', () => { _trocaNf = null; });
+}
+
+// O que acontece com o pedágio se a troca for registrada agora (mesma decisão de salvarTrocaNf).
+function atualizarAvisoPedagioTrocaNf(v) {
+  const destino = document.getElementById('tn-destino').value || 'novo destino';
+  const aviso = document.getElementById('tn-pedagio-aviso');
+  const manual = !pedagioEmConferencia(v) && !pedagioAutomaticoNaTroca(v);
+  aviso.classList.toggle('alert-warn', manual);
+  aviso.classList.toggle('alert-info', !manual);
+  aviso.textContent = pedagioEmConferencia(v)
+    ? '⏳ Conferindo o pedágio desta viagem…'
+    : pedagioAutomaticoNaTroca(v)
+    ? `💳 O caminhão ainda não carregou: o robô compra o pedágio pela rota nova, ${v.origem} → ${destino}.`
+    : '💳 O pedágio desta troca não é comprado automaticamente: a viagem fica com o aviso "Pedágio manual" até a equipe dar baixa.';
+}
+
+// Em viagem a previsão gravada (até o destino anterior) não serve: fica em branco para ser informada.
+function preencherPrevisaoAtualTrocaNf(v) {
+  const informar = !_trocaNf.edicao && v.status !== 'Viagem Finalizada' && caminhaoJaCarregou(v);
+  document.getElementById('tn-data').value = informar ? '' : dataDmyParaIso(v.dtDescProg || v.dtDesc);
+  document.getElementById('tn-hora').value = informar ? '' : (v.horaDescProg || '12:00');
+}
+
+// Trecho da janela (destino que sai → destino escolhido), no formato de uma entrada de trocasNf.
+function trechoDaJanelaTrocaNf(v) {
+  if (_trocaNf.edicao) return trocasNfDaViagem(v).at(-1);
+  const nova = bases.find(b => b.nomeMis && b.nomeMis === document.getElementById('tn-destino').value);
+  return nova ? {
+    destinoAnterior: v.destino || '', cnpjDestinoAnterior: v.cnpjDestino || buscarBaseDaViagem(v)?.cnpj || '',
+    destinoNovo: nova.nomeMis, cnpjDestinoNovo: nova.cnpj || '',
+  } : null;
+}
+
+// Mesma empresa (campo Empresa das Bases: Nexta, SIM, Charrua...) = transferência; outra = ordem de
+// venda. '' quando falta a empresa em alguma das bases: a pessoa escolhe.
+function tipoDocumentoTrocaNf(t) {
+  const empresa = (destino, cnpjDestino) => String(buscarBaseDaViagem({ destino, cnpjDestino })?.empresa || '').trim();
+  const de = empresa(t.destinoAnterior, t.cnpjDestinoAnterior), para = empresa(t.destinoNovo, t.cnpjDestinoNovo);
+  if (!de || !para) return { tipo: '', motivo: 'Base sem empresa no cadastro: escolha o tipo.' };
+  return normTrechoFrete(de) === normTrechoFrete(para)
+    ? { tipo: TROCA_NF_TRANSFERENCIA, motivo: `${de} → ${para}: mesma empresa.` }
+    : { tipo: TROCA_NF_ORDEM_VENDA, motivo: `${de} → ${para}: empresas diferentes.` };
+}
+
+// Chegada pela rota direta (carregamento + leadtime origem → destino novo), só antes de o caminhão sair.
+function previsaoDiretaTrocaNf(v, t) {
+  if (caminhaoJaCarregou(v)) return null;
+  const simulada = { ...v, destino: t.destinoNovo, cnpjDestino: t.cnpjDestinoNovo, trocasNf: [] };
+  return recalcularDescargaPorLeadtime(simulada) === null ? null
+    : { data: simulada.dtDescProg, hora: simulada.horaDescProg, aviso: simulada.descargaAjusteAviso };
+}
+
+// Destino escolhido: sugere tipo, previsão e frete da tabela. Não mexe no que a pessoa já digitou.
+async function atualizarTrocaNf() {
+  const v = viagemDaTrocaNf();
+  if (!v) return;
+  const aberta = _trocaNf;
+  const el = id => document.getElementById(id);
+  const t = trechoDaJanelaTrocaNf(v);
+  const doc = t ? tipoDocumentoTrocaNf(t) : { tipo: '', motivo: '' };
+  if (!aberta.edicao) el('tn-tipo').value = doc.tipo;
+  el('tn-tipo-hint').textContent = doc.motivo;
+
+  const previsao = t ? previsaoDiretaTrocaNf(v, t) : null;
+  aberta.sugestao = previsao;
+  if (el('tn-data').dataset.auto === '1') {
+    if (previsao) {
+      el('tn-data').value = dataDmyParaIso(previsao.data);
+      el('tn-hora').value = previsao.hora;
+    } else preencherPrevisaoAtualTrocaNf(v);
+  }
+  atualizarAvisoPedagioTrocaNf(v);
+  if (pedagioEmConferencia(v)) {
+    aguardarPedagioConferido([v]).then(() => {
+      if (_trocaNf === aberta && viagemDaTrocaNf()) atualizarAvisoPedagioTrocaNf(viagemDaTrocaNf());
+    });
+  }
+  el('tn-previsao-hint').textContent = v.status !== 'Viagem Finalizada' && caminhaoJaCarregou(v)
+    ? 'Caminhão em viagem: informe a chegada no novo destino.'
+      + (aberta.edicao ? '' : ` Previsão até ${v.destino}: ${fmtDataAno(v.dtDescProg || v.dtDesc)} ${v.horaDescProg || '12:00'}.`)
+    : previsao ? `Pelo leadtime da rota direta: ${fmtDataAno(previsao.data)} ${previsao.hora}.`
+    : t && v.status !== 'Viagem Finalizada' ? 'Sem leadtime cadastrado para a rota direta: confira a data.' : '';
+
+  const hint = el('tn-frete-hint');
+  aberta.vinculo = null;
+  if (!v.transportador) { hint.textContent = 'Defina o transportador da viagem para informar o frete.'; return; }
+  if (!t) { hint.textContent = `Frete de ${v.transportador} no trecho novo.`; return; }
+  hint.textContent = 'Consultando a Tabela de Frete…';
+  let fonte = null;
+  try { fonte = await fonteTabelaFreteOferta(); } catch (e) { console.error('Erro ao ler a Tabela de Frete para a troca de NF:', e); }
+  // A janela pode ter sido fechada ou o destino trocado durante a leitura.
+  if (_trocaNf !== aberta || (!aberta.edicao && el('tn-destino').value !== t.destinoNovo)) return;
+  const vinculo = vinculoFreteTrocaNf(v, t, v.transportador, fonte);
+  aberta.vinculo = vinculo;
+  const trecho = trechoFreteTrocaNf(t);
+  const rotulo = trecho ? rotuloTrechoFrete(trecho) : `${t.destinoAnterior} → ${t.destinoNovo}`;
+  if (el('tn-frete').dataset.auto === '1') el('tn-frete').value = vinculo ? numeroParaInputFrete(vinculo.valor) : '';
+  hint.textContent = !fonte ? 'Não foi possível ler a Tabela de Frete: informe o valor à mão.'
+    : vinculo ? `Tabela de ${v.transportador}, ${rotulo}: ${formatarValorFrete(vinculo.valor)}/m³.`
+    : `Sem tabela de ${v.transportador} para ${rotulo}: informe o valor à mão.`;
+}
+
+// Janela aberta × viagem agora: outra pessoa pode ter mexido nela no meio do caminho.
+function viagemMudouDuranteTrocaNf(v, aberta) {
+  if (v && podeTrocarNf(v) && v.destino === aberta.destino && trocasNfDaViagem(v).length === aberta.qtd) return false;
+  alert('Esta viagem foi alterada por outra pessoa enquanto a janela estava aberta. Nada foi gravado: abra a viagem de novo e confira.');
+  fecharTrocaNf();
+  return true;
+}
+
+async function salvarTrocaNf() {
+  if (!_trocaNf || !exigirEdicaoAba(1)) return;
+  const aberta = _trocaNf;
+  const el = id => document.getElementById(id);
+  // A troca muda o destino que o robô usa na compra do pedágio: só decide com a conferência feita.
+  if (viagemDaTrocaNf() && pedagioEmConferencia(viagemDaTrocaNf())) await aguardarPedagioConferido([viagemDaTrocaNf()]);
+  if (_trocaNf !== aberta) return;
+  const v = viagemDaTrocaNf();
+  if (viagemMudouDuranteTrocaNf(v, aberta)) return;
+  if (pedagioEmConferencia(v)) { alert(avisoPedagioEmConferencia(v)); return; }
+
+  const trecho = trechoDaJanelaTrocaNf(v);
+  if (!trecho) { alert('Selecione o novo destino.'); return; }
+  const tipoDocumento = el('tn-tipo').value;
+  if (!tipoDocumento) { alert('Informe se é pedido de transferência ou ordem de venda.'); return; }
+  const documento = el('tn-documento').value.trim();
+  const problemaDocumento = tipoDocumento === TROCA_NF_ORDEM_VENDA ? problemaOrdemVenda(documento) : problemaPedidoMis(documento);
+  if (problemaDocumento) { alert(problemaDocumento); el('tn-documento').focus(); return; }
+  const freteTexto = v.transportador ? el('tn-frete').value.trim() : '';
+  const freteValor = freteTexto ? parseNumeroFrete(freteTexto) : null;
+  if (freteTexto && !freteValor) { alert('Frete inválido. Use o formato 125,50 ou deixe em branco.'); return; }
+  if (!el('tn-data').value || !el('tn-hora').value) { alert('Informe a data e a hora da nova previsão de descarga.'); return; }
+  const data = isoParaDMY(el('tn-data').value), hora = el('tn-hora').value;
+  if (!anoPlausivel(data)) { alert(`Ano da previsão parece incorreto (${data}). Confira a data.`); return; }
+  const erroData = descargaAntesDoCarregamento(v.dtCarregProg || v.dtCarreg, v.horaCarregProg, data, hora);
+  if (erroData) { alert(`⛔ Não salvo: ${erroData}`); return; }
+
+  const sugestao = aberta.sugestao;
+  const seguiuLeadtime = !!sugestao && sugestao.data === data && sugestao.hora === hora;
+  const campos = { tipoDocumento, documento, previsaoManual: !seguiuLeadtime };
+  const daTabela = aberta.vinculo && Number(aberta.vinculo.valor) === freteValor;
+  const frete = freteValor
+    ? freteOfertaDoVinculo(daTabela ? aberta.vinculo : { valor: freteValor }, v.transportador, daTabela ? {} : { manual: true }) : null;
+  const textoFrete = f => f !== null ? `${formatarValorFrete(f)}/m³` : 'não informado';
+  const previsaoAntes = { data: v.dtDescProg || v.dtDesc || '', hora: v.horaDescProg || '12:00', aviso: v.descargaAjusteAviso || '' };
+  const mudouPrevisao = previsaoAntes.data !== data || previsaoAntes.hora !== hora;
+
+  let troca;
+  if (aberta.edicao) {
+    troca = trecho; // a própria entrada de v.trocasNf
+    const docAntes = textoDocumentoTrocaNf(troca), docNovo = textoDocumentoTrocaNf(campos);
+    const freteAntes = freteTrocaNf(v, troca), freteNovo = frete ? frete.valor : null;
+    const mudou = [
+      docAntes !== docNovo ? `${docAntes} → ${docNovo}` : '',
+      freteAntes !== freteNovo ? `frete ${textoFrete(freteAntes)} → ${textoFrete(freteNovo)}` : '',
+      mudouPrevisao ? `descarga ${previsaoAntes.data || '—'} ${previsaoAntes.hora} → ${data} ${hora}` : '',
+    ].filter(Boolean);
+    if (!mudou.length) { fecharTrocaNf(); return; }
+    Object.assign(troca, campos);
+    if (freteAntes !== freteNovo) { if (frete) troca.frete = frete; else delete troca.frete; }
+    registrarHistoricoTrocaNf(v, `Troca de NF corrigida (${troca.destinoAnterior} → ${troca.destinoNovo}): ${mudou.join(' · ')}`);
+  } else {
+    troca = { em: new Date().toISOString(), por: _authUsuarioAtual?.nome || '', ...trecho, ...campos, previsaoAnterior: previsaoAntes };
+    if (frete) troca.frete = frete;
+    // CIF: o frete não é nosso. Finalizada: não há mais o que comprar.
+    if (v.modal !== 'CIF' && v.status !== 'Viagem Finalizada') {
+      troca.pedagio = pedagioAutomaticoNaTroca(v) ? 'automatico' : 'pendente';
+      // Caminhão em viagem e pedágio ainda não comprado: o robô compraria origem → destino novo sem saber
+      // onde ele está. Desliga e a equipe decide.
+      if (troca.pedagio === 'pendente' && !pedagioJaEnviadoPamcard(v) && compraPedagioAtiva(v)) {
+        v.compraPedagio = false;
+        troca.compraPedagioDesligada = true;
+      }
+    }
+    v.trocasNf = [...trocasNfDaViagem(v), troca];
+    v.destino = troca.destinoNovo;
+    v.cnpjDestino = troca.cnpjDestinoNovo;
+    registrarHistoricoTrocaNf(v, `Troca de NF: ${troca.destinoAnterior} → ${troca.destinoNovo} · ${textoDocumentoTrocaNf(troca)}`
+      + ` · frete do trecho novo ${textoFrete(frete ? frete.valor : null)}`
+      + (mudouPrevisao ? ` · descarga ${previsaoAntes.data || '—'} ${previsaoAntes.hora} → ${data} ${hora}` : '')
+      + (troca.compraPedagioDesligada ? ' · compra automática de pedágio desligada'
+        : troca.pedagio === 'automatico' ? ' · pedágio automático pela rota nova' : ''));
+  }
+  v.dtDescProg = data;
+  v.horaDescProg = hora;
+  v.descargaAjusteAviso = seguiuLeadtime ? sugestao.aviso || '' : '';
+  if (['Aceito', 'Placa Enviada'].includes(v.status) && (mudouPrevisao || !aberta.edicao)) v.alertaProgramacao = true;
+
+  fecharTrocaNf();
+  gravarViagemComTrocaNf(v);
+  if (!aberta.edicao) avisarHerrlogTrocaNf(v, troca, false);
+}
+
+function desfazerTrocaNf() {
+  const aberta = _trocaNf;
+  if (!aberta || !exigirEdicaoAba(1)) return;
+  const v = viagemDaTrocaNf();
+  if (viagemMudouDuranteTrocaNf(v, aberta)) return;
+  const trocas = trocasNfDaViagem(v);
+  const troca = trocas.at(-1);
+  if (!troca) return;
+  if (pedagioEmConferencia(v)) { alert(avisoPedagioEmConferencia(v)); return; }
+  if (!confirm(`Desfazer a troca de NF? O destino volta para ${troca.destinoAnterior}, com a previsão de descarga de antes.`
+    + (troca.pedagio === 'comprado' ? '\n\n⚠ O pedágio desta troca foi marcado como comprado à mão. Confira se precisa de estorno.' : '')
+    + (troca.pedagio === 'automatico' && pedagioJaEnviadoPamcard(v)
+      ? `\n\n⚠ O robô já comprou o pedágio até ${troca.destinoNovo}. Confira se precisa de estorno.` : ''))) return;
+  if (trocas.length > 1) v.trocasNf = trocas.slice(0, -1); else delete v.trocasNf;
+  v.destino = troca.destinoAnterior;
+  v.cnpjDestino = troca.cnpjDestinoAnterior || '';
+  if (troca.previsaoAnterior?.data) {
+    v.dtDescProg = troca.previsaoAnterior.data;
+    v.horaDescProg = troca.previsaoAnterior.hora || '12:00';
+    v.descargaAjusteAviso = troca.previsaoAnterior.aviso || '';
+  }
+  // Carregamento remarcado depois da troca: a previsão guardada pode ter ficado para trás dele.
+  if (descargaAntesDoCarregamento(v.dtCarregProg || v.dtCarreg, v.horaCarregProg, v.dtDescProg, v.horaDescProg)) recalcularDescargaPorLeadtime(v);
+  if (troca.compraPedagioDesligada && !pedagioJaEnviadoPamcard(v)) v.compraPedagio = true;
+  registrarHistoricoTrocaNf(v, `Troca de NF desfeita: ${troca.destinoNovo} → ${troca.destinoAnterior} (era ${textoDocumentoTrocaNf(troca)}, `
+    + `registrada em ${fmtIsoShort(troca.em)}${troca.por ? ' por ' + troca.por : ''})`);
+  if (['Aceito', 'Placa Enviada'].includes(v.status)) v.alertaProgramacao = true;
+  fecharTrocaNf();
+  gravarViagemComTrocaNf(v);
+  avisarHerrlogTrocaNf(v, troca, true);
+}
+
+// Viagem que já existe na Herrlog não muda sozinha: o monitor finaliza pela última Descarga de lá.
+function avisarHerrlogTrocaNf(v, troca, desfeita) {
+  const naHerrlog = v.herrlogImportViaApi || v.herrlogExportadoEm || monitoramentoComHistorico(v.idViagem)?.statusHerrlog;
+  if (!naHerrlog || v.status === 'Viagem Finalizada') return;
+  alert(desfeita
+    ? `Troca de NF desfeita no portal.\n\nFalta ajustar a viagem ${v.idViagem} na Herrlog: retirar o evento "Troca de nota" e voltar a Descarga para ${v.destino}.`
+    : `Troca de NF registrada no portal.\n\nFalta ajustar a viagem ${v.idViagem} na Herrlog: incluir o evento "Troca de nota" em ${troca.destinoAnterior} `
+      + `e mudar a Descarga para ${v.destino}. Sem isso, a viagem não finaliza no destino certo.`);
+}
+
 // ── TROCA DE DESTINO (mesma CNPJ) ──
 // Algumas bases do MIS compartilham o mesmo CNPJ/endereço de entrega (ex.: RBZ e POTENCIAL
 // em Betim/MG, ver Cadastro de Bases) — trocar entre elas não muda pra onde o caminhão vai
 // fisicamente, só o depósito lançado no MIS. Por isso a troca só é oferecida entre bases do
-// MESMO cnpj da viagem (ver basesComMesmoCnpj); mudar de fato o destino/CNPJ continua sendo
-// feito pelo modal de edição da viagem (openModal), não por aqui.
+// MESMO cnpj da viagem (ver basesComMesmoCnpj); mudar de fato o destino/CNPJ é a operação de
+// troca de NF, no modal de edição da viagem (ver abrirTrocaNf), não por aqui.
 function basesComMesmoCnpj(v) {
   const baseAtual = buscarBaseDaViagem(v);
   const cnpj = soDigitos(v.cnpjDestino || baseAtual?.cnpj || '');
@@ -16366,6 +17307,8 @@ function basesComMesmoCnpj(v) {
 function renderSeletorDestino(v, realIdx) {
   const estatico = `${esc(v.destino)}${v.destinoBase ? `<span style="color:var(--text-muted)"> (${esc(v.destinoBase)})</span>` : ''}
     ${v.cnpjDestino ? `<br><span style="color:var(--text-dim);font-family:monospace;font-size:10px">${esc(v.cnpjDestino)}</span>` : ''}`;
+  // Com troca de NF o destino só muda pela própria troca (corrigir/desfazer no modal).
+  if (trocasNfDaViagem(v).length) return estatico + seloTrocaNf(v);
   if (isTransportador() || v.produto === PRODUTO_RETORNO_VAZIO || v.status === 'Viagem Finalizada' || viagemCancelada(v)) return estatico;
   const opcoes = basesComMesmoCnpj(v);
   if (opcoes.length < 2) return estatico; // nenhuma outra base com o mesmo CNPJ — nada a trocar
@@ -16384,7 +17327,7 @@ function renderSeletorDestino(v, realIdx) {
 
 async function trocarDestinoInline(realIdx, novoNomeMis) {
   const v = viagensAtivo()[realIdx];
-  if (!novoNomeMis || novoNomeMis === v.destino) return;
+  if (!novoNomeMis || novoNomeMis === v.destino || trocasNfDaViagem(v).length) return;
   if (v.status === 'Viagem Finalizada') { alert('Viagem finalizada — o destino não pode mais ser alterado.'); renderViagensTable(); return; }
   if (bloqueadoPorCancelamento(v)) { renderViagensTable(); return; }
 
@@ -16598,7 +17541,8 @@ async function salvarDataProgramacaoInline(realIdx, tipo, valorInput) {
       : (semLt ? descargaAntesDoCarregamento(novo, novaHora, v.dtDescProg || v.dtDesc, v.horaDescProg) : '');
     if (erro) {
       alert(`⛔ Não salvo: ${erro}\n\nA descarga não pode ser antes do carregamento.` +
-        (tipo === 'carreg' ? '\nEsta rota não tem leadtime cadastrado, então a descarga não se recalcula sozinha: ajuste a descarga primeiro (ou cadastre a rota na aba Leadtime).' : ''));
+        (tipo === 'carreg' && descargaManualPorTrocaNf(v) ? '\nA previsão desta viagem foi informada na troca de NF: corrija em ✏️ Editar antes de mudar o carregamento.'
+          : tipo === 'carreg' ? '\nEsta rota não tem leadtime cadastrado, então a descarga não se recalcula sozinha: ajuste a descarga primeiro (ou cadastre a rota na aba Leadtime).' : ''));
       renderViagensTable();
       return;
     }
@@ -17048,7 +17992,7 @@ async function salvarAgendamentoInline(realIdx, valor) {
       const erroDesc = buscarLeadtimeHorasParaViagem(v) === null
         ? descargaAntesDoCarregamento(confirmado.data, confirmado.hora, v.dtDescProg || v.dtDesc, v.horaDescProg) : '';
       if (erroDesc) {
-        alert(`⛔ Não salvo: ${erroDesc}\n\nA descarga não pode ser antes do carregamento. Esta rota não tem leadtime cadastrado: ajuste a descarga primeiro (ou cadastre a rota na aba Leadtime).`);
+        alert(`⛔ Não salvo: ${erroDesc}\n\nA descarga não pode ser antes do carregamento. ${descargaManualPorTrocaNf(v) ? 'A previsão desta viagem foi informada na troca de NF: corrija em ✏️ Editar primeiro.' : 'Esta rota não tem leadtime cadastrado: ajuste a descarga primeiro (ou cadastre a rota na aba Leadtime).'}`);
         renderViagensTable();
         return;
       }
@@ -17325,10 +18269,12 @@ function gerarOrdemRetirada(idx) {
 
   // Destinatário: nomes/cidade comerciais (Nome MIS) podem repetir o mesmo CNPJ entre bases —
   // o fornecedor que recebe o PDF precisa da razão social e cidade registradas no CNPJ (cadastro de Bases).
-  const baseDestino   = bases.find(b => b.nomeMis === v.destino) || bases.find(b => b.cnpj === v.cnpjDestino);
-  const destinatario  = baseDestino?.razaoSocial || v.destino || '—';
-  const cnpjDestino   = v.cnpjDestino || baseDestino?.cnpj || '—';
-  const cidadeDest    = baseDestino?.cidadeCnpj || (v.destino ? v.destino.split(' - ')[0].trim() : '—');
+  // Com troca de NF, a nota que sai do fornecedor continua sendo para o destino original.
+  const destinoNf     = destinoOriginalViagem(v);
+  const baseDestino   = bases.find(b => b.nomeMis === destinoNf.destino) || bases.find(b => b.cnpj === destinoNf.cnpjDestino);
+  const destinatario  = baseDestino?.razaoSocial || destinoNf.destino || '—';
+  const cnpjDestino   = destinoNf.cnpjDestino || baseDestino?.cnpj || '—';
+  const cidadeDest    = baseDestino?.cidadeCnpj || (destinoNf.destino ? destinoNf.destino.split(' - ')[0].trim() : '—');
   // Logo do cabeçalho: reflete a empresa (SIM/Nexta) cadastrada na Base de destino —
   // sem base identificada, mantém Nexta como padrão. Cor de fundo segue a marca:
   // SIM em azul, Nexta em verde.
@@ -17714,8 +18660,9 @@ function renderExport() {
         <td>${prodTag(v.produto)}</td>
         <td>${v.origem}${v.base ? `<span style="color:var(--text-muted)"> (${v.base})</span>` : ''}</td>
         <td>${renderBadgeCadastroCliente(pontos.origem.codigo)}</td>
-        <td>${v.destino}${v.destinoBase ? `<span style="color:var(--text-muted)"> (${v.destinoBase})</span>` : ''}</td>
-        <td>${renderBadgeCadastroCliente(pontos.destino.codigo)}</td>
+        <td>${v.destino}${v.destinoBase ? `<span style="color:var(--text-muted)"> (${v.destinoBase})</span>` : ''}${seloTrocaNf(v)}</td>
+        <td>${renderBadgeCadastroCliente(pontos.destino.codigo)}${trocasNfDaViagem(v).map(t =>
+          `<div style="margin-top:4px;font-size:10px;color:var(--text-muted)">${esc(t.destinoAnterior)}<br>${renderBadgeCadastroCliente(baseAnteriorTrocaNf(t)?.idHerrlog)}</div>`).join('')}</td>
         <td><strong>${v.dtDesc}</strong></td>
         <td>${v.volume} m³</td>
         <td>${v.transportador}</td>
@@ -18233,7 +19180,7 @@ function passaFiltrosMonitoramento(v, f, ignorar = '') {
   if (f.frete && (v.modal || 'FOB') !== f.frete) return false;
   if (ignorar !== 'indicador' && f.indicadorTest && !f.indicadorTest(v)) return false;
   if (f.busca) {
-    const hay = [v.idViagem, v.cadenciaOrigem, v.placa].join(' ').toLowerCase();
+    const hay = [v.idViagem, v.cadenciaOrigem, v.placa, ...trocasNfDaViagem(v).map(t => t.documento)].join(' ').toLowerCase();
     if (!hay.includes(f.busca)) return false;
   }
   if (activeDiasEntregaMon.size) {
@@ -18450,7 +19397,7 @@ function renderMonitoramento() {
         <td>${renderBadgeFrete(v)}</td>
         <td class="col-produto">${prodTag(v.produto)}</td>
         <td class="col-origem-dest">${esc(v.origem)}${v.base ? `<span style="color:var(--text-muted)"> (${esc(v.base)})</span>` : ''}</td>
-        <td class="col-origem-dest">${esc(v.destino)}${v.destinoBase ? `<span style="color:var(--text-muted)"> (${esc(v.destinoBase)})</span>` : ''}</td>
+        <td class="col-origem-dest">${esc(v.destino)}${v.destinoBase ? `<span style="color:var(--text-muted)"> (${esc(v.destinoBase)})</span>` : ''}${seloTrocaNf(v)}</td>
         <td style="font-size:12px">${renderPedagioCelulaMon(v)}</td>
         <td>${v.volume} m³</td>
         <td>${esc(v.transportador)}</td>
@@ -19188,6 +20135,7 @@ function pontosDaViagem(v) {
 // Leadtime.destinoCidade/UF) — não pelo nome comercial de origem/destino da cadência, que
 // pode divergir do nome da cidade (por isso a padronização de nomes é importante aqui).
 function buscarLeadtimeHorasParaViagem(v) {
+  if (descargaManualPorTrocaNf(v)) return null; // previsão informada na troca de NF: ninguém recalcula
   const fornecedor = buscarFornecedorDaViagem(v);
   const base = buscarBaseDaViagem(v);
   if (!fornecedor || !base) return null;
@@ -19513,6 +20461,29 @@ function exigePassagemSemDescarga(v, base) {
     && PASSAGEM_SEM_DESCARGA_BASES.some(b => norm(b) === norm(base?.nomeMis));
 }
 
+// Evento "Troca de nota" (Dados Extras do template oficial): um por troca de NF, no cliente do destino ANTERIOR,
+// entre o Carregamento e a Descarga — como a equipe já lança à mão. Data = previsão de chegada naquele destino;
+// se ela não cabe antes do evento seguinte (rota direta mais curta), fica 2h antes dele. Mesma regra de
+// eventos_troca_nf() em importar_viagens_herrlog.py (envio automático): mudar nos dois.
+const TIPO_EVENTO_TROCA_NOTA = 'Troca de nota';
+const TROCA_NOTA_HORAS_ANTES_DO_PROXIMO = 2;
+
+function baseAnteriorTrocaNf(t) {
+  return buscarBaseDaViagem({ destino: t.destinoAnterior, cnpjDestino: t.cnpjDestinoAnterior });
+}
+
+function eventosTrocaNfHerrlog(v, dataCarregamento, dataProximoEvento) {
+  let limite = dataProximoEvento;
+  return trocasNfDaViagem(v).reverse().map(t => {
+    const previsto = parseDataHora(t.previsaoAnterior?.data, t.previsaoAnterior?.hora);
+    if (limite && dataCarregamento) {
+      limite = previsto && previsto > dataCarregamento && previsto < limite ? previsto
+        : new Date(Math.max(limite.getTime() - TROCA_NOTA_HORAS_ANTES_DO_PROXIMO * 60 * 60 * 1000, dataCarregamento.getTime()));
+    }
+    return { codigo: baseAnteriorTrocaNf(t)?.idHerrlog, data: limite };
+  }).reverse();
+}
+
 function exportarHerrlog() {
   if (!exigirEdicaoAba(2)) return;
   // Sem restrição por herrlogExportadoEm — reexportar quantas vezes precisar não é
@@ -19524,10 +20495,10 @@ function exportarHerrlog() {
   const prontas = selecionaveis.filter(v => !idsExcluidosExport.has(v.idViagem));
   if (!prontas.length) return alert('Nenhuma viagem selecionada para exportar (considerando o filtro e a seleção atuais).');
 
-  const provisorias = prontas.filter(v => v.pedidoProvisorio);
+  const provisorias = prontas.filter(viagemSemPedido);
   if (provisorias.length) {
     const lista = provisorias.map(v => `Viagem ${v.idViagem} — pedido "${v.cadenciaOrigem}"`).join('\n');
-    if (!confirm(`${provisorias.length} viagem(ns) ainda estão com pedido MIS provisório:\n\n${lista}\n\nExportar assim mesmo?`)) return;
+    if (!confirm(`${provisorias.length} viagem(ns) ainda estão sem número de pedido MIS:\n\n${lista}\n\nExportar assim mesmo?`)) return;
   }
 
   const resolvidas = prontas.map(v => ({ v, ...pontosDaViagem(v) }));
@@ -19536,6 +20507,8 @@ function exportarHerrlog() {
   resolvidas.forEach(({ v, fornecedor, base, pontoFornecedor, pontoBase }) => {
     if (!fornecedor) faltantes.push(`Viagem ${v.idViagem}: fornecedor "${pontoFornecedor.nome}" sem Código SAP cadastrado em Fornecedores`);
     if (!base) faltantes.push(`Viagem ${v.idViagem}: base "${pontoBase.nome}" sem ID Herrlog cadastrado em Bases`);
+    trocasNfDaViagem(v).filter(t => !baseAnteriorTrocaNf(t)?.idHerrlog).forEach(t =>
+      faltantes.push(`Viagem ${v.idViagem}: base "${t.destinoAnterior}" (troca de NF) sem ID Herrlog cadastrado em Bases`));
   });
   if (faltantes.length) {
     alert('Não foi possível gerar a planilha — cadastre os dados faltantes antes de exportar:\n\n' + faltantes.join('\n'));
@@ -19567,10 +20540,13 @@ function exportarHerrlog() {
     ]);
 
     linhasEventos.push([v.idViagem, origem.codigo, 'Carregamento', paraSerialExcel(dataCarregamento)]);
-    if (exigePassagemSemDescarga(v, base)) {
-      const dataPassagem = dataDescarga
-        ? new Date(dataDescarga.getTime() - PASSAGEM_SEM_DESCARGA_HORAS_ANTES_DESCARGA * 60 * 60 * 1000)
-        : null;
+    const temPassagem = exigePassagemSemDescarga(v, base);
+    const dataPassagem = temPassagem && dataDescarga
+      ? new Date(dataDescarga.getTime() - PASSAGEM_SEM_DESCARGA_HORAS_ANTES_DESCARGA * 60 * 60 * 1000)
+      : null;
+    eventosTrocaNfHerrlog(v, dataCarregamento, dataPassagem || dataDescarga).forEach(e =>
+      linhasEventos.push([v.idViagem, e.codigo, TIPO_EVENTO_TROCA_NOTA, paraSerialExcel(e.data)]));
+    if (temPassagem) {
       linhasEventos.push([v.idViagem, base.idHerrlog, 'Passagem sem descarga', paraSerialExcel(dataPassagem)]);
     }
     linhasEventos.push([v.idViagem, destino.codigo, 'Descarga', paraSerialExcel(dataDescarga)]);
@@ -19705,7 +20681,8 @@ function processarArquivo(file) {
       for (let i = headerIdx + 1; i < rows.length; i++) {
         const r = rows[i];
         const id = String(r[idxId] || '').trim();
-        if (!id) continue; // linha vazia
+        // Linha vazia ou de total: pula. Com produto e rota mas sem pedido, é cadência e vai para a correção.
+        if (!id && !(String(r[idxProduto] || '').trim() && (String(r[idxOrigem] || '').trim() || String(r[idxDestino] || '').trim()))) continue;
 
         // Datas podem vir como número serial do Excel ou string
         const parseDateCell = (v) => {
@@ -19739,14 +20716,103 @@ function processarArquivo(file) {
         return;
       }
 
-      // Datas primeiro (ano errado, dia/mês invertido...), depois o cadastro de Origem/Destino.
-      verificarDatasImportacao(linhasArquivo, file);
+      // Pedido (número obrigatório), depois datas (ano errado, dia/mês invertido...) e cadastro de Origem/Destino.
+      verificarPedidosImportacao(linhasArquivo, file);
     } catch(err) {
       alert('Erro ao ler o arquivo: ' + err.message);
       console.error(err);
     }
   };
   reader.readAsArrayBuffer(file);
+}
+
+// ── PEDIDO DA PLANILHA ──
+// Linha com texto, sem pedido ou com número inventado não entra (ver problemaPedidoMis). Dá para digitar o número
+// aqui mesmo (vai para a linha que será importada), importar só as outras ou cancelar e corrigir na planilha.
+function verificarPedidosImportacao(linhasArquivo, file) {
+  const comProblema = linhasArquivo.filter(c => problemaPedidoMis(c.id));
+  if (!comProblema.length) { verificarDatasImportacao(linhasArquivo, file); return; }
+  window._pedidosImport = { linhasArquivo, comProblema, file };
+  const overlay = document.createElement('div');
+  overlay.id = 'popupPedidosImportOverlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:200;display:flex;align-items:center;justify-content:center';
+  overlay.innerHTML = `
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:28px;width:860px;max-width:95vw;max-height:88vh;display:flex;flex-direction:column">
+      <div style="font-family:var(--font-cond);font-size:18px;font-weight:700;margin-bottom:4px;color:var(--danger)">⚠ ${comProblema.length} linha(s) sem número de pedido válido</div>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px">
+        Em "${esc(file.name)}" — a coluna Id precisa ter o número do pedido MIS, como <strong style="color:var(--text)">${EXEMPLO_PEDIDO_MIS}</strong>. Texto não é aceito.
+        Informe o número aqui ou corrija na planilha e suba de novo.
+      </div>
+      <div style="overflow:auto;border:1px solid var(--border);border-radius:8px;margin-bottom:16px">
+        <table style="width:100%;font-size:11px;border-collapse:collapse">
+          <thead style="position:sticky;top:0;background:var(--panel);z-index:1">
+            <tr>${['Linha', 'Na planilha', 'Produto / Rota', 'Carreg. / Desc.', 'Pedido MIS', 'Situação'].map(h => `<th style="text-align:left;padding:6px 8px">${h}</th>`).join('')}</tr>
+          </thead>
+          <tbody>${comProblema.map((c, i) => `
+            <tr style="border-top:1px solid var(--border);vertical-align:top">
+              <td style="padding:6px 8px;white-space:nowrap">${c._linha ?? ''}</td>
+              <td style="padding:6px 8px">${esc(c.id) || '<em>vazio</em>'}</td>
+              <td style="padding:6px 8px;white-space:normal">${esc(c.produto)}<div style="color:var(--text-muted)">${esc(c.origem)} → ${esc(c.destino)}</div></td>
+              <td style="padding:6px 8px;white-space:nowrap">${esc(c.dtCarreg)}<br>${esc(c.dtDesc)}</td>
+              <td style="padding:6px 8px"><input class="config-input" id="ppi-id-${i}" inputmode="decimal" maxlength="16" autocomplete="off" placeholder="Número" style="width:120px;padding:5px 7px;font-size:12px"
+                oninput="soNumeroPedido(this);atualizarLinhaPopupPedidosImportacao(${i})"></td>
+              <td style="padding:6px 8px;white-space:normal;min-width:190px" id="ppi-prob-${i}"></td>
+            </tr>`).join('')}</tbody>
+        </table>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <button onclick="fecharPopupPedidosImportacao()" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline">Cancelar importação</button>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button class="btn btn-secondary btn-sm" id="ppi-pular" onclick="continuarPopupPedidosImportacao(true)"></button>
+          <button class="btn btn-primary btn-sm" id="ppi-continuar" onclick="continuarPopupPedidosImportacao(false)">Continuar importação</button>
+        </div>
+      </div>
+    </div>`;
+  // Sem fechar ao clicar fora: aqui a pessoa digita correções (mesmo motivo do popup de datas).
+  document.body.appendChild(overlay);
+  comProblema.forEach((_, i) => atualizarLinhaPopupPedidosImportacao(i));
+}
+
+// Número digitado para a linha i do popup; em branco, vale o que veio da planilha.
+function pedidoDigitadoImportacao(i) {
+  return document.getElementById(`ppi-id-${i}`)?.value.trim() || window._pedidosImport.comProblema[i].id;
+}
+
+function atualizarLinhaPopupPedidosImportacao(i) {
+  const st = window._pedidosImport;
+  if (!st) return;
+  const digitado = document.getElementById(`ppi-id-${i}`).value.trim();
+  const problema = problemaPedidoMis(pedidoDigitadoImportacao(i));
+  document.getElementById(`ppi-id-${i}`).style.borderColor = problema ? 'var(--danger)' : '';
+  // Enquanto ninguém digitou, a explicação do topo basta: a lista não repete o texto em cada linha.
+  document.getElementById(`ppi-prob-${i}`).innerHTML = !problema ? '<span style="color:var(--success)">✓ ok</span>'
+    : `<span style="color:var(--danger)">✕ ${digitado ? esc(problema) : 'informe o número'}</span>`;
+  const erros = st.comProblema.filter((_, k) => problemaPedidoMis(pedidoDigitadoImportacao(k))).length;
+  const continuar = document.getElementById('ppi-continuar');
+  continuar.disabled = erros > 0;
+  continuar.style.opacity = erros ? '0.45' : '';
+  continuar.style.cursor = erros ? 'not-allowed' : '';
+  const pular = document.getElementById('ppi-pular');
+  pular.style.display = erros && st.linhasArquivo.length > erros ? '' : 'none';
+  pular.textContent = `Importar sem as ${erros} linha(s) sem pedido`;
+}
+
+function continuarPopupPedidosImportacao(pularInvalidas) {
+  const st = window._pedidosImport;
+  if (!st) return;
+  const novos = st.comProblema.map((c, i) => ({ c, id: pedidoDigitadoImportacao(i) }));
+  const invalidas = new Set(novos.filter(x => problemaPedidoMis(x.id)).map(x => x.c));
+  if (invalidas.size && !pularInvalidas) return;
+  novos.forEach(x => { if (!invalidas.has(x.c)) x.c.id = x.id; });
+  document.getElementById('popupPedidosImportOverlay')?.remove();
+  window._pedidosImport = null;
+  verificarDatasImportacao(st.linhasArquivo.filter(c => !invalidas.has(c)), st.file);
+}
+
+function fecharPopupPedidosImportacao() {
+  document.getElementById('popupPedidosImportOverlay')?.remove();
+  document.getElementById('fileInput').value = '';
+  window._pedidosImport = null;
 }
 
 function seguirValidacaoCadastroImportacao(linhasArquivo, file) {
@@ -20417,7 +21483,7 @@ function processarArquivoFornecedores(file) {
   if (!exigirEdicaoAba(6)) return;
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = function(e) {
+  reader.onload = async function(e) {
     try {
       const data = new Uint8Array(e.target.result);
       const wb = XLSX.read(data, { type: 'array' });
@@ -20479,7 +21545,7 @@ function processarArquivoFornecedores(file) {
       }
 
       renderFornecedoresTable();
-      persistirFornecedores();
+      if (!await persistirFornecedores()) return; // a falha já foi avisada
 
       mostrarStatus('saved', `${importados} novo(s) e ${atualizados} atualizado(s) a partir de "${file.name}"`);
     } catch(err) {
@@ -23521,6 +24587,9 @@ const RESULTADOS_ESTADIA = { aprovada: 'Aprovada', parcial: 'Aprovada em parte',
 const STATUS_VIAGEM_ESTADIA = ['Viagem Finalizada'];
 // A equipe acompanha as solicitações mexidas nesse período (as antigas continuam no banco).
 const ESTADIA_JANELA_EQUIPE_DIAS = 180;
+// TEMPORÁRIO (16/12/2026, testes com viagens antigas): true = o prazo do dia 15 não bloqueia pedir
+// nem reabrir estadia. Para religar o prazo, voltar para false — é só esta linha.
+const ESTADIA_PRAZO_LIBERADO = true;
 const ESTADIA_TEXTO_MAX = 2000;
 
 let estadias = {};            // { [idViagem]: registro }
@@ -23763,6 +24832,10 @@ async function obterMonitoramentoParaEstadia(idViagem) {
   return null;
 }
 
+function prazoEstadiaVencido(prazo) {
+  return !ESTADIA_PRAZO_LIBERADO && Date.now() > prazo.getTime();
+}
+
 // Pode o transportador abrir pedido novo para a viagem? { pode, motivo, fim, prazo }
 function situacaoNovaEstadia(v, mon = monitoramentoComHistorico(v?.idViagem)) {
   if (!v?.idViagem) return { pode: false, motivo: 'Viagem não encontrada.' };
@@ -23772,7 +24845,7 @@ function situacaoNovaEstadia(v, mon = monitoramentoComHistorico(v?.idViagem)) {
   const fim = fimViagemEstadia(v, mon);
   const prazo = prazoSolicitacaoEstadia(fim);
   if (!prazo) return { pode: false, motivo: 'A viagem não tem data de fim.' };
-  if (Date.now() > prazo.getTime()) return { pode: false, motivo: `O prazo para pedir terminou em ${fmtDiaEstadia(prazo)}.`, fim, prazo };
+  if (prazoEstadiaVencido(prazo)) return { pode: false, motivo: `O prazo para pedir terminou em ${fmtDiaEstadia(prazo)}.`, fim, prazo };
   return { pode: true, fim, prazo };
 }
 
@@ -23889,7 +24962,6 @@ function renderEstadias() {
 function viagensElegiveisEstadia() {
   const nome = nomeTransportadorLogado();
   const carregadas = new Map([...viagens, ...viagensMultiSemana].map(v => [v.idViagem, v]));
-  const agora = Date.now();
   const lista = [];
   Object.entries(_indiceCacheCompleto).forEach(([id, e]) => {
     if (!e || e.transportador !== nome || !STATUS_VIAGEM_ESTADIA.includes(e.status) || estadias[id]) return;
@@ -23898,7 +24970,7 @@ function viagensElegiveisEstadia() {
     const fim = v ? fimViagemEstadia(v, mon)
       : (_dataValida(mon?.chegadaReal) || (e.dataFim ? _dataValida(e.dataFim + 'T12:00') : null));
     const prazo = prazoSolicitacaoEstadia(fim);
-    if (!prazo || prazo.getTime() < agora) return;
+    if (!prazo || prazoEstadiaVencido(prazo)) return;
     lista.push({ id, v, fim, prazo });
   });
   return lista.sort((a, b) => b.fim - a.fim);
@@ -24137,7 +25209,7 @@ function transportadorPodeEditarEstadia(reg) {
   if (!isTransportador()) return false;
   if (!reg) return true;
   if (reg.status === 'concluida') return false;
-  if (reg.status === 'cancelada') return !reg.prazo || Date.now() <= new Date(reg.prazo).getTime();
+  if (reg.status === 'cancelada') return !reg.prazo || !prazoEstadiaVencido(new Date(reg.prazo));
   return true;
 }
 
