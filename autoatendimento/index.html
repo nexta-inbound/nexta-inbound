@@ -330,10 +330,9 @@ button.resumo-comp:focus-visible { outline: 3px solid var(--accent); outline-off
    valia e sobravam tarjas pretas dos lados */
 .sobreposicao.camera { padding: 0; background: #08141E; }
 .camera-caixa { width: min(760px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 16px; color: var(--navy-ink); }
-.camera-topo { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
 .camera-rot { font-size: 15px; opacity: .8; }
-.camera-alvo { font-size: 24px; font-weight: 600; line-height: 1.25; }
-.camera-progresso { font-size: 15px; opacity: .85; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.camera-alvo { font-size: 28px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.camera-local { font-size: 17px; opacity: .9; }
 .camera-video { position: relative; height: min(56vh, 95vw); border-radius: 14px; overflow: hidden; background: #000; }
 .camera-video video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; }
 .camera-mira { position: absolute; left: 8%; right: 8%; top: 30%; bottom: 30%; border: 3px solid rgba(255, 255, 255, .9); border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .35); transition: border-color .15s; pointer-events: none; }
@@ -349,6 +348,13 @@ button.resumo-comp:focus-visible { outline: 3px solid var(--accent); outline-off
 .camera-acoes .btn-primario { flex-basis: 100%; }
 .camera-acoes .btn-secundario { color: var(--navy-ink); border-color: rgba(255, 255, 255, .5); }
 .camera-acoes .btn-secundario[aria-pressed="true"] { color: #FDE68A; border-color: #FDE68A; background: rgba(253, 230, 138, .14); }
+.camera-acoes .btn-linha { flex-basis: 100%; }
+/* Conferência dos lacres na câmera, antes dos envelopes: só a lista rola; os botões ficam sempre à vista */
+.camera-lista { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 14px; }
+.camera-lista-comp { font-size: 15px; font-weight: 600; opacity: .9; margin-bottom: 6px; }
+.camera-lista-lacres { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.camera-lacre { min-height: 56px; padding: 6px 12px; border: 1px solid rgba(255, 255, 255, .35); border-radius: 10px; background: rgba(255, 255, 255, .06); text-align: left; font-size: 20px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; cursor: pointer; touch-action: manipulation; }
+.camera-lacre span { display: block; font-size: 13px; font-weight: 400; opacity: .8; }
 .lacres .acoes { align-items: center; }
 .lacres .acoes .lacres-progresso { margin-left: auto; }
 .lacres .acoes .lacres-progresso + .btn-primario { margin-left: 0; }
@@ -904,12 +910,14 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
   </div>
 </div>
 
-<!-- Lacres e envelopes pela câmera (celular/tablet): cada código lido entra no campo da vez, como no leitor USB -->
+<!-- Lacres e envelopes pela câmera (celular/tablet): cada código lido entra no campo da vez, como no leitor USB; entre
+     os lacres e os envelopes, a conferência dos lacres -->
 <div class="sobreposicao camera" id="camera-lacres" role="dialog" aria-modal="true" aria-labelledby="camera-alvo">
-  <div class="camera-caixa">
-    <div class="camera-topo">
-      <div><div class="camera-rot">Enquadre o código de barras ou o número do</div><div class="camera-alvo" id="camera-alvo"></div></div>
-      <div class="camera-progresso" id="camera-progresso"></div>
+  <div class="camera-caixa" id="camera-leitura">
+    <div>
+      <div class="camera-rot">Enquadre o código de barras ou o número do</div>
+      <div class="camera-alvo" id="camera-alvo"></div>
+      <div class="camera-local" id="camera-local"></div>
     </div>
     <div class="camera-video">
       <video id="camera-video" playsinline muted autoplay></video>
@@ -919,7 +927,20 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
     <div class="camera-acoes">
       <button class="btn btn-secundario hidden" id="btn-camera-luz" type="button" aria-pressed="false" onclick="alternarLanterna()">Lanterna</button>
       <button class="btn btn-secundario hidden" id="btn-camera-zoom" type="button" onclick="alternarZoom()">Zoom</button>
+      <button class="btn btn-secundario btn-linha hidden" id="btn-camera-lista" type="button" onclick="mostrarConferenciaCamera()">Voltar à lista de lacres</button>
       <button class="btn btn-primario" type="button" onclick="fecharCamera()">Fechar câmera</button>
+    </div>
+  </div>
+  <!-- Todos os lacres lidos: a leitura para aqui e só segue para os envelopes com a confirmação -->
+  <div class="camera-caixa hidden" id="camera-conferencia">
+    <div>
+      <div class="camera-alvo" id="camera-conferencia-titulo"></div>
+      <div class="camera-local">Confira com o veículo. Se algum estiver errado, toque nele para ler de novo.</div>
+    </div>
+    <div class="camera-lista" id="camera-lista"></div>
+    <div class="camera-acoes">
+      <button class="btn btn-primario" id="btn-camera-confirmar" type="button" onclick="confirmarLacresCamera()"></button>
+      <button class="btn btn-secundario btn-linha" type="button" onclick="fecharCamera()">Fechar câmera</button>
     </div>
   </div>
 </div>
@@ -1018,11 +1039,12 @@ let reimp = null;
 // Câmera dos lacres (celular/tablet). sessao: muda a cada abrir/fechar (o que chega depois de fechar é descartado);
 // alvo: campo da vez; ultimo, ultimoEm, vezes e fontes: o código só vale na 2ª leitura igual (código de barras ou
 // número impresso), e, parado na frente da câmera, vale uma vez só; aceitoEm: leitura do número começada antes disso
-// é de um código anterior; ocr: worker do Tesseract (leitura do número), ocrOcupado/ocrVez; zoom e niveisZoom
+// é de um código anterior; ocr: worker do Tesseract (leitura do número), ocrOcupado/ocrVez; zoom e niveisZoom;
+// conferindo: lista dos lacres na tela, à espera da confirmação (nada é lido)
 const CAM = {
   sessao: 0, stream: null, detector: null, laco: null, ocupado: false, falhas: 0, alvo: null, ultimo: '', ultimoEm: 0,
   vezes: 0, fontes: new Set(), pausaAte: 0, aceitoEm: 0, luz: false, ocr: null, ocrOcupado: false, ocrVez: 0, ocrEm: 0,
-  zoom: 1, niveisZoom: [], quadro: null, semBarrasDesde: 0,
+  zoom: 1, niveisZoom: [], quadro: null, semBarrasDesde: 0, conferindo: false,
 };
 let _cancelarAcompanhamento = null;
 let _registroProcessamento = null;
@@ -4485,7 +4507,10 @@ if (LEITOR_DESTA_TELA) {
 /* ── CÂMERA ── Em celular ou tablet, os lacres e os envelopes também podem ser lidos pela câmera. Cada código lido entra
    no campo da vez (o tocado por último ou o próximo vazio, na ordem do leitor: lacres e depois envelopes) e passa
    pelo mesmo caminho do leitor USB (digitarLacre + conferirLacre: zeros da frente, só números, tamanho, repetição).
-   A leitura segue sozinha para o próximo campo vazio; sem nenhum, a câmera fecha e a tela vai para a conferência.
+   A leitura segue sozinha para o próximo campo vazio, contando pelo faturamento inteiro ("Lacre 5 de 16"). Lido o
+   último lacre, para e mostra a lista para conferir (tocar num lacre lê ele de novo); os envelopes só começam com a
+   confirmação. Lido o último envelope, a câmera fecha e a tela vai para a conferência. No computador (leitor USB)
+   nada disso vale: a tabela segue direto dos lacres para os envelopes.
    Lê o que estiver dentro do quadro (a mira) de dois jeitos, o código de barras primeiro:
    - código de barras: BarcodeDetector do navegador (Chrome do Android) ou, sem ele (Safari do iPhone/iPad), a
      biblioteca barcode-detector (ZXing em WebAssembly, jsDelivr), baixada na primeira vez que a câmera abre. Sai o que
@@ -4591,15 +4616,73 @@ function statusCamera(texto, tipo = '') {
   mira.classList.toggle('ok', tipo === 'ok');
   mira.classList.toggle('erro', tipo === 'erro');
 }
-// "Lacre 2 · NZU2G69 · CT 01" (no meio da frase: "lacre 2 · NZU2G69 · CT 01")
+// "Lacre 5 de 16" ou "Envelope 2 de 8": a conta é do faturamento inteiro, na ordem da tabela, e não por compartimento
+// (no meio da frase: "lacre 5 de 16")
 function rotuloCampoCamera(el, { minusculo = false } = {}) {
+  const tipo = TIPO_CODIGO(el.dataset.campo);
+  const campos = [...document.querySelectorAll('#lista-lacres input')].filter((c) => TIPO_CODIGO(c.dataset.campo) === tipo);
+  return `${minusculo ? tipo : tipo[0].toUpperCase() + tipo.slice(1)} ${campos.indexOf(el) + 1} de ${campos.length}`;
+}
+// "NZU2G69 · CT 01"
+function localCampoCamera(el) {
   const c = atd.comps[Number(el.dataset.i)];
-  const rotulo = el.closest('.campo').querySelector('.tl-rot').textContent;
-  return `${minusculo ? rotulo.toLowerCase() : rotulo} · ${c.placa} · CT ${pad2(c.indicePlaca)}`;
+  return `${c.placa} · CT ${pad2(c.indicePlaca)}`;
 }
 function atualizarCameraAlvo() {
-  document.getElementById('camera-alvo').textContent = CAM.alvo ? rotuloCampoCamera(CAM.alvo) : '';
-  document.getElementById('camera-progresso').textContent = document.getElementById('lacres-progresso').textContent;
+  const el = CAM.alvo;
+  document.getElementById('camera-alvo').textContent = el ? rotuloCampoCamera(el) : '';
+  document.getElementById('camera-local').textContent = el ? localCampoCamera(el) : '';
+  // Lendo um lacre de novo com todos já lidos: dá para desistir e voltar à lista
+  document.getElementById('btn-camera-lista').classList.toggle('hidden', !(el && TIPO_CODIGO(el.dataset.campo) === 'lacre' && envelopesLiberados()));
+}
+// Lacres como foram confirmados na câmera: se algum muda depois (aqui ou na tabela), a confirmação é pedida de novo
+const codigosDosLacres = () => compartimentosUsados().map(({ i, c }) => `${i}:${c.lacres.join(',')}`).join('|');
+function faltaConfirmarLacres() {
+  return compartimentosUsados().some(({ c }) => c.lacres.length) && envelopesLiberados() && atd.lacresConfirmados !== codigosDosLacres();
+}
+function modoCamera(conferindo) {
+  CAM.conferindo = conferindo;
+  document.getElementById('camera-leitura').classList.toggle('hidden', conferindo);
+  document.getElementById('camera-conferencia').classList.toggle('hidden', !conferindo);
+  document.getElementById('camera-lacres').setAttribute('aria-labelledby', conferindo ? 'camera-conferencia-titulo' : 'camera-alvo');
+}
+// Entre os lacres e os envelopes: a lista do que foi lido, por compartimento, com a numeração do faturamento inteiro
+function mostrarConferenciaCamera() {
+  const usados = compartimentosUsados().filter(({ c }) => c.lacres.length);
+  const total = usados.reduce((s, { c }) => s + c.lacres.length, 0);
+  let n = 0;
+  document.getElementById('camera-conferencia-titulo').textContent = total === 1 ? '✓ 1 lacre lido' : `✓ ${total} lacres lidos`;
+  document.getElementById('camera-lista').innerHTML = usados.map(({ i, c, placa, indicePlaca }) => `
+    <div>
+      <div class="camera-lista-comp">${esc(placa)} · CT ${pad2(indicePlaca)} · ${esc(nomeCurto(linhaDaChave(c.linha)))}</div>
+      <div class="camera-lista-lacres">${c.lacres.map((v, k) => `<button class="camera-lacre" type="button" onclick="relerLacreCamera('in-${i}-lacre${k + 1}')"><span>Lacre ${++n}</span>${esc(v)}</button>`).join('')}</div>
+    </div>`).join('');
+  document.getElementById('camera-lista').scrollTop = 0;
+  document.getElementById('btn-camera-confirmar').textContent = proximoLacreVazio() ? 'Confirmar e ler os envelopes' : 'Confirmar lacres';
+  modoCamera(true);
+}
+// Sai da lista e lê o campo `alvo`. O que ficou na conta ou no OCR é de antes: descarta
+function lerCampoNaCamera(alvo, texto) {
+  const agora = Date.now();
+  Object.assign(CAM, { alvo, ultimo: '', vezes: 0, fontes: new Set(), aceitoEm: agora, pausaAte: agora + 300, semBarrasDesde: agora + 300 });
+  modoCamera(false);
+  atualizarCameraAlvo();
+  if (!CAM.stream) return; // ainda abrindo (ou sem permissão): o aviso que está na tela continua valendo
+  statusCamera(texto);
+  ajustarVideoCamera();
+  document.getElementById('camera-video').play().catch(() => {}); // escondido na conferência, o Safari pode ter pausado
+}
+function relerLacreCamera(id) {
+  const el = document.getElementById(id);
+  if (el) lerCampoNaCamera(el, `Vai substituir o ${el.value}.`);
+}
+function confirmarLacresCamera() {
+  if (!atd || Q.tela !== 'lacres') { fecharCamera(); return; }
+  atd.lacresConfirmados = codigosDosLacres();
+  const envelope = proximoLacreVazio();
+  if (!envelope) { fecharCamera(); concluirLeituraLacres(); return; }
+  _campoDoLeitor = envelope;
+  lerCampoNaCamera(envelope, 'Lacres confirmados. Agora os envelopes de amostra.');
 }
 async function abrirCamera() {
   if (CAM.stream || !atd || Q.tela !== 'lacres') return;
@@ -4609,6 +4692,8 @@ async function abrirCamera() {
   ['btn-camera-luz', 'btn-camera-zoom'].forEach((id) => document.getElementById(id).classList.add('hidden'));
   atualizarCameraAlvo();
   statusCamera('Abrindo a câmera…');
+  // Lacres lidos e ainda não confirmados (fechou a câmera na lista, ou digitou): começa pela lista
+  if (CAM.alvo && TIPO_CODIGO(CAM.alvo.dataset.campo) === 'envelope' && faltaConfirmarLacres()) mostrarConferenciaCamera(); else modoCamera(false);
   document.getElementById('camera-lacres').classList.add('aberta');
   prepararOcrCamera();
   let stream = null;
@@ -4724,7 +4809,7 @@ function recortarVideo(canvas, video, r, escala = 1) {
 async function lerQuadroCamera(sessao) {
   if (sessao !== CAM.sessao || !CAM.stream) return;
   const video = document.getElementById('camera-video');
-  if (video.readyState >= 2 && Date.now() >= CAM.pausaAte) {
+  if (!CAM.conferindo && video.readyState >= 2 && Date.now() >= CAM.pausaAte) {
     // Pelo número só sem código de barras lido há ESPERA_OCR_MS; roda no worker do Tesseract, em paralelo às barras
     const agora = Date.now();
     if (CAM.ocr && !CAM.ocrOcupado && agora - CAM.ocrEm >= INTERVALO_OCR_MS && agora - CAM.semBarrasDesde >= ESPERA_OCR_MS) lerNumeroCamera(sessao, video);
@@ -4736,7 +4821,7 @@ async function lerQuadroCamera(sessao) {
         const quadro = recortarVideo(CAM.quadro = CAM.quadro || document.createElement('canvas'), video, r);
         const codigos = await CAM.detector.detect(quadro);
         CAM.falhas = 0;
-        if (sessao === CAM.sessao) tratarCodigosCamera(codigos, quadro);
+        if (sessao === CAM.sessao && !CAM.conferindo) tratarCodigosCamera(codigos, quadro);
       } catch (e) {
         console.warn(e);
         if (++CAM.falhas === 10) statusCamera('O leitor de código de barras não está funcionando neste aparelho. Feche a câmera e digite os códigos.', 'erro');
@@ -4757,16 +4842,13 @@ function limparCodigoCamera(bruto) {
 function campoDaCamera() {
   return CAM.alvo?.isConnected && !CAM.alvo.disabled ? CAM.alvo : proximoLacreVazio();
 }
-// Outro campo que já tem este código (é o anterior ainda na frente da câmera): { u, rotulo } ou null
+// Outro campo que já tem este código (é o anterior ainda na frente da câmera), ou null. Vale também de lacre para
+// envelope: confirmados os lacres, a câmera ainda pode estar no último, que entraria como envelope 1. Entre envelopes,
+// os zeros da frente contam (só o lacre os perde)
 function campoComOMesmoCodigo(bruto, el) {
-  const i = Number(el.dataset.i), campo = el.dataset.campo, tipo = TIPO_CODIGO(campo);
-  const valor = tipo === 'lacre' ? bruto.replace(/^0+(?=\d)/, '') : bruto;
-  for (const u of compartimentosUsados()) {
-    for (const [outro, rotulo] of camposDoCompartimento(u.c)) {
-      if ((u.i !== i || outro !== campo) && TIPO_CODIGO(outro) === tipo && valorDoCampo(u.c, outro) === valor) return { u, rotulo };
-    }
-  }
-  return null;
+  const semZeros = (v) => v.replace(/^0+(?=\d)/, ''), tipo = TIPO_CODIGO(el.dataset.campo);
+  return [...document.querySelectorAll('#lista-lacres input')].find((c) => c !== el && c.value
+    && (tipo === 'envelope' && TIPO_CODIGO(c.dataset.campo) === 'envelope' ? c.value === bruto : semZeros(c.value) === semZeros(bruto))) || null;
 }
 // Com mais de um código na imagem (dois lacres lado a lado), vale o mais perto do centro (a mira), menos se ele já foi
 // lido em outro campo e houver outro ainda não lido (os dois lacres do compartimento entram um depois do outro).
@@ -4917,7 +4999,7 @@ async function lerNumeroCamera(sessao, video) {
       const trecho = canvasDoTrecho(preto, W, t, altura);
       const { data } = await CAM.ocr.recognize(trecho.canvas, {}, { text: false, blocks: true });
       // Começou antes do último código aceito (é ele ainda) ou a câmera fechou: descarta
-      if (sessao !== CAM.sessao || inicio < CAM.aceitoEm || Date.now() < CAM.pausaAte) return;
+      if (sessao !== CAM.sessao || CAM.conferindo || inicio < CAM.aceitoEm || Date.now() < CAM.pausaAte) return;
       const numero = numeroDoTrecho(data, trecho), el = campoDaCamera();
       // Número já lido em outro campo (o outro lacre, ainda no quadro): tenta o próximo trecho
       if (numero && !(el && campoComOMesmoCodigo(numero, el))) { votarCodigoCamera(numero, 'numero'); return; }
@@ -4961,8 +5043,7 @@ function usarCodigoDaCamera(bruto, fonte = 'barras') {
   // Igual a um código já lido em outro campo: é o anterior ainda na frente da câmera, não ocupa o campo da vez
   const repetido = campoComOMesmoCodigo(bruto, el);
   if (repetido) {
-    const { u, rotulo } = repetido, valor = TIPO_CODIGO(campo) === 'lacre' ? bruto.replace(/^0+(?=\d)/, '') : bruto;
-    statusCamera(`O código ${valor} já foi lido (${rotulo.toLowerCase()} · ${u.placa} · CT ${pad2(u.indicePlaca)}). Aponte para o próximo.`, 'aviso');
+    statusCamera(`O código ${repetido.value} já foi lido (${rotuloCampoCamera(repetido, { minusculo: true })}). Aponte para o ${rotuloCampoCamera(el, { minusculo: true })}.`, 'aviso');
     return;
   }
   el.value = bruto;
@@ -4982,6 +5063,7 @@ function usarCodigoDaCamera(bruto, fonte = 'barras') {
   CAM.alvo = proximo;
   _campoDoLeitor = proximo; // sem foco (abriria o teclado do aparelho); fechando a câmera, o leitor USB segue daqui
   atualizarCameraAlvo();
+  if (TIPO_CODIGO(proximo.dataset.campo) === 'envelope' && faltaConfirmarLacres()) mostrarConferenciaCamera();
 }
 // A câmera não fica ligada fora da leitura dos lacres nem com a página escondida
 document.addEventListener('visibilitychange', () => { if (document.hidden) fecharCamera(); });
