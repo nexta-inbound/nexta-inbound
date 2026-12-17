@@ -755,7 +755,7 @@ html.teclado-aberto:has(.tela.ativa.lacres) { scroll-padding-bottom: calc(var(--
     <div id="lacres-leitura">
       <div class="sub" id="lacres-instrucao">Passe o leitor nos lacres de cada compartimento e depois nos envelopes de amostra.</div>
       <!-- Só em celular/tablet com câmera (verificarCamera) -->
-      <button class="btn btn-secundario btn-camera hidden" id="btn-camera-lacres" type="button" onclick="abrirCamera()">
+      <button class="btn btn-primario btn-camera hidden" id="btn-camera-lacres" type="button" onclick="abrirCamera()">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>
         Ler com a câmera
       </button>
@@ -3569,7 +3569,7 @@ function avancarParaLacres() {
   renderLacres();
   modoLacres(false);
   mostrarTela('lacres');
-  proximoLacreVazio()?.focus(); // o leitor já pode começar pelo lacre 1 do primeiro compartimento
+  esperarLeitura(proximoLacreVazio()); // o leitor já pode começar pelo lacre 1 do primeiro compartimento
 }
 
 /* ── ETAPA 4: LACRES E ENVELOPES ── */
@@ -3627,6 +3627,7 @@ function digitarLacre(el) {
   if (TIPO_CODIGO(campo) === 'lacre') valor = valor.replace(/^0+(?=\d)/, '');
   if (el.value !== valor) el.value = valor;
   definirCampo(atd.comps[i], campo, valor);
+  if (TIPO_CODIGO(campo) === 'lacre') atd.lacresConfirmados = null; // a câmera pede a confirmação de novo, mesmo com o mesmo número
   marcarErroLacre(i, campo, '');
   atualizarProgressoLacres();
 }
@@ -3675,9 +3676,10 @@ function atualizarBloqueioEnvelopes() {
     el.disabled = !liberados;
     el.placeholder = liberados ? '' : 'Após os lacres';
   });
+  const camera = celularComCamera();
   document.getElementById('lacres-instrucao').textContent = liberados
-    ? 'Todos os lacres foram lidos. Agora passe o leitor nos envelopes de amostra.'
-    : 'Passe o leitor nos lacres de cada compartimento. Os envelopes de amostra abrem quando todos os lacres estiverem lidos.';
+    ? `Todos os lacres foram lidos. Agora ${camera ? 'leia com a câmera os' : 'passe o leitor nos'} envelopes de amostra.`
+    : `${camera ? 'Leia com a câmera os' : 'Passe o leitor nos'} lacres de cada compartimento. Os envelopes de amostra abrem quando todos os lacres estiverem lidos.`;
 }
 // Aviso acima da tabela (só depois de tocar em Continuar): quantos campos ainda estão em vermelho
 function atualizarAlertaLacres() {
@@ -3698,6 +3700,16 @@ function camposNaOrdemDeLeitura() {
   const campos = [...document.querySelectorAll('#lista-lacres input:not(:disabled)')];
   const doTipo = (tipo) => campos.filter((c) => TIPO_CODIGO(c.dataset.campo) === tipo);
   return [...doTipo('lacre'), ...doTipo('envelope')];
+}
+// Campo que espera a próxima leitura. No computador e no quiosque ganha o foco (o leitor USB escreve nele). No celular ou
+// tablet com câmera, não: o foco abriria o teclado do aparelho. O campo fica marcado e a câmera começa por ele; para
+// digitar, basta tocar no campo
+function celularComCamera() {
+  return !/Windows/i.test(navigator.userAgent) && !document.getElementById('btn-camera-lacres').classList.contains('hidden');
+}
+function esperarLeitura(el) {
+  if (!el) return;
+  if (celularComCamera()) _campoDoLeitor = el; else el.focus();
 }
 // Próximo campo vazio depois de `atual` na ordem do leitor, voltando ao começo se preciso
 function proximoLacreVazio(atual = null) {
@@ -3733,11 +3745,12 @@ function limparLacres() {
   fecharLimparLacres();
   if (!atd) return;
   for (const c of atd.comps) { c.lacres = c.lacres.map(() => ''); c.envelope = ''; }
+  atd.lacresConfirmados = null;
   atd.erros = {};
   mostrarAlerta('alerta-lacres', '');
   renderLacres();
   window.scrollTo(0, 0);
-  proximoLacreVazio()?.focus(); // o leitor já pode recomeçar
+  esperarLeitura(proximoLacreVazio()); // o leitor já pode recomeçar
 }
 // Bipe grave e vibração quando uma leitura é recusada: com o leitor na mão, nem sempre se olha a tela
 let _somErro = null;
@@ -3797,7 +3810,7 @@ function concluirLeituraLacres() {
   renderLacres();
   if (atualizarAlertaLacres()) {
     const el = camposNaOrdemDeLeitura().find((c) => c.closest('.campo').classList.contains('erro'));
-    el?.focus(); // selecionado (onfocus): a próxima leitura já substitui
+    esperarLeitura(el); // selecionado (onfocus): a próxima leitura já substitui
     el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     return;
   }
@@ -4635,7 +4648,7 @@ function atualizarCameraAlvo() {
   // Lendo um lacre de novo com todos já lidos: dá para desistir e voltar à lista
   document.getElementById('btn-camera-lista').classList.toggle('hidden', !(el && TIPO_CODIGO(el.dataset.campo) === 'lacre' && envelopesLiberados()));
 }
-// Lacres como foram confirmados na câmera: se algum muda depois (aqui ou na tabela), a confirmação é pedida de novo
+// Lacres como foram confirmados na câmera: lido, digitado ou limpo algum deles depois, a confirmação é pedida de novo
 const codigosDosLacres = () => compartimentosUsados().map(({ i, c }) => `${i}:${c.lacres.join(',')}`).join('|');
 function faltaConfirmarLacres() {
   return compartimentosUsados().some(({ c }) => c.lacres.length) && envelopesLiberados() && atd.lacresConfirmados !== codigosDosLacres();
