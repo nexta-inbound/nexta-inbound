@@ -103,7 +103,7 @@
       // com placa), de hoje ate' o fim da janela carregada — o transitoBI acima (so' Em Andamento/Finalizada) nao batia.
       transitoGrade: (() => { let t = 0; for (let i = inicio; i < resultado.length; i++) t += (content.movements.fob?.[i] || 0) + (content.movements.cif?.[i] || 0); return t; })(),
       // Viagens reais por tras desse transito (carretas de verdade, nao volume / 60).
-      viagensGrade: (() => { const ids = new Set(); for (let i = inicio; i < resultado.length; i++) for (const m of ['fob', 'cif']) for (const v of viagensContadas(r, iso(i), m, 'auto', false)) ids.add(v.idViagem || `${m}|${i}|${ids.size}`); return [...ids]; })(),
+      viagensGrade: (() => { const ids = new Set(); for (let i = inicio; i < resultado.length; i++) for (const m of ['fob', 'cif']) for (const v of viagensContadas(r, iso(i), m, 'auto', false)) ids.add(v.idViagem || `${m}|${i}|${ids.size}`); for (let i = inicio; i < resultado.length; i++) for (const t of transfViagensDoRegistro(r, iso(i), entradaNoDia('auto', iso(i)))) ids.add(t.viagem || `transf|${i}|${ids.size}`); return [...ids]; })(),
       menor, diaMenor: iso(diaMenor), capacidade, picos, primeiroCritico: primeiroCritico === null ? null : iso(primeiroCritico),
       ruptura: ruptura === null ? null : iso(ruptura), inicio: iso(inicio), fim: iso(fim)};
   }
@@ -267,7 +267,7 @@
     renderConsolidado(itens, COLUNAS_CONS.filter(([p]) => itens.some(it => it.produto === p)));
   }
 
-  // Visao consolidada por cidade (pedido da usuaria, 2026-12-14, no lugar dos filtros + politica que
+  // Visao consolidada por cidade (enxugada 15/12/2026: "extremamente poluido" -> so' estoque + cts; tanque e m3 no title) (pedido da usuaria, 2026-12-14, no lugar dos filtros + politica que
   // ficavam embaixo da aba Cenario; modelo = "Dashboard de Estoques" da SIM): linha = cidade, para cada
   // produto o estoque de hoje (abertura inteira, com lastro) e a % de ocupacao do tanque, com o transito
   // embaixo. Linha "Total geral" no topo; cidades agrupadas por regional como nos Alertas.
@@ -300,10 +300,10 @@
     const pares = (c, destaque) => {
       if (!c) return '<td class="cons-vazio">—</td><td class="cons-vazio"></td>';
       const p = ocupacao(c), apagado = soAlertas && !destaque && !ehAlerta(p);
-      const est = `<td class="cons-estoque${apagado ? ' cons-apagado' : ''}">${fmt(c.estoque)} <span class="cons-un">m³</span>${c.transito ? `<small title="Em trânsito de hoje em diante (FOB + CIF com placa, o mesmo da simulação)">🚚 ${fmt(c.transito)} m³${c.viagens.size ? ` · ${c.viagens.size} cts` : ''}</small>` : ''}</td>`;
-      if (p == null) return est + `<td class="cons-ocup cons-sem${apagado ? ' cons-apagado' : ''}" title="Sem capacidade estabelecida"><span>—</span><small class="cons-tanque">sem capacidade</small></td>`;
+      const est = `<td class="cons-estoque${apagado ? ' cons-apagado' : ''}">${fmt(c.estoque)}${c.viagens.size ? `<small title="${esc(`Em trânsito de hoje em diante: ${fmt(c.transito)} m³`)}">🚚 ${c.viagens.size} cts</small>` : ''}</td>`;
+      if (p == null) return est + `<td class="cons-ocup cons-sem${apagado ? ' cons-apagado' : ''}" title="Sem capacidade estabelecida"><span>—</span></td>`;
       const pct = Math.round(p * 100), faixa = faixaOcupacao(p);
-      return est + `<td class="cons-ocup${apagado ? ' cons-apagado' : ''}" title="${esc(`${fmt(c.estoque)} m³ de ${fmt(c.tanque)} m³ de tanque`)}"><span class="cons-pct ${faixa}">${faixa === 'cons-acima' ? '<span class="cons-aviso" title="Acima da capacidade do tanque">⚠</span>' : ''}${pct}%</span><span class="cons-trilho"><span class="cons-barra ${faixa}" style="width:${Math.min(100, Math.max(2, pct))}%"></span></span><small class="cons-tanque" title="Capacidade do tanque considerada na conta">tanque ${fmt(c.tanque)} m³</small></td>`;
+      return est + `<td class="cons-ocup${apagado ? ' cons-apagado' : ''}" title="${esc(`${fmt(c.estoque)} m³ de ${fmt(c.tanque)} m³ de tanque`)}"><span class="cons-pct ${faixa}">${faixa === 'cons-acima' ? '<span class="cons-aviso" title="Acima da capacidade do tanque">⚠</span>' : ''}${pct}%</span><span class="cons-trilho"><span class="cons-barra ${faixa}" style="width:${Math.min(100, Math.max(2, pct))}%"></span></span></td>`;
     };
     if (!cidades.length) { tabelaCons.innerHTML = `<tbody><tr><td class="cons-vazio">${soAlertas ? 'Nenhuma cidade com ocupação até 20% ou acima da capacidade.' : 'Sem dados para montar a visão.'}</td></tr></tbody>`; return; }
     const totalProduto = p => soma(itens.filter(it => it.produto === p));

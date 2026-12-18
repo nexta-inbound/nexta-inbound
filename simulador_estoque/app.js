@@ -13,8 +13,13 @@ function viagensContadas(r,iso,modal,entrada,comFiltro){const ids=idsTransfEntra
  .filter(v=>v.modal===modal&&!ids.has(v.idViagem)&&(v.grupo!=='programado'||(modal==='fob'&&incluiNaoProg(entrada))))
  .filter(v=>!comFiltro||!filtroStatusAtivo()||filtroStatusViagem.has(categoriaViagem(v)));}
 const textoCarretas=n=>`${n} cts`;
+// Transferencias de entrada que somam no Trânsito FOB do dia (mesma regra de transfEntradaContadas, sem o filtro de
+// status): tambem sao carretas (usuaria, 2026-12-18: "na real tem 2 ne?" — 1 viagem + 1 transferencia contavam 1).
+function transfViagensDoRegistro(r,iso,entrada){if(entrada==='cadencia')return [];
+ return (entradasTransfPorDia(r)[iso]||[]).filter(t=>incluiNaoProg(entrada)||(t.conta&&t.conta!=='naoprog'&&emViagemTransf(t)));}
 function carretasGrade(k,i){const ent=entradaNoDia($('entrada')?.value||'auto',day(i));if(ent==='cadencia')return'';
  const ids=new Set();for(const r of registrosReais())for(const v of viagensContadas(r,day(i),k,ent,true))ids.add(v.idViagem||`${r.bi?.emp_dep}|${ids.size}`);
+ if(k==='fob')for(const t of transfEntradaContadas(i))ids.add(t.viagem||`transf|${ids.size}`);
  return ids.size?`<small class="carretas" title="Viagens no trânsito ao vivo deste dia">${textoCarretas(ids.size)}</small>`:'';}
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=i=>{const d=new Date(D.date+'T12:00:00');d.setDate(d.getDate()+i);return d.toISOString().slice(0,10);};
