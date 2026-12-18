@@ -1612,7 +1612,7 @@
   body.transportador-mode #tabBtn4,
   body.transportador-mode #tabBtn5,
   body.transportador-mode #tabBtn6,
-  body.transportador-mode #tabBtn7,
+  body.transportador-mode #ms-frotaTransportador,
   body.transportador-mode #tabBtn8,
   body.transportador-mode #tabBtn9,
   body.transportador-mode #tabBtn10,
@@ -1715,6 +1715,8 @@
     pointer-events: none;
     cursor: default;
   }
+  /* Transportador não remove veículo dedicado: inativa pela vigência no ✏️ (ver removerVeiculo). */
+  body.transportador-mode [onclick^="removerVeiculo"] { display: none !important; }
 
   /* ── CARDS DO TRANSPORTADOR (Ofertadas / Placas Pendentes) ──
      Substituem, para o transportador, a antiga lista/tabela desses dois status — ver
@@ -2442,6 +2444,13 @@
       const snap = await get(ref(db, 'sessoes/' + key + '/viagens'));
       return snap.exists() ? snap.val() : {};
     },
+    // Mesma leitura pontual, só da fatia do transportador (query exigida pela regra de viagens): usada pela
+    // ocupação dos Veículos Dedicados nas semanas vizinhas (garantirSemanasVizinhasCarregadas).
+    carregarViagensSemanaTransportador: async (key, nomeTransportador) => {
+      const q = query(ref(db, 'sessoes/' + key + '/viagens'), orderByChild('transportador'), equalTo(nomeTransportador));
+      const snap = await get(q);
+      return snap.exists() ? snap.val() : {};
+    },
     marcarSemanaDisponivel: async (key) => {
       await validarSemanaParaEscrita(key);
       await set(ref(db, 'semanasDisponiveis/' + key), true);
@@ -2899,6 +2908,38 @@
     },
     carregarLeadtimes: () => lerComEtag('leadtimes'),
     carregarVeiculosDedicados: () => lerComEtag('veiculosDedicados'),
+    // Ao vivo, veículo por veículo (desde 18/12/2026, ver ouvirVeiculosDedicados na página): carga inicial e eventos
+    // numa leitura só (ouvirFilhosComCarga). O transportador ouve só a query da própria frota (a regra não deixa ler
+    // a lista inteira). `inicial` vem como {chave: veículo} (ou array, quando as chaves são só índices).
+    ouvirVeiculosDedicados: (nomeTransportador, handlers) => {
+      const alvo = nomeTransportador
+        ? query(ref(db, 'veiculosDedicados'), orderByChild('transportador'), equalTo(nomeTransportador))
+        : ref(db, 'veiculosDedicados');
+      return ouvirFilhosComCarga(alvo, handlers);
+    },
+    // Transportador: só os veículos dele, por query indexada (a regra exige orderByChild('transportador') +
+    // equalTo(<o próprio transportadorNome>), mesmo padrão de viagensIndice e estadias). Volta {chave: veículo}
+    // sempre como objeto (o snap.val() de chaves numéricas pode virar array com buracos e perder a chave), que é
+    // onde o transportador grava (ver persistirVeiculosDoTransportador).
+    carregarVeiculosDedicadosTransportador: async (nomeTransportador) => {
+      const snap = await get(query(ref(db, 'veiculosDedicados'), orderByChild('transportador'), equalTo(nomeTransportador)));
+      if (!snap.exists()) return null;
+      const porChave = {};
+      snap.forEach(filho => { porChave[filho.key] = filho.val(); });
+      return porChave;
+    },
+    // Gravação do transportador, veículo por veículo (a regra não deixa ele regravar a lista): o novo entra numa
+    // chave nova (push); a próxima gravação da equipe (mesclarVeiculosDedicados) devolve tudo ao formato de lista.
+    criarVeiculoDedicadoTransportador: async (registro) => {
+      const novo = push(ref(db, 'veiculosDedicados'));
+      await set(novo, registro);
+      return novo.key;
+    },
+    // No existente, só os campos/dias alterados ({nomeMotorista: ..., 'indisponibilidades/<dia>': registro | null}),
+    // junto com o id, que a regra exige igual ao gravado: chave que passou a ser de outro veículo é recusada.
+    atualizarVeiculoDedicadoTransportador: async (chave, veiculoId, alteracoes) => {
+      await update(ref(db, 'veiculosDedicados/' + chave), { ...alteracoes, id: veiculoId });
+    },
     salvarVeiculosDedicados: async (lista) => {
       await set(ref(db, 'veiculosDedicados'), lista);
     },
@@ -2906,13 +2947,34 @@
     // (2026-11-17: placas cadastradas "não salvavam" — quem estava com a aba aberta desde antes
     // regravava a lista inteira e apagava os cadastros feitos por outra pessoa nesse meio-tempo).
     // `mudancas` = {upserts: [registro...], removidos: [id...]}. Devolve a lista final gravada.
+    // Desde 18/12/2026 (o transportador também grava na própria frota), veículo que já existe no banco recebe só o
+    // que mudou: `mudancas.patches[id]` = {campos: [...], dias: {<dia>: registro | null}} (ver
+    // diferencaVeiculoDedicado). Assim quem estava com a aba aberta há tempo não desfaz, no mesmo veículo, o
+    // motorista trocado ou o dia marcado por outra pessoa nesse meio-tempo. Sem patch (veículo novo, ou que sumiu
+    // do banco), grava o registro inteiro, como antes.
     mesclarVeiculosDedicados: async (mudancas) => {
       const removidos = new Set(mudancas.removidos || []);
+      const patches = mudancas.patches || {};
       const resultado = await runTransaction(ref(db, 'veiculosDedicados'), atual => {
         const lista = atual ? (Array.isArray(atual) ? atual : Object.values(atual)).filter(Boolean) : [];
         const porId = new Map(lista.map(v => [v.id, v]));
         for (const id of removidos) porId.delete(id);
-        for (const reg of mudancas.upserts || []) porId.set(reg.id, reg);
+        for (const reg of mudancas.upserts || []) {
+          const noBanco = porId.get(reg.id);
+          const patch = patches[reg.id];
+          if (!noBanco || !patch) { porId.set(reg.id, reg); continue; }
+          const novo = { ...noBanco };
+          for (const campo of patch.campos || []) {
+            if (reg[campo] === undefined) delete novo[campo]; else novo[campo] = reg[campo];
+          }
+          const dias = Object.entries(patch.dias || {});
+          if (dias.length) {
+            const indisp = { ...(noBanco.indisponibilidades || {}) };
+            for (const [dia, registro] of dias) { if (registro) indisp[dia] = registro; else delete indisp[dia]; }
+            if (Object.keys(indisp).length) novo.indisponibilidades = indisp; else delete novo.indisponibilidades;
+          }
+          porId.set(reg.id, novo);
+        }
         return [...porId.values()];
       });
       const val = resultado.snapshot.val();
@@ -4187,9 +4249,10 @@
           <input type="text" class="filter-input fi-wide" id="fVeiculosBusca"
             placeholder="🔍  Transportador, placa, motorista, CPF..."
             oninput="renderVeiculosTable()">
+          <!-- Abre em "Ativos" (pedido do usuário 18/12/2026, equipe e transportador); o Limpar volta para ele -->
           <select class="filter-select" id="fVeiculosStatus" onchange="renderVeiculosTable()" title="Filtrar por status de vigência na frota dedicada">
             <option value="">Status: Todos</option>
-            <option value="ativos">🟢 Ativos</option>
+            <option value="ativos" selected>🟢 Ativos</option>
             <option value="inativos">⚪ Inativos / Agendados</option>
           </select>
           <button class="btn btn-secondary btn-sm" onclick="limparFiltrosVeiculos()" style="align-self:center;margin-left:2px">✕ Limpar</button>
@@ -6062,7 +6125,8 @@ function nomeTransportadorLogado() {
 // ── ABAS POR PERFIL (pedido do usuário 09/11/2026) ──
 // perfis/<uid>/abas, gravado pela tela de Usuários do login central (testes/portal_hub/functions/sistemas.py,
 // ABAS_INBOUND — mesmos ids, na ordem das abas): { <idAba>: 'completo' | 'leitura' }. Sem o campo = todas as
-// abas com acesso completo, como sempre foi. Admin vê sempre todas; transportador continua só com Minhas Cargas.
+// abas com acesso completo, como sempre foi. Admin vê sempre todas; transportador, só as abas dele — e Veículos Dedicados (só a própria frota)
+// quando tem frota dedicada cadastrada (18/12/2026, ver transportadorTemFrotaDedicada).
 // 'leitura' (só visualização): a aba ganha .somente-leitura (o CSS esconde botões de edição e trava os campos das
 // linhas) e cada ação que edita confere exigirEdicaoAba(n) antes de abrir/gravar. Gerir Viagens e Importar
 // Cadência ainda não têm esse modo — o central só oferece "Acesso completo" para elas.
@@ -6082,12 +6146,22 @@ function normalizarAbasPerfil(raw) {
 function nivelAba(i) {
   const u = _authUsuarioAtual;
   if (!u) return 'completo';
-  if (u.tipo === 'transportador') return ABAS_TRANSPORTADOR.includes(i) ? 'completo' : null;
+  if (u.tipo === 'transportador') return ABAS_TRANSPORTADOR.includes(i) || (i === 7 && transportadorTemFrotaDedicada()) ? 'completo' : null;
   if (u.admin || !u.abas) return 'completo';
   return u.abas[ABAS_PORTAL[i]] || null;
 }
 function podeVerAba(i) { return nivelAba(i) !== null; }
 function podeEditarAba(i) { return nivelAba(i) === 'completo'; }
+// Veículos Dedicados para o transportador (pedido do usuário 18/12/2026): a aba aparece quando ele tem ao menos um
+// veículo cadastrado na frota dedicada — quem não tem nenhum não vê a aba. Nela ele cadastra, edita, inativa (pela
+// vigência) e marca o status do dia dos próprios veículos, menos Retorno Vazio, que é da programação da Nexta (ver
+// persistirVeiculosDoTransportador e a regra de veiculosDedicados/$chave). A lista já chega
+// filtrada pelo banco (query por transportador, ver carregarVeiculosDedicadosFirebase); a comparação aqui é a
+// segunda trava. Lida em iniciarFirebase: antes disso a lista está vazia e a aba fica escondida.
+function transportadorTemFrotaDedicada() {
+  const nome = nomeTransportadorLogado();
+  return !!nome && veiculosDedicados.some(vd => vd?.transportador === nome);
+}
 function primeiraAbaPermitida() {
   const i = ABAS_PORTAL.findIndex((_, n) => podeVerAba(n));
   return i >= 0 ? i : 1;
@@ -6603,7 +6677,8 @@ function aplicarRestricoesPorTipo(usuario) {
     sincronizarChipsStatus();
   }
 
-  // Só duas telas: no primeiro acesso o menu já vem aberto, com o nome delas (ver iniciarMenu)
+  // Poucas telas (Minhas Cargas, Minhas Estadias e, com frota dedicada, Veículos Dedicados): no primeiro acesso
+  // o menu já vem aberto, com o nome delas (ver iniciarMenu)
   if (transportador && localStorage.getItem(MENU_RECOLHIDO_KEY) === null) {
     document.body.classList.toggle('menu-recolhido', window.innerWidth < 1100);
   }
@@ -7674,6 +7749,7 @@ let sortDirMon = 'asc';
 window._fbUnsub = null;
 window._fbUnsubMonitoramento = null;
 window._fbUnsubPamcard = null;
+window._fbUnsubVeiculosDedicados = null;
 let activeFilter = new Set(); // status selecionados (vazio = "Todos")
 let activeAgendamento = new Set(); // status de agendamento selecionados (vazio = "Todos")
 let activeDiasCarregamento = new Set(); // offsets D0..D+4 selecionados (vazio = sem filtro)
@@ -7726,6 +7802,7 @@ let leadtimes = []; // { origemCidade, origemUf, destinoCidade, destinoUf, leadt
 let editingLeadtimeIdx = null;
 let veiculosDedicados = [];
 let editingVeiculoIdx = null;
+let _veiculoNaAbertura = null; // cópia do veículo quando o modal de edição abriu (ver salvarVeiculo); null = novo
 let metasShareRegional = []; // { transportador, regional, meta } — aba Performance, Aderência ao BID
 let _editingVigencias = []; // rascunho editável dos períodos de vigência do modal Novo/Editar Veículo
 
@@ -8040,7 +8117,7 @@ iniciarMenu();
 
 // ── TABS ──
 function switchTab(i) {
-  if (isTransportador() && !ABAS_TRANSPORTADOR.includes(i)) i = 1;
+  if (isTransportador() && !podeVerAba(i)) i = 1; // abas dele; Veículos Dedicados só com frota (ver nivelAba)
   if (!podeVerAba(i)) i = primeiraAbaPermitida(); // aba fora do perfil (ver nivelAba) — inclusive os switchTab do código
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tabBtn' + i)); // pelo id: no menu a ordem é por seção
   document.querySelectorAll('.tab-content').forEach((c,j) => c.classList.toggle('active', j===i));
@@ -14331,9 +14408,105 @@ function migrarStatusVeiculoAntigo(lista) {
 }
 
 // ── CADASTRO DE VEÍCULOS DEDICADOS ──
+// Transportador: id do veículo → chave dele em veiculosDedicados (índice da lista, ou a chave nova de um veículo que
+// ele mesmo cadastrou), lida junto com a frota. É onde ele grava (ver persistirVeiculosDoTransportador).
+let _chaveVeiculoDedicadoNoBanco = new Map();
+async function lerVeiculosDoTransportador() {
+  const nome = nomeTransportadorLogado();
+  const raw = nome && window._fb.carregarVeiculosDedicadosTransportador
+    ? await window._fb.carregarVeiculosDedicadosTransportador(nome) : null;
+  const doTransportador = Object.entries(raw || {}).filter(([, vd]) => vd && vd.transportador === nome);
+  _chaveVeiculoDedicadoNoBanco = new Map(doTransportador.map(([chave, vd]) => [vd.id, chave]));
+  return doTransportador.map(([, vd]) => vd);
+}
+
+// Lista ao vivo, veículo por veículo (pedido do usuário 18/12/2026: com o transportador marcando status todo dia, a
+// programação precisa ver na hora, sem F5). Mesmo padrão do monitoramento (ouvirFilhosComCarga): abre com a lista
+// inteira (~92 KB em dez/2026; antes vinha do cache por ETag) e depois desce só o veículo alterado. O transportador
+// ouve só a query da própria frota. _veiculosNoBanco guarda o que o banco tem (chave → veículo); a lista da tela e a
+// base de comparação da gravação são refeitas a partir dele (aplicarVeiculosDoBanco).
+let _veiculosNoBanco = new Map();
+let _timerVeiculosDoBanco = null;
+let _migracaoVeiculosTentada = false;
+
+// Ordem da lista no banco: índices numéricos, depois as chaves novas (push, em ordem de criação).
+function compararChavesVeiculos(a, b) {
+  const na = /^\d+$/.test(a), nb = /^\d+$/.test(b);
+  if (na && nb) return Number(a) - Number(b);
+  if (na !== nb) return na ? -1 : 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// Uma gravação da equipe regrava a lista: os eventos de vários veículos chegam juntos e viram um redesenho só.
+function agendarVeiculosDoBanco() {
+  if (!_timerVeiculosDoBanco) _timerVeiculosDoBanco = setTimeout(aplicarVeiculosDoBanco, 50);
+}
+
+// Refaz a lista da tela e a base (_veiculosDedicadosBase) com o que está no banco. Não perde edição: cada ação grava
+// na hora (persistirVeiculosDedicados calcula a diferença antes de esperar a gravação) e o modal de edição só grava
+// por cima os campos que a pessoa mexeu (ver salvarVeiculo).
+function aplicarVeiculosDoBanco() {
+  clearTimeout(_timerVeiculosDoBanco);
+  _timerVeiculosDoBanco = null;
+  const nome = isTransportador() ? nomeTransportadorLogado() : null;
+  const entradas = [..._veiculosNoBanco.entries()]
+    .filter(([, vd]) => vd && (!nome || vd.transportador === nome))
+    .sort(([a], [b]) => compararChavesVeiculos(a, b));
+  const doBanco = entradas.map(([, vd]) => vd);
+  const lista = JSON.parse(JSON.stringify(doBanco));
+  const migrou = migrarStatusVeiculoAntigo(lista); // FO/R → DSR/RV
+  const tinhaFrota = isTransportador() && transportadorTemFrotaDedicada();
+  veiculosDedicados = lista;
+  if (isTransportador()) {
+    _chaveVeiculoDedicadoNoBanco = new Map(entradas.map(([chave, vd]) => [vd.id, chave]));
+    _veiculosDedicadosBase = JSON.parse(JSON.stringify(lista)); // a migração dele é só para exibir
+    if (tinhaFrota !== transportadorTemFrotaDedicada()) {
+      aplicarAbasDoPerfil(); // a aba aparece/some com a frota (ver nivelAba)
+      if (activeTab === 7 && !podeVerAba(7)) switchTab(1);
+    }
+  } else {
+    _veiculosDedicadosBase = JSON.parse(JSON.stringify(doBanco));
+    // Grava os códigos novos uma vez, como fazia a carga antiga
+    if (migrou && !_migracaoVeiculosTentada) { _migracaoVeiculosTentada = true; persistirVeiculosDedicados(); }
+  }
+  if (activeTab === 7) {
+    renderVeiculosTable();
+    if (subViewVeiculos === 'frota') renderStatusFrota();
+  }
+}
+
+async function ouvirVeiculosDedicados() {
+  if (window._fbUnsubVeiculosDedicados) { window._fbUnsubVeiculosDedicados(); window._fbUnsubVeiculosDedicados = null; }
+  _veiculosNoBanco = new Map();
+  const nome = isTransportador() ? nomeTransportadorLogado() : null;
+  if (isTransportador() && !nome) { aplicarVeiculosDoBanco(); return; }
+  const assinatura = window._fb.ouvirVeiculosDedicados(nome, {
+    onAdded: (chave, vd) => { _veiculosNoBanco.set(chave, vd); agendarVeiculosDoBanco(); },
+    onChanged: (chave, vd) => { _veiculosNoBanco.set(chave, vd); agendarVeiculosDoBanco(); },
+    onRemoved: (chave) => { _veiculosNoBanco.delete(chave); agendarVeiculosDoBanco(); },
+  });
+  window._fbUnsubVeiculosDedicados = assinatura.parar;
+  const inicial = await assinatura.inicial;
+  if (inicial === null) return; // ouvinte trocado antes de carregar
+  _veiculosNoBanco = new Map(Object.entries(inicial || {}).filter(([, vd]) => vd));
+  aplicarVeiculosDoBanco();
+  assinatura.liberar();
+}
+
 async function carregarVeiculosDedicadosFirebase() {
   if (!window._fb?.carregarVeiculosDedicados) return;
   try {
+    if (window._fb.ouvirVeiculosDedicados) { await ouvirVeiculosDedicados(); return; }
+    // Sem o ouvinte (módulo antigo): leitura única, como era até 18/12/2026.
+    // Transportador: só a própria frota, por query no banco (a regra de veiculosDedicados não deixa o
+    // transportador ler a lista inteira, com placa, motorista e CPF das outras transportadoras) e filtrada de
+    // novo aqui. Ele grava veículo por veículo (ver persistirVeiculosDoTransportador).
+    if (isTransportador()) {
+      veiculosDedicados = await lerVeiculosDoTransportador();
+      migrarStatusVeiculoAntigo(veiculosDedicados); // só na memória, para exibir
+      _veiculosDedicadosBase = JSON.parse(JSON.stringify(veiculosDedicados));
+      return;
+    }
     const raw = await window._fb.carregarVeiculosDedicados();
     veiculosDedicados = raw ? (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean) : [];
     _veiculosDedicadosBase = JSON.parse(JSON.stringify(veiculosDedicados));
@@ -14353,13 +14526,16 @@ async function persistirVeiculosDedicados() {
     console.warn('veículos dedicados: não gravado — acesso só de visualização');
     return;
   }
-  const base = new Map(_veiculosDedicadosBase.map(v => [v.id, JSON.stringify(v)]));
+  const base = new Map(_veiculosDedicadosBase.map(v => [v.id, v]));
   const atuais = new Set(veiculosDedicados.map(v => v.id));
-  const upserts = veiculosDedicados.filter(v => base.get(v.id) !== JSON.stringify(v));
+  const upserts = veiculosDedicados.filter(v => JSON.stringify(base.get(v.id)) !== JSON.stringify(v));
   const removidos = [...base.keys()].filter(id => !atuais.has(id));
   if (!upserts.length && !removidos.length) return;
+  const patches = {};
+  upserts.forEach(v => { if (base.has(v.id)) patches[v.id] = diferencaVeiculoDedicado(base.get(v.id), v); });
+  if (isTransportador()) { await persistirVeiculosDoTransportador(upserts, removidos, patches); return; }
   try {
-    const final = await window._fb.mesclarVeiculosDedicados({upserts, removidos});
+    const final = await window._fb.mesclarVeiculosDedicados({upserts, removidos, patches});
     veiculosDedicados = final;
     _veiculosDedicadosBase = JSON.parse(JSON.stringify(final));
     if (typeof renderVeiculosTable === 'function') renderVeiculosTable();
@@ -14367,6 +14543,63 @@ async function persistirVeiculosDedicados() {
     console.error('Erro ao salvar veículos dedicados:', e);
     alert('Não foi possível salvar o cadastro de veículos dedicados no servidor. Recarregue a página (F5) e tente de novo.\n\nDetalhe: ' + (e?.message || e));
   }
+}
+
+// O que mudou num veículo entre a versão lida do banco (base) e a da tela: campos de primeiro nível e, em
+// indisponibilidades, só os dias mexidos (dia → registro, ou null se apagado). Usado na gravação da equipe
+// (mesclarVeiculosDedicados) e na do transportador (persistirVeiculosDoTransportador).
+function diferencaVeiculoDedicado(base, atual) {
+  const igual = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const campos = [...new Set([...Object.keys(base), ...Object.keys(atual)])]
+    .filter(c => c !== 'indisponibilidades' && !igual(base[c], atual[c]));
+  const antes = base.indisponibilidades || {}, depois = atual.indisponibilidades || {};
+  const dias = {};
+  for (const dia of new Set([...Object.keys(antes), ...Object.keys(depois)])) {
+    if (!igual(antes[dia], depois[dia])) dias[dia] = depois[dia] || null;
+  }
+  return { campos, dias };
+}
+
+// Transportador (pedido do usuário 18/12/2026) grava veículo por veículo, porque a regra não o deixa regravar a
+// lista inteira: o novo entra numa chave nova e, no existente, vão só os campos e dias alterados. A regra confere em
+// cada gravação que o veículo é dele, que o id na chave é o mesmo (a equipe pode ter reordenado a lista desde a
+// leitura, ao remover um veículo; aí relê as chaves e tenta de novo uma vez) e que nenhum dia de Retorno Vazio (da
+// Nexta) é marcado, trocado ou apagado. Remover veículo ele não pode: inativa pela vigência.
+async function persistirVeiculosDoTransportador(upserts, removidos, patches) {
+  if (removidos.length) console.warn('veículos dedicados: transportador não remove veículo (inativa pela vigência)');
+  const gravar = async (vd) => {
+    const patch = patches[vd.id];
+    if (!patch) {
+      const chave = await window._fb.criarVeiculoDedicadoTransportador(vd);
+      _chaveVeiculoDedicadoNoBanco.set(vd.id, chave);
+      return;
+    }
+    const alteracoes = {};
+    patch.campos.forEach(campo => { alteracoes[campo] = vd[campo] ?? null; });
+    Object.entries(patch.dias).forEach(([dia, registro]) => { alteracoes['indisponibilidades/' + dia] = registro; });
+    if (!Object.keys(alteracoes).length) return;
+    const tentar = () => window._fb.atualizarVeiculoDedicadoTransportador(_chaveVeiculoDedicadoNoBanco.get(vd.id), vd.id, alteracoes);
+    try {
+      await tentar();
+    } catch (e) {
+      const chaveAntes = _chaveVeiculoDedicadoNoBanco.get(vd.id);
+      await lerVeiculosDoTransportador(); // só para atualizar as chaves
+      const chaveAgora = _chaveVeiculoDedicadoNoBanco.get(vd.id);
+      if (chaveAgora === undefined || chaveAgora === chaveAntes) throw e;
+      await tentar();
+    }
+  };
+  try {
+    for (const vd of upserts) await gravar(vd);
+    _veiculosDedicadosBase = JSON.parse(JSON.stringify(veiculosDedicados));
+  } catch (e) {
+    console.error('Erro ao salvar veículos dedicados (transportador):', e);
+    alert('Não foi possível salvar no servidor. A tela volta ao que está gravado; confira e tente de novo.\n\nDetalhe: ' + (e?.message || e));
+    // Volta ao que está no banco: com o ouvinte, é o que ele já tem (o SDK desfaz a gravação recusada).
+    if (window._fbUnsubVeiculosDedicados) aplicarVeiculosDoBanco(); else await carregarVeiculosDedicadosFirebase();
+  }
+  renderVeiculosTable();
+  if (subViewVeiculos === 'frota') renderStatusFrota();
 }
 
 function gerarIdVeiculoDedicado() {
@@ -14477,7 +14710,11 @@ async function garantirSemanasVizinhasCarregadas() {
 
   alvos.forEach(key => _semanasVizinhasEmVoo.add(key));
   try {
-    const payloads = await Promise.all(alvos.map(key => window._fb.carregar(key)));
+    // Transportador não lê a semana inteira (regra do banco): só as viagens dele, que é o que a ocupação usa
+    const nomeTransp = isTransportador() ? nomeTransportadorLogado() : '';
+    const payloads = await Promise.all(alvos.map(key => nomeTransp
+      ? window._fb.carregarViagensSemanaTransportador(key, nomeTransp).then(viagens => ({ viagens }))
+      : window._fb.carregar(key)));
     alvos.forEach((key, i) => {
       normalizarViagensArray(payloads[i]?.viagens).forEach(v => {
         _viagensVizinhasVeiculos.push({ ...v, _semanaOrigem: key, _semanaLabel: formatarKeyParaLabel(key) });
@@ -15318,7 +15555,17 @@ function abrirModalVeiculo(idx) {
   const isNovo = idx === null || idx === undefined;
   document.getElementById('veiculo-modal-title').textContent = isNovo ? 'Novo Veículo Dedicado' : 'Editar Veículo Dedicado';
   const vd = isNovo ? {} : veiculosDedicados[idx];
-  popularSelectTransportadores('veiculo-transportador', vd.transportador || '');
+  _veiculoNaAbertura = isNovo ? null : JSON.parse(JSON.stringify(vd));
+  // Transportador só cadastra/edita na própria frota: o campo vem com o nome dele, travado.
+  const selTransp = document.getElementById('veiculo-transportador');
+  if (isTransportador()) {
+    const nome = nomeTransportadorLogado();
+    selTransp.innerHTML = `<option value="${esc(nome)}">${esc(nome)}</option>`;
+    selTransp.value = nome;
+  } else {
+    popularSelectTransportadores('veiculo-transportador', vd.transportador || '');
+  }
+  selTransp.disabled = isTransportador();
   document.getElementById('veiculo-placaCavalo').value = vd.placaCavalo || '';
   document.getElementById('veiculo-placaCarreta1').value = vd.placaCarreta1 || '';
   document.getElementById('veiculo-placaCarreta2').value = vd.placaCarreta2 || '';
@@ -15329,11 +15576,11 @@ function abrirModalVeiculo(idx) {
     : (vd.vigencias || []).map(vg => ({ ...vg }));
   renderVigenciasModal();
   document.getElementById('modalVeiculo').classList.add('open');
-  setTimeout(() => document.getElementById('veiculo-transportador').focus(), 100);
+  setTimeout(() => document.getElementById(isTransportador() ? 'veiculo-placaCavalo' : 'veiculo-transportador').focus(), 100);
 }
 
 function fecharModalVeiculo() {
-  fecharModal('modalVeiculo', () => { editingVeiculoIdx = null; _editingVigencias = []; });
+  fecharModal('modalVeiculo', () => { editingVeiculoIdx = null; _veiculoNaAbertura = null; _editingVigencias = []; });
 }
 
 // ── VIGÊNCIA NA FROTA DEDICADA (entrada/saída/retorno do modal Novo/Editar Veículo) ──
@@ -15370,16 +15617,29 @@ function removerPeriodoVigencia(idx) {
   renderVigenciasModal();
 }
 
+function ordenarVigencias(lista) {
+  return (lista || []).filter(vg => vg?.entrada).map(vg => ({ ...vg })).sort((a, b) => a.entrada.localeCompare(b.entrada));
+}
+
 async function salvarVeiculo() {
-  const transportador = document.getElementById('veiculo-transportador').value;
+  const transportador = isTransportador() ? nomeTransportadorLogado() : document.getElementById('veiculo-transportador').value;
   const placaCavalo = document.getElementById('veiculo-placaCavalo').value.toUpperCase().trim();
   if (!transportador || !placaCavalo) {
     alert('Selecione o transportador e informe a placa do cavalo.');
     return;
   }
 
+  // A lista é ao vivo: o veículo é achado pelo id, não pela posição de quando o modal abriu.
+  const isNovo = !_veiculoNaAbertura;
+  const idxAtual = isNovo ? -1 : veiculosDedicados.findIndex(v => v.id === _veiculoNaAbertura.id);
+  if (!isNovo && idxAtual === -1) {
+    alert('Este veículo saiu do cadastro enquanto você editava. Confira a lista e, se for o caso, cadastre de novo.');
+    fecharModalVeiculo();
+    renderVeiculosTable();
+    return;
+  }
   const duplicado = veiculosDedicados.findIndex((vd, i) =>
-    i !== editingVeiculoIdx && vd.placaCavalo.toUpperCase() === placaCavalo);
+    i !== idxAtual && vd.placaCavalo.toUpperCase() === placaCavalo);
   if (duplicado !== -1) {
     alert(`A placa "${placaCavalo}" já está cadastrada para "${veiculosDedicados[duplicado].transportador}".`);
     return;
@@ -15388,10 +15648,7 @@ async function salvarVeiculo() {
   // Vigência: períodos sem sobreposição, ordenados por entrada; um período sem data de
   // saída (ainda ativo) não pode ser seguido de outro período (não há como já ter
   // "voltado" antes de ter "saído").
-  const vigenciasOrdenadas = _editingVigencias
-    .filter(vg => vg.entrada)
-    .map(vg => ({ ...vg }))
-    .sort((a, b) => a.entrada.localeCompare(b.entrada));
+  const vigenciasOrdenadas = ordenarVigencias(_editingVigencias);
   for (let i = 0; i < vigenciasOrdenadas.length; i++) {
     const atual = vigenciasOrdenadas[i];
     if (atual.saida && atual.saida < atual.entrada) {
@@ -15411,10 +15668,7 @@ async function salvarVeiculo() {
     }
   }
 
-  const isNovo = editingVeiculoIdx === null || editingVeiculoIdx === undefined;
-  const registro = {
-    ...(isNovo ? {} : veiculosDedicados[editingVeiculoIdx]),
-    id: isNovo ? gerarIdVeiculoDedicado() : veiculosDedicados[editingVeiculoIdx].id,
+  const daTela = {
     transportador,
     placaCavalo,
     placaCarreta1: document.getElementById('veiculo-placaCarreta1').value.toUpperCase().trim(),
@@ -15422,11 +15676,24 @@ async function salvarVeiculo() {
     nomeMotorista: document.getElementById('veiculo-nomeMotorista').value.trim(),
     cpfMotorista: document.getElementById('veiculo-cpfMotorista').value.trim(),
   };
-  if (vigenciasOrdenadas.length) registro.vigencias = vigenciasOrdenadas;
-  else delete registro.vigencias;
+  const atual = isNovo ? {} : veiculosDedicados[idxAtual];
+  const registro = { ...atual, id: isNovo ? gerarIdVeiculoDedicado() : atual.id };
+  // Só vai por cima o que a pessoa mexeu no modal; o resto fica como está agora no banco (outra pessoa pode ter
+  // mudado com o modal aberto — a lista é ao vivo, ver aplicarVeiculosDoBanco).
+  const comoAbriu = (campo) => {
+    const valor = String(_veiculoNaAbertura?.[campo] ?? '');
+    return campo.startsWith('placa') ? valor.toUpperCase().trim() : valor.trim();
+  };
+  Object.entries(daTela).forEach(([campo, valor]) => {
+    if (isNovo || valor !== comoAbriu(campo)) registro[campo] = valor;
+  });
+  if (isNovo || JSON.stringify(vigenciasOrdenadas) !== JSON.stringify(ordenarVigencias(_veiculoNaAbertura?.vigencias))) {
+    if (vigenciasOrdenadas.length) registro.vigencias = vigenciasOrdenadas;
+    else delete registro.vigencias;
+  }
 
   if (isNovo) veiculosDedicados.push(registro);
-  else veiculosDedicados[editingVeiculoIdx] = registro;
+  else veiculosDedicados[idxAtual] = registro;
   fecharModalVeiculo();
   renderVeiculosTable();
   await persistirVeiculosDedicados();
@@ -15434,6 +15701,10 @@ async function salvarVeiculo() {
 
 async function removerVeiculo(idx) {
   if (!exigirEdicaoAba(7)) return;
+  if (isTransportador()) {
+    alert('Para tirar o veículo da frota dedicada, edite-o (✏️) e informe a data de saída na Vigência. O histórico dele continua guardado.');
+    return;
+  }
   const vd = veiculosDedicados[idx];
   if (!confirm(`Remover o veículo "${vd.placaCavalo}" (${vd.transportador}) do cadastro?`)) return;
   veiculosDedicados.splice(idx, 1);
@@ -15444,10 +15715,19 @@ async function removerVeiculo(idx) {
 // ── INDISPONIBILIDADE DO VEÍCULO DEDICADO ──
 let _indispAlvo = null; // { veiculoId, dias: [iso, ...] }
 
+// Retorno Vazio é ordem da programação da Nexta: o transportador não marca, não troca nem apaga um dia com RV (a
+// regra do banco também recusa). Programado (viagem alocada) já não é status que se marca. 'R' é o código antigo
+// do RV (ver MIGRACAO_STATUS_VEICULO).
+const AVISO_RETORNO_VAZIO_TRANSPORTADOR = 'Retorno Vazio é marcado pela programação da Nexta e não pode ser alterado por aqui. Fale com a programação se precisar mudar este dia.';
+function diaComRetornoVazioDaNexta(veiculoId, iso) {
+  const status = veiculosDedicados.find(x => x.id === veiculoId)?.indisponibilidades?.[iso]?.status;
+  return status === 'RV' || status === 'R';
+}
+
 // Clique num dia individual do calendário — abre o modal só para aquele dia.
 function abrirModalIndisponibilidade(veiculoId, dia) {
   if (!exigirEdicaoAba(7)) return;
-  if (isTransportador()) return;
+  if (isTransportador() && diaComRetornoVazioDaNexta(veiculoId, dia)) { alert(AVISO_RETORNO_VAZIO_TRANSPORTADOR); return; }
   abrirModalIndisponibilidadeDias(veiculoId, [dia]);
 }
 
@@ -15455,9 +15735,10 @@ function abrirModalIndisponibilidade(veiculoId, dia) {
 // calendário daquele veículo, em vez de clicar dia a dia.
 function abrirModalIndisponibilidadeSemana(veiculoId) {
   if (!exigirEdicaoAba(7)) return;
-  if (isTransportador()) return;
   const vd = veiculosDedicados.find(x => x.id === veiculoId);
-  const dias = diasAtivosDoVeiculo(vd).map(d => d.toISOString().slice(0, 10));
+  // Transportador: os dias de Retorno Vazio (da Nexta) ficam como estão (ver diaComRetornoVazioDaNexta).
+  const dias = diasAtivosDoVeiculo(vd).map(d => d.toISOString().slice(0, 10))
+    .filter(iso => !isTransportador() || !diaComRetornoVazioDaNexta(veiculoId, iso));
   if (!dias.length) return;
   abrirModalIndisponibilidadeDias(veiculoId, dias);
 }
@@ -15473,6 +15754,9 @@ function abrirModalIndisponibilidadeDias(veiculoId, dias) {
     ? new Date(dias[0] + 'T00:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' })
     : `${dias.length} dias exibidos (${fmtCurta(dias[0])} a ${fmtCurta(dias[dias.length - 1])})`;
   const algumJaMarcado = dias.some(iso => vd.indisponibilidades?.[iso]);
+  // Retorno Vazio fica só para a equipe (ver diaComRetornoVazioDaNexta).
+  const opcaoRv = document.querySelector('#indisp-status option[value="RV"]');
+  if (opcaoRv) opcaoRv.hidden = opcaoRv.disabled = isTransportador();
   document.getElementById('indisp-sub').textContent = `${vd.placaCavalo} · ${vd.transportador} — ${dataFmt}`;
   document.getElementById('indisp-status').value = existente?.status || '';
   document.getElementById('indisp-motivo').value = existente?.motivo || '';
@@ -15494,6 +15778,10 @@ async function confirmarIndisponibilidade() {
   const status = document.getElementById('indisp-status').value;
   const motivo = document.getElementById('indisp-motivo').value.trim();
   if (!status && !motivo) { alert('Selecione um status ou informe uma observação.'); return; }
+  if (isTransportador() && (status === 'RV' || dias.some(iso => diaComRetornoVazioDaNexta(veiculoId, iso)))) {
+    alert(AVISO_RETORNO_VAZIO_TRANSPORTADOR);
+    return;
+  }
 
   // Aviso de conflito só faz sentido quando o status escolhido de fato bloqueia novas
   // alocações (ver indisponibilidadeBloqueiaNoDia) — uma observação sem status não trava
@@ -15522,6 +15810,7 @@ async function removerIndisponibilidade() {
   if (!_indispAlvo) return;
   const { veiculoId, dias } = _indispAlvo;
   const vd = veiculosDedicados.find(x => x.id === veiculoId);
+  if (isTransportador() && dias.some(iso => diaComRetornoVazioDaNexta(veiculoId, iso))) { alert(AVISO_RETORNO_VAZIO_TRANSPORTADOR); return; }
   if (vd?.indisponibilidades) dias.forEach(iso => delete vd.indisponibilidades[iso]);
   fecharModalIndisponibilidade();
   renderVeiculosTable();
@@ -15533,7 +15822,7 @@ function limparFiltrosVeiculos() {
   const el = document.getElementById('fVeiculosBusca');
   if (el) el.value = '';
   const st = document.getElementById('fVeiculosStatus');
-  if (st) st.value = '';
+  if (st) st.value = 'ativos'; // padrão da tela: só os veículos ativos hoje
   activeIndicadorVeiculo = null;
   renderVeiculosTable();
 }
@@ -23149,6 +23438,7 @@ await carregarUsuariosFirebase();
   await carregarFornecedoresFirebase();
   await carregarLeadtimesFirebase();
   await carregarVeiculosDedicadosFirebase();
+  if (isTransportador()) aplicarAbasDoPerfil(); // Veículos Dedicados só aparece com frota cadastrada (ver nivelAba)
   await carregarMetasShareRegionalFirebase();
   configurarListenerMonitoramentoHerrlog();
   configurarListenerMonitoramentoPamcard();
