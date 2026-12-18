@@ -13778,6 +13778,7 @@ async function abrirDetalheHistorico(filename) {
     // vez de repetir o ID linha a linha.
     let totalM3 = 0, totalViagens = 0, totalM3Devolvido = 0;
     const linhasHtml = [];
+    _histPedagiosPendentes = new Map(); // rotas sem trajeto real no cache — refinadas depois de montar a tabela
     _devContextosHistorico = []; // reseta a cada abertura do modal — guarda o contexto de cada linha pro botão "⚠️ Registrar"
     // Tabela cidade → UF, construída uma vez (não por viagem) a partir de
     // TUDO que já está cadastrado certo no sistema (terminais sempre têm
@@ -13881,21 +13882,31 @@ async function abrirDetalheHistorico(filename) {
         // Origem e destino em duas linhas, maiúsculas, cada uma copiável por duplo clique (2026-12-11).
         const origemHrrTxt = terminalObjHrr?.cidade ? _formatarCidadeHrr(terminalObjHrr.cidade).toUpperCase() : '';
         const destinoHrrTxt = destinosHrr.map(c => c.toUpperCase()).join(' X ') || origemHrrTxt;
-        // Detecção de pedágio — aproximação rápida por coordenadas (raio
-        // largo, 3km) em vez do traçado real do OSRM: aqui é só um lembrete
-        // simples de "compra no Sem Parar", não precisa da precisão total
-        // que o cálculo de custo usa, e não pode travar o modal esperando
-        // rota carregar pra cada viagem da lista.
+        // Detecção de pedágio (Amanda, 18/12/2026 — P1226847 RP→Descalvado e
+        // P1226848 RP→São Carlos sem o aviso): a estimativa por LINHA RETA
+        // (raio 3km) perde praças quando a estrada faz curva (Anhanguera passa
+        // ~8km a leste da reta RP→Descalvado). Agora: 1) se o trajeto REAL já
+        // está no cache (_pedagiosGlobalCache, mesma chave do roteirizador),
+        // usa ele; 2) senão mostra a estimativa na hora e _histRefinarPedagios
+        // busca o trajeto real em 2º plano e corrige o aviso na tela.
         let temPedagio = false;
+        let _slotPedagio = '';
         try {
           const _pontosRotaHrr = obterPontosRotaComCoords(v, vi);
           if (_pontosRotaHrr.length >= 2 && window.detectarPedagiosNaRota) {
-            temPedagio = window.detectarPedagiosNaRota(_pontosRotaHrr, v.eixos || 2, 3).length > 0;
+            const _eixosPed = v.eixos || 2;
+            const _chavePed = _eixosPed + '|' + _pontosRotaHrr.map(p => `${(+p.lat).toFixed(4)},${(+p.lon).toFixed(4)}`).join('|');
+            const _cachePed = _pedagiosGlobalCache.get(_chavePed);
+            if (_cachePed) {
+              temPedagio = _cachePed.length > 0;
+            } else {
+              temPedagio = window.detectarPedagiosNaRota(_pontosRotaHrr, _eixosPed, 3).length > 0;
+              _slotPedagio = _chavePed;
+              if (!_histPedagiosPendentes.has(_chavePed)) _histPedagiosPendentes.set(_chavePed, { pontos: _pontosRotaHrr, eixos: _eixosPed });
+            }
           }
         } catch (e) { /* não deixa a detecção de pedágio quebrar o modal — só não mostra o aviso */ }
-        const pedagioTagHtml = temPedagio
-          ? `<div style="font-size:10.5px;color:#B45309;font-weight:600;margin-top:4px;">🛣️ Tem pedágio — comprar no Sem Parar</div>`
-          : '';
+        const pedagioTagHtml = `<div class="hist-ped-slot"${_slotPedagio ? ` data-ped-chave="${_slotPedagio}"` : ''}>${temPedagio ? HIST_PEDAGIO_TAG_HTML : ''}</div>`;
         // Origem x destino entra LOGO ABAIXO do aviso de pedágio (dentro da
         // célula do cliente), não mais na célula do ID da viagem.
         const rotaCidadesHtml = (origemHrrTxt || destinoHrrTxt)
@@ -14021,9 +14032,51 @@ async function abrirDetalheHistorico(filename) {
           <tbody>${linhasHtml.join('')}</tbody>
         </table>
       </div>`;
+    _histRefinarPedagios(filename); // 2º plano: troca a estimativa pelo trajeto real (não espera)
   } catch(e) {
     body.innerHTML = `<div class="empty" style="color:#ef4444;">Erro ao ler arquivo: ${e.message}</div>`;
   }
+}
+// ── Pedágio do Histórico pelo trajeto REAL (Amanda, 18/12/2026) ─────────────
+// Mesmo cálculo do alerta de pedágios da roteirização/Frete: busca o trajeto
+// de caminhão trecho a trecho (osrmFetchSegmento, cache por trecho e limite
+// de 30/min já dentro dele) e detecta as praças em cima dele. Só as rotas que
+// ainda não tinham cache; 3 de cada vez. Se a calculadora de rotas falhar
+// (devolve só a linha reta), mantém a estimativa e não grava no cache.
+const HIST_PEDAGIO_TAG_HTML = `<div style="font-size:10.5px;color:#B45309;font-weight:600;margin-top:4px;">🛣️ Tem pedágio — comprar no Sem Parar</div>`;
+let _histPedagiosPendentes = new Map(); // chave da rota → { pontos, eixos }
+async function _histRefinarPedagios(filename) {
+  if (typeof osrmFetchSegmento !== 'function' || !window.detectarPedagiosNaRota) return;
+  const tarefas = [..._histPedagiosPendentes.entries()];
+  if (!tarefas.length) return;
+  let cursor = 0;
+  async function processarProxima() {
+    while (cursor < tarefas.length) {
+      const [chave, { pontos, eixos }] = tarefas[cursor++];
+      if (_histDetalheFilenameAtual !== filename) return; // abriu outra roteirização — para
+      try {
+        const pontosReais = [{ lat: +pontos[0].lat, lon: +pontos[0].lon }];
+        let trajetoReal = true;
+        for (let i = 0; i < pontos.length - 1; i++) {
+          const seg = await osrmFetchSegmento(
+            { lat: +pontos[i].lat, lon: +pontos[i].lon },
+            { lat: +pontos[i + 1].lat, lon: +pontos[i + 1].lon }
+          );
+          const coords = seg?.coords || [];
+          if (coords.length <= 2) { trajetoReal = false; break; } // calculadora fora: ficou só a reta
+          coords.forEach(([lat, lon]) => pontosReais.push({ lat, lon }));
+        }
+        if (!trajetoReal) continue;
+        const pedagios = window.detectarPedagiosNaRota(pontosReais, eixos);
+        _pedagiosGlobalCache.set(chave, pedagios);
+        if (_histDetalheFilenameAtual !== filename) return;
+        document.querySelectorAll('#hist-detalhe-body .hist-ped-slot[data-ped-chave]').forEach(el => {
+          if (el.getAttribute('data-ped-chave') === chave) el.innerHTML = pedagios.length ? HIST_PEDAGIO_TAG_HTML : '';
+        });
+      } catch (e) { /* falha numa rota não trava as outras — fica a estimativa */ }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, tarefas.length) }, processarProxima));
 }
 // ── PNG da OR de UMA viagem, direto do Histórico ───────────────────────────
 // Gera exatamente o mesmo card do Envio Transportadora (renderTemplateOperacao
