@@ -599,3 +599,5 @@ body.modo-telao .matriz-risco td{min-width:0}
 body.modo-telao .matriz-risco td button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.modo-telao .matriz-risco td button{padding-inline:4px}
 body.modo-telao .matriz-risco td.cheio button{font-size:clamp(11px,1.05vw,21px)}
+/* Sem barra de rolagem no telao nem por 1px de arredondamento (usuaria, 21/12/2026) */
+body.modo-telao .matriz-scroll{overflow-x:hidden}
