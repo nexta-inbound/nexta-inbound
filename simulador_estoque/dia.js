@@ -155,7 +155,14 @@
     const it = c.pior;
     if (it.situacao === 'ok') return 'OK';
     if (it.situacao === 'atencao') return 'Atenção';
-    if (it.situacao === 'cheio') return 'Tanque cheio';
+    // Data do dia que nao cabe embaixo; se for hoje, tudo em negrito com "hoje" (usuaria, 21/12/2026)
+    if (it.situacao === 'cheio') {
+      const dia = c.cheio?.dia;
+      if (!dia) return 'Tanque cheio';
+      return dia === iso(indiceHoje())
+        ? '<strong>Tanque cheio</strong><small class="cheio-quando"><strong>hoje</strong></small>'
+        : `Tanque cheio<small class="cheio-quando">${dataCurta(dia)}</small>`;
+    }
     return it.situacao === 'critico-hoje' ? 'NOK · hoje' : `NOK · ${dataCurta(it.primeiroCritico)}`;
   }
   // Popup ao passar o mouse na celula (pedido da usuaria, 2026-10-14: os cartoes por cidade sairam;

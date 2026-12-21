@@ -588,3 +588,7 @@ body.modo-telao #dia-view .section-title>div:first-child{background:linear-gradi
 /* Página em 80% por padrão (usuária 15/12/2026: "80% a padrão quando abrir o navegador"). Fora o Painel de alertas
    (telão), que já é dimensionado pra TV. Popups convertem a posição por rectPagina/telaPagina (app.js). */
 html:not(:has(body.modo-telao)){zoom:.8}
+/* Tanque cheio com a data embaixo; hoje em negrito forte (usuaria, 21/12/2026) */
+.matriz-risco td.cheio button{font-weight:500}
+.matriz-risco td.cheio button strong{font-weight:900}
+.matriz-risco .cheio-quando{display:block;font-size:.85em;line-height:1.15;margin-top:1px}
