@@ -1717,6 +1717,11 @@
   }
   /* Transportador não remove veículo dedicado: inativa pela vigência no ✏️ (ver removerVeiculo). */
   body.transportador-mode [onclick^="removerVeiculo"] { display: none !important; }
+  /* Status Frota do transportador só em Tabela (pedido do usuário 18/12/2026): Cards e Blocos
+     são só da equipe. Ver modoFrotaEfetivo. */
+  body.transportador-mode #frotaModoSeletor .frota-modo-btn:not([data-modo="tabela"]) { display: none !important; }
+  /* Até 8 cards na linha de Veículos Dedicados (Contratados e Desvio, 18/12/2026): texto longo quebra em vez de cortar. */
+  #kpi-veiculos .stat-sub, #kpi-veiculos .stat-label { overflow-wrap: anywhere; }
 
   /* ── CARDS DO TRANSPORTADOR (Ofertadas / Placas Pendentes) ──
      Substituem, para o transportador, a antiga lista/tabela desses dois status — ver
@@ -2682,6 +2687,16 @@
     },
     gravarValoresDiariaEstadia: async (porChave) => {
       await update(ref(db, 'estadiaValoresDiaria'), porChave);
+    },
+    // Frota dedicada contratada (18/12/2026): mesmo esquema do valor da diária, fora de `transportadores`.
+    // Ao vivo: a equipe ouve o nó inteiro (um registro curto por transportadora), o transportador só o dele
+    // (query exigida pela regra de frotaContratada). Devolve a função que para o ouvinte.
+    ouvirFrotaContratada: (nomeTransportador, aoMudar, aoFalhar) => onValue(nomeTransportador
+        ? query(ref(db, 'frotaContratada'), orderByChild('transportador'), equalTo(nomeTransportador))
+        : ref(db, 'frotaContratada'),
+      snap => aoMudar(snap.exists() ? snap.val() : {}), aoFalhar),
+    gravarFrotaContratada: async (porChave) => {
+      await update(ref(db, 'frotaContratada'), porChave);
     },
     // Renomear transportador (salvarTransportador): as solicitações dele passam para o nome novo,
     // senão o login renomeado deixa de vê-las (a regra compara o nome).
@@ -4054,6 +4069,7 @@
               <th>Telefone/WhatsApp</th>
               <th>CNPJs vinculados</th>
               <th title="Valor da diária de estadia (especificação funcional de estadias)">Estadia (R$/diária)</th>
+              <th title="Veículos de frota dedicada contratados" style="text-align:center">Frota dedicada</th>
               <th class="col-acao" style="width:88px;min-width:88px;text-align:center">Ações</th>
             </tr>
           </thead>
@@ -4205,11 +4221,23 @@
   </div>
 
   <div id="veiculosContent" style="display:none">
-    <div class="stats-row" style="grid-template-columns:repeat(6, 1fr)" id="kpi-veiculos">
+    <!-- Contratados e Desvio: pedido do usuário 18/12/2026 (ver atualizarKPIsFrotaContratada); o Desvio só
+         aparece quando há diferença, e as colunas acompanham os cards visíveis. -->
+    <div class="stats-row" style="grid-template-columns:repeat(7, minmax(0, 1fr))" id="kpi-veiculos">
+      <div class="stat-card c-accent" id="kpi-veic-contratados" title="Frota dedicada contratada, informada no Cadastro de Transportadores">
+        <div class="stat-label">📄 Veículos Contratados</div>
+        <div class="stat-val" id="sv-veic-contratados">—</div>
+        <div class="stat-sub" id="sub-veic-contratados">frota dedicada em contrato</div>
+      </div>
       <div class="stat-card c-muted clickable" id="kpi-veic-total" onclick="limparFiltroIndicadorVeiculo()" title="Clique para limpar o filtro e ver todos os veículos">
         <div class="stat-label">🚛 Total de Veículos</div>
         <div class="stat-val" id="sv-veic-total">0</div>
         <div class="stat-sub" id="sub-veic-total">ativos na semana exibida</div>
+      </div>
+      <div class="stat-card c-danger" id="kpi-veic-desvio" style="display:none">
+        <div class="stat-label">⚖️ Desvio</div>
+        <div class="stat-val" id="sv-veic-desvio">0</div>
+        <div class="stat-sub" id="sub-veic-desvio"></div>
       </div>
       <div class="stat-card c-success clickable" id="kpi-veic-livres" onclick="filtrarPorIndicadorVeiculo('livres')" title="Clique para filtrar os veículos livres hoje">
         <div class="stat-label">🟢 Livres Hoje</div>
@@ -5350,6 +5378,13 @@
       </div>
     </div>
 
+    <div class="modal-row">
+      <div class="modal-field">
+        <div class="modal-label" title="Quantos veículos de frota dedicada estão em contrato. Com número maior que zero o transportador passa a ver a aba Veículos Dedicados (só a dele), com o alvo e o desvio. Fica fora do cadastro geral: cada transportador vê só o dele.">Veículos dedicados contratados</div>
+        <input type="number" class="config-input" id="transp-frotaContratada" min="0" max="999" step="1" placeholder="Em branco = sem frota dedicada contratada">
+      </div>
+    </div>
+
     <div class="modal-label" style="margin-top:6px">CNPJs vinculados a este apelido *</div>
     <div id="transp-cnpjs-lista" style="overflow-y:auto;flex:1;margin:8px 0;display:flex;flex-direction:column;gap:8px"></div>
     <button class="btn btn-secondary btn-sm" onclick="adicionarLinhaCnpj()" style="align-self:flex-start">＋ Adicionar CNPJ</button>
@@ -6126,7 +6161,7 @@ function nomeTransportadorLogado() {
 // perfis/<uid>/abas, gravado pela tela de Usuários do login central (testes/portal_hub/functions/sistemas.py,
 // ABAS_INBOUND — mesmos ids, na ordem das abas): { <idAba>: 'completo' | 'leitura' }. Sem o campo = todas as
 // abas com acesso completo, como sempre foi. Admin vê sempre todas; transportador, só as abas dele — e Veículos Dedicados (só a própria frota)
-// quando tem frota dedicada cadastrada (18/12/2026, ver transportadorTemFrotaDedicada).
+// quando tem frota dedicada cadastrada ou contratada (18/12/2026, ver transportadorVeAbaVeiculos).
 // 'leitura' (só visualização): a aba ganha .somente-leitura (o CSS esconde botões de edição e trava os campos das
 // linhas) e cada ação que edita confere exigirEdicaoAba(n) antes de abrir/gravar. Gerir Viagens e Importar
 // Cadência ainda não têm esse modo — o central só oferece "Acesso completo" para elas.
@@ -6146,7 +6181,7 @@ function normalizarAbasPerfil(raw) {
 function nivelAba(i) {
   const u = _authUsuarioAtual;
   if (!u) return 'completo';
-  if (u.tipo === 'transportador') return ABAS_TRANSPORTADOR.includes(i) || (i === 7 && transportadorTemFrotaDedicada()) ? 'completo' : null;
+  if (u.tipo === 'transportador') return ABAS_TRANSPORTADOR.includes(i) || (i === 7 && transportadorVeAbaVeiculos()) ? 'completo' : null;
   if (u.admin || !u.abas) return 'completo';
   return u.abas[ABAS_PORTAL[i]] || null;
 }
@@ -6161,6 +6196,25 @@ function podeEditarAba(i) { return nivelAba(i) === 'completo'; }
 function transportadorTemFrotaDedicada() {
   const nome = nomeTransportadorLogado();
   return !!nome && veiculosDedicados.some(vd => vd?.transportador === nome);
+}
+// Frota dedicada contratada, informada pela Nexta no Cadastro de Transportadores (pedido do usuário 18/12/2026):
+// { [nomeTransportador]: nº de veículos }. Gravada em frotaContratada/<chave do nome>, fora de `transportadores`
+// (que todo transportador lê): a equipe ouve tudo, o transportador só o dele (ver ouvirFrotaContratada).
+let frotaContratada = {};
+function frotaContratadaDe(nome) {
+  const n = frotaContratada[String(nome || '').trim()];
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+// A aba também aparece com frota contratada e nenhum veículo: contrato novo, a Nexta cadastra o número, o
+// transportador vê 0 ativos contra o alvo e cadastra a frota ele mesmo.
+function transportadorVeAbaVeiculos() {
+  return transportadorTemFrotaDedicada() || (frotaContratadaDe(nomeTransportadorLogado()) || 0) > 0;
+}
+// A aba do transportador aparece/some quando muda a frota cadastrada ou a contratada (ver nivelAba).
+function reavaliarAbaVeiculosTransportador(viaAntes) {
+  if (!isTransportador() || viaAntes === transportadorVeAbaVeiculos()) return;
+  aplicarAbasDoPerfil();
+  if (activeTab === 7 && !podeVerAba(7)) switchTab(1);
 }
 function primeiraAbaPermitida() {
   const i = ABAS_PORTAL.findIndex((_, n) => podeVerAba(n));
@@ -7750,6 +7804,7 @@ window._fbUnsub = null;
 window._fbUnsubMonitoramento = null;
 window._fbUnsubPamcard = null;
 window._fbUnsubVeiculosDedicados = null;
+window._fbUnsubFrotaContratada = null;
 let activeFilter = new Set(); // status selecionados (vazio = "Todos")
 let activeAgendamento = new Set(); // status de agendamento selecionados (vazio = "Todos")
 let activeDiasCarregamento = new Set(); // offsets D0..D+4 selecionados (vazio = sem filtro)
@@ -14455,15 +14510,12 @@ function aplicarVeiculosDoBanco() {
   const doBanco = entradas.map(([, vd]) => vd);
   const lista = JSON.parse(JSON.stringify(doBanco));
   const migrou = migrarStatusVeiculoAntigo(lista); // FO/R → DSR/RV
-  const tinhaFrota = isTransportador() && transportadorTemFrotaDedicada();
+  const viaAba = isTransportador() && transportadorVeAbaVeiculos();
   veiculosDedicados = lista;
   if (isTransportador()) {
     _chaveVeiculoDedicadoNoBanco = new Map(entradas.map(([chave, vd]) => [vd.id, chave]));
     _veiculosDedicadosBase = JSON.parse(JSON.stringify(lista)); // a migração dele é só para exibir
-    if (tinhaFrota !== transportadorTemFrotaDedicada()) {
-      aplicarAbasDoPerfil(); // a aba aparece/some com a frota (ver nivelAba)
-      if (activeTab === 7 && !podeVerAba(7)) switchTab(1);
-    }
+    reavaliarAbaVeiculosTransportador(viaAba);
   } else {
     _veiculosDedicadosBase = JSON.parse(JSON.stringify(doBanco));
     // Grava os códigos novos uma vez, como fazia a carga antiga
@@ -14512,6 +14564,129 @@ async function carregarVeiculosDedicadosFirebase() {
     _veiculosDedicadosBase = JSON.parse(JSON.stringify(veiculosDedicados));
     if (migrarStatusVeiculoAntigo(veiculosDedicados)) await persistirVeiculosDedicados();
   } catch (e) { console.error('Erro ao carregar veículos dedicados:', e); }
+}
+
+// ── Frota dedicada contratada (pedido do usuário 18/12/2026, ver frotaContratadaDe) ──
+// Mesma chave do valor da diária: o nome do transportador vira chave válida no Firebase.
+function chaveFrotaContratada(nome) {
+  return chaveValorDiariaEstadia(nome);
+}
+
+// Troca o mapa pelo que veio do banco. A página filtra de novo pelo nome do transportador (a query do banco
+// já traz só o dele: segunda trava, como em aplicarVeiculosDoBanco).
+function aplicarFrotaContratada(dados, nome) {
+  const viaAntes = isTransportador() && transportadorVeAbaVeiculos();
+  const mapa = {};
+  Object.values(dados || {}).forEach(r => {
+    if (r && typeof r.transportador === 'string' && Number.isInteger(r.veiculos) && r.veiculos >= 0
+        && (!nome || r.transportador === nome)) mapa[r.transportador] = r.veiculos;
+  });
+  frotaContratada = mapa;
+  reavaliarAbaVeiculosTransportador(viaAntes);
+  if (activeTab === 4) renderTransportadoresTable();
+  if (activeTab === 7) renderVeiculosTable();
+}
+
+// Ao vivo (registro curto, muda pouco). Espera a 1ª resposta para a abertura decidir a aba do transportador;
+// sem a regra publicada, ou sem rede por 10 s, segue sem o número (a aba continua aparecendo pela frota).
+async function ouvirFrotaContratada() {
+  if (window._fbUnsubFrotaContratada) { window._fbUnsubFrotaContratada(); window._fbUnsubFrotaContratada = null; }
+  if (!window._fb?.ouvirFrotaContratada || !_authUsuarioAtual) return;
+  const nome = isTransportador() ? nomeTransportadorLogado() : null;
+  if (isTransportador() && !nome) { aplicarFrotaContratada({}, null); return; }
+  await new Promise(resolve => {
+    let pronto = false;
+    const fim = () => { if (!pronto) { pronto = true; resolve(); } };
+    setTimeout(fim, 10000);
+    try {
+      window._fbUnsubFrotaContratada = window._fb.ouvirFrotaContratada(nome,
+        dados => { aplicarFrotaContratada(dados, nome); fim(); },
+        e => { console.warn('Frota contratada indisponível (regra frotaContratada publicada?):', e); fim(); });
+    } catch (e) {
+      console.warn('Frota contratada indisponível:', e);
+      fim();
+    }
+  });
+}
+
+// Gravada pelo Cadastro de Transportadores (salvarTransportador). Renomear move para a chave nova.
+async function salvarFrotaContratada(nomeAntigo, nomeNovo, qtd) {
+  const antes = frotaContratadaDe(nomeAntigo || nomeNovo);
+  const renomeou = !!nomeAntigo && nomeAntigo !== nomeNovo;
+  if (antes === qtd && (!renomeou || qtd === null)) return;
+  const porChave = {};
+  if (renomeou) porChave[chaveFrotaContratada(nomeAntigo)] = null;
+  porChave[chaveFrotaContratada(nomeNovo)] = qtd === null ? null : {
+    transportador: nomeNovo, veiculos: qtd, atualizadoEm: new Date().toISOString(), atualizadoPor: _authUsuarioAtual?.nome || '',
+  };
+  try {
+    await window._fb.gravarFrotaContratada(porChave);
+    if (renomeou) delete frotaContratada[nomeAntigo];
+    if (qtd === null) delete frotaContratada[nomeNovo]; else frotaContratada[nomeNovo] = qtd;
+    renderTransportadoresTable();
+    if (activeTab === 7) renderVeiculosTable();
+  } catch (e) {
+    console.error('salvarFrotaContratada:', e);
+    alert('O cadastro foi salvo, mas a frota dedicada contratada não (regra frotaContratada publicada?).');
+  }
+}
+
+// Cards "Veículos Contratados" e "Desvio" da aba (pedido do usuário 18/12/2026). Ativos = a mesma conta do card
+// Total (em vigência na semana exibida). A comparação é por transportadora; com busca, só as transportadoras
+// cujo nome bate com o texto (busca por placa/motorista deixa o contratado em "—": não há o que comparar).
+function resumoFrotaContratada(busca) {
+  const ativosPor = new Map();
+  veiculosDedicados.forEach(vd => {
+    if (!vd?.transportador || !diasAtivosDoVeiculo(vd).length) return;
+    ativosPor.set(vd.transportador, (ativosPor.get(vd.transportador) || 0) + 1);
+  });
+  const proprio = isTransportador() ? nomeTransportadorLogado() : null;
+  const nomes = [...new Set([...Object.keys(frotaContratada), ...ativosPor.keys()])]
+    .filter(n => (!proprio || n === proprio) && (!busca || n.toLowerCase().includes(busca)));
+  const comContrato = nomes.filter(n => frotaContratadaDe(n) !== null);
+  const desvios = comContrato
+    .map(n => ({ nome: n, desvio: (ativosPor.get(n) || 0) - frotaContratadaDe(n) }))
+    .filter(x => x.desvio !== 0)
+    .sort((a, b) => Math.abs(b.desvio) - Math.abs(a.desvio) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  return {
+    contratados: comContrato.length ? comContrato.reduce((s, n) => s + frotaContratadaDe(n), 0) : null,
+    semContrato: nomes.filter(n => frotaContratadaDe(n) === null && ativosPor.get(n)).length,
+    desvios,
+    desvioTotal: desvios.reduce((s, x) => s + x.desvio, 0),
+  };
+}
+
+function fmtDesvioFrota(n) {
+  return (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
+}
+
+function atualizarKPIsFrotaContratada(busca) {
+  const r = resumoFrotaContratada(busca);
+  document.getElementById('sv-veic-contratados').textContent = r.contratados === null ? '—' : r.contratados;
+  document.getElementById('sub-veic-contratados').textContent = r.contratados !== null
+    ? (r.semContrato ? `${r.semContrato} transportadora(s) com frota sem número contratado` : 'frota dedicada em contrato')
+    : busca ? 'nenhuma transportadora com contrato na busca'
+    : isTransportador() ? 'ainda não informado pela Nexta' : 'não informado no Cadastro de Transportadores';
+
+  // Desvio: só quando alguma transportadora está acima ou abaixo do contratado
+  const card = document.getElementById('kpi-veic-desvio');
+  card.style.display = r.desvios.length ? '' : 'none';
+  if (r.desvios.length) {
+    card.classList.toggle('c-danger', r.desvioTotal < 0);
+    card.classList.toggle('c-warn', r.desvioTotal >= 0);
+    document.getElementById('sv-veic-desvio').textContent = fmtDesvioFrota(r.desvioTotal);
+    const lista = r.desvios.map(x => `${x.nome} ${fmtDesvioFrota(x.desvio)}`);
+    const sub = document.getElementById('sub-veic-desvio');
+    sub.textContent = isTransportador()
+      ? `${Math.abs(r.desvioTotal)} ${r.desvioTotal < 0 ? 'abaixo' : 'acima'} do contratado`
+      : lista.slice(0, 3).join(' · ') + (lista.length > 3 ? ` · e mais ${lista.length - 3}` : '');
+    card.title = isTransportador() ? 'Veículos ativos na semana exibida menos os contratados'
+      : 'Ativos na semana exibida menos contratados, por transportadora:\n' + lista.join('\n');
+  }
+  // Uma coluna por card visível (o Desvio entra e sai)
+  const linha = document.getElementById('kpi-veiculos');
+  const visiveis = [...linha.children].filter(c => c.style.display !== 'none').length;
+  linha.style.gridTemplateColumns = `repeat(${visiveis}, minmax(0, 1fr))`;
 }
 
 // Ultima versao lida/gravada do Firebase: a diferenca entre ela e `veiculosDedicados` e' o que
@@ -14978,9 +15153,11 @@ function atualizarKPIsVeiculos(lista) {
   document.getElementById('sv-veic-total').textContent    = lista.length;
   document.getElementById('sv-veic-livres').textContent   = hojeAplica ? livres.length : '—';
   document.getElementById('sv-veic-alocados').textContent = hojeAplica ? alocados.length : '—';
-  document.getElementById('sv-veic-indisp').textContent   = pctDisponibilidade + '%';
-  document.getElementById('sv-veic-taxa').textContent     = taxaAlocacao + '%';
-  document.getElementById('sv-veic-rv').textContent       = pctRetornoVazio + '%';
+  // Sem dia-veículo (contrato novo, ainda sem veículo): "—" em vez de 0%, que pareceria frota parada
+  const pct = n => totalDiasVeiculo ? n + '%' : '—';
+  document.getElementById('sv-veic-indisp').textContent   = pct(pctDisponibilidade);
+  document.getElementById('sv-veic-taxa').textContent     = pct(taxaAlocacao);
+  document.getElementById('sv-veic-rv').textContent       = pct(pctRetornoVazio);
   document.getElementById('sub-veic-livres').textContent  = hojeAplica ? 'sem viagem nem indisponibilidade hoje' : 'semana exibida não inclui hoje';
   document.getElementById('sub-veic-alocados').textContent = hojeAplica ? 'com viagem em carregamento/trânsito hoje' : 'semana exibida não inclui hoje';
   document.getElementById('kpi-veic-livres')?.classList.toggle('nao-aplicavel', !hojeAplica);
@@ -15041,7 +15218,8 @@ function renderVeiculosTable() {
     return statusFiltro === 'ativos' ? estado === 'ativo' : estado !== 'ativo';
   });
 
-  const isEmpty = veiculosDedicados.length === 0;
+  // Com frota contratada e nenhum veículo (contrato novo), a aba já abre com os cards: 0 ativos contra o alvo.
+  const isEmpty = veiculosDedicados.length === 0 && !Object.values(frotaContratada).some(n => n > 0);
   document.getElementById('veiculosEmpty').style.display = isEmpty ? 'block' : 'none';
   document.getElementById('veiculosContent').style.display = isEmpty ? 'none' : 'block';
   if (isEmpty) return;
@@ -15055,6 +15233,7 @@ function renderVeiculosTable() {
   // muda se ele realmente estava em vigência NAQUELE período.
   const listaAtivaNoPeriodo = veiculosDedicados.filter(vd => matchBusca(vd) && diasAtivosDoVeiculo(vd).length > 0);
   atualizarKPIsVeiculos(listaAtivaNoPeriodo);
+  atualizarKPIsFrotaContratada(busca);
 
   const filtered = activeIndicadorVeiculo
     ? listaAtivaNoPeriodo.filter(vd => testeIndicadorVeiculo(activeIndicadorVeiculo, vd))
@@ -15064,6 +15243,12 @@ function renderVeiculosTable() {
     filtered.length < veiculosDedicados.length
       ? `${filtered.length} de ${veiculosDedicados.length} cadastrados`
       : `${veiculosDedicados.length} cadastrado${veiculosDedicados.length !== 1 ? 's' : ''}`;
+
+  if (!veiculosDedicados.length) {
+    document.getElementById('veiculosBody').innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:18px">
+      Nenhum veículo cadastrado ainda — clique em "＋ Novo Veículo" para cadastrar a frota.</td></tr>`;
+    return;
+  }
 
   document.getElementById('veiculosBody').innerHTML = filtered.map(vd => {
     const realIdx = veiculosDedicados.indexOf(vd);
@@ -15338,9 +15523,22 @@ function renderCardStatusVeiculo(vd, info, hoje, isoHoje) {
 // sessões) — é escolha de visualização de quem está olhando, não dado da operação.
 let modoVisualizacaoFrota = 'cards';
 
+// Transportador vê o Status Frota só em Tabela (pedido do usuário 18/12/2026); Cards e Blocos
+// ficam para a equipe (o CSS esconde os dois botões em body.transportador-mode).
+function modoFrotaEfetivo() {
+  return isTransportador() ? 'tabela' : modoVisualizacaoFrota;
+}
+
+// Só os botões deste seletor: o '.frota-modo-btn' solto também apagava o destaque de
+// Lista/Status Frota e dos seletores de outras abas, que usam a mesma classe.
+function marcarModoFrotaAtivo() {
+  const modo = modoFrotaEfetivo();
+  document.querySelectorAll('#frotaModoSeletor .frota-modo-btn').forEach(b => b.classList.toggle('ativo', b.dataset.modo === modo));
+}
+
 function mudarModoVisualizacaoFrota(modo) {
-  modoVisualizacaoFrota = modo;
-  document.querySelectorAll('.frota-modo-btn').forEach(b => b.classList.toggle('ativo', b.dataset.modo === modo));
+  if (!isTransportador()) modoVisualizacaoFrota = modo;
+  marcarModoFrotaAtivo();
   renderStatusFrota();
 }
 
@@ -15384,6 +15582,7 @@ function irParaHojeFrota() {
 
 function renderStatusFrota() {
   if (adiarRender()) return; // carga em andamento: desenha uma vez no fim (ver suspenderRenders)
+  marcarModoFrotaAtivo(); // transportador: Tabela acesa mesmo antes de clicar em algum modo
   // Mesmo disparo assíncrono de renderVeiculosTable — garante que viagens do dia exibido
   // alocadas numa semana vizinha à selecionada também entrem no cálculo (ver
   // garantirSemanasVizinhasCarregadas).
@@ -15438,13 +15637,14 @@ function renderStatusFrota() {
 
   // Em modo cards/blocos .frota-board fica flex-row (ver CSS); em tabela vira um
   // table-wrap normal (bloco, largura cheia) — a classe decide, não um display fixo aqui.
-  board.classList.toggle('frota-board', modoVisualizacaoFrota !== 'tabela');
-  board.classList.toggle('frota-tabela-wrap', modoVisualizacaoFrota === 'tabela');
-  board.classList.toggle('table-wrap', modoVisualizacaoFrota === 'tabela');
+  const modo = modoFrotaEfetivo();
+  board.classList.toggle('frota-board', modo !== 'tabela');
+  board.classList.toggle('frota-tabela-wrap', modo === 'tabela');
+  board.classList.toggle('table-wrap', modo === 'tabela');
 
-  if (modoVisualizacaoFrota === 'tabela') {
+  if (modo === 'tabela') {
     board.innerHTML = renderStatusFrotaTabelaHtml(colunas, porTransportador, hoje, isoHoje);
-  } else if (modoVisualizacaoFrota === 'blocos') {
+  } else if (modo === 'blocos') {
     board.innerHTML = renderStatusFrotaColunasHtml(colunas, porTransportador, hoje, isoHoje, true);
   } else {
     board.innerHTML = renderStatusFrotaColunasHtml(colunas, porTransportador, hoje, isoHoje, false);
@@ -15857,6 +16057,7 @@ function renderTransportadoresTable() {
         <td class="cell-truncate" style="color:var(--text-dim);font-family:monospace">${esc(t.telefone || '—')}</td>
         <td style="font-size:11px;line-height:1.7">${cnpjsHtml}</td>
         <td style="white-space:nowrap;color:var(--text-dim)">${fmtReaisEstadia(valorDiariaEstadiaDe(t.nomeFantasia))}</td>
+        <td style="text-align:center;color:var(--text-dim)">${frotaContratadaDe(t.nomeFantasia) ?? '—'}</td>
         <td class="col-acao" style="text-align:center">
           <div style="display:flex;gap:4px;justify-content:center">
             <button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px" onclick="abrirModalTransportador(${realIdx})">✏️</button>
@@ -15907,6 +16108,7 @@ function abrirModalTransportador(idx) {
     document.getElementById('transp-email').value = '';
     document.getElementById('transp-telefone').value = '';
     document.getElementById('transp-valorDiariaEstadia').value = '';
+    document.getElementById('transp-frotaContratada').value = '';
     _transpCnpjsEdicao = [{ codSap: '', razaoSocial: '', cnpj: '' }];
   } else {
     const t = transportadores[idx];
@@ -15915,6 +16117,7 @@ function abrirModalTransportador(idx) {
     document.getElementById('transp-telefone').value = t.telefone || '';
     const valorDiaria = valorDiariaEstadiaDe(t.nomeFantasia);
     document.getElementById('transp-valorDiariaEstadia').value = valorDiaria === null ? '' : valorDiaria;
+    document.getElementById('transp-frotaContratada').value = frotaContratadaDe(t.nomeFantasia) ?? '';
     _transpCnpjsEdicao = t.cnpjs.map(c => ({ ...c }));
     if (!_transpCnpjsEdicao.length) _transpCnpjsEdicao.push({ codSap: '', razaoSocial: '', cnpj: '' });
   }
@@ -15972,6 +16175,14 @@ async function salvarTransportador() {
   const valorDiariaEstadia = valorDiariaTxt === '' ? null : Number(valorDiariaTxt);
   if (valorDiariaEstadia !== null && (!isFinite(valorDiariaEstadia) || valorDiariaEstadia < 0)) {
     alert('Valor da diária de estadia inválido.');
+    return;
+  }
+  const campoFrota = document.getElementById('transp-frotaContratada');
+  const frotaTxt = campoFrota.value.trim();
+  const frotaContratadaNova = frotaTxt === '' ? null : Number(frotaTxt);
+  if (campoFrota.validity?.badInput || (frotaContratadaNova !== null
+      && (!Number.isInteger(frotaContratadaNova) || frotaContratadaNova < 0 || frotaContratadaNova > 999))) {
+    alert('Veículos dedicados contratados: informe um número inteiro de 0 a 999 (ou deixe em branco).');
     return;
   }
 
@@ -16036,6 +16247,7 @@ async function salvarTransportador() {
   renderTransportadoresTable();
   await persistirTransportadores();
   await salvarValorDiariaEstadia(nomeAntigo, nomeFantasia, valorDiariaEstadia);
+  await salvarFrotaContratada(nomeAntigo, nomeFantasia, frotaContratadaNova);
 }
 
 // Valor da diária de estadia fica em estadiaValoresDiaria/<chave do nome> (fora de `transportadores`, que
@@ -16068,6 +16280,7 @@ async function removerTransportador(idx) {
   renderTransportadoresTable();
   await persistirTransportadores();
   if (valorDiariaEstadiaDe(t.nomeFantasia) !== null) await salvarValorDiariaEstadia(null, t.nomeFantasia, null);
+  if (frotaContratadaDe(t.nomeFantasia) !== null) await salvarFrotaContratada(null, t.nomeFantasia, null);
 }
 
 function limparFiltrosTransp() {
@@ -23438,7 +23651,8 @@ await carregarUsuariosFirebase();
   await carregarFornecedoresFirebase();
   await carregarLeadtimesFirebase();
   await carregarVeiculosDedicadosFirebase();
-  if (isTransportador()) aplicarAbasDoPerfil(); // Veículos Dedicados só aparece com frota cadastrada (ver nivelAba)
+  await ouvirFrotaContratada();
+  if (isTransportador()) aplicarAbasDoPerfil(); // Veículos Dedicados só aparece com frota cadastrada ou contratada (ver nivelAba)
   await carregarMetasShareRegionalFirebase();
   configurarListenerMonitoramentoHerrlog();
   configurarListenerMonitoramentoPamcard();
