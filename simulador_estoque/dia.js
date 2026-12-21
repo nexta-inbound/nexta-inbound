@@ -160,8 +160,8 @@
       const dia = c.cheio?.dia;
       if (!dia) return 'Tanque cheio';
       return dia === iso(indiceHoje())
-        ? '<strong>Tanque cheio</strong><small class="cheio-quando"><strong>hoje</strong></small>'
-        : `Tanque cheio<small class="cheio-quando">${dataCurta(dia)}</small>`;
+        ? '<strong>Tanque cheio · hoje</strong>'
+        : `Tanque cheio · ${dataCurta(dia)}`;
     }
     return it.situacao === 'critico-hoje' ? 'NOK · hoje' : `NOK · ${dataCurta(it.primeiroCritico)}`;
   }
