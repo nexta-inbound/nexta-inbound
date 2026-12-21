@@ -591,3 +591,11 @@ html:not(:has(body.modo-telao)){zoom:.8}
 /* Tanque cheio com a data ao lado (igual ao NOK); hoje em negrito forte (usuaria, 21/12/2026) */
 .matriz-risco td.cheio button{font-weight:500}
 .matriz-risco td.cheio button strong{font-weight:900}
+/* Telao cabe na tela sem barra de rolagem (usuaria, 21/12/2026): colunas fixas e divididas por igual;
+   "Tanque cheio · data" um pouco menor que os demais para caber numa linha so' */
+body.modo-telao .matriz-risco{table-layout:fixed;min-width:0}
+body.modo-telao .matriz-risco thead th:first-child{width:14%}
+body.modo-telao .matriz-risco td{min-width:0}
+body.modo-telao .matriz-risco td button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.modo-telao .matriz-risco td button{padding-inline:4px}
+body.modo-telao .matriz-risco td.cheio button{font-size:clamp(11px,1.05vw,21px)}
