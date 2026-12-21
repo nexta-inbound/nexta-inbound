@@ -114,6 +114,8 @@ export function getFirestore(app) {
         return await criarPastaBanco({
           sdk: {ref, get, onValue, update}, database, marcarTeste: GRAVACAO_SEMANA_TESTES,
           usuario: () => auth.currentUser?.email || perfil.nome || perfil.idLegado || auth.currentUser?.uid,
+          // Envio automático para a Herrlog (21/12/2026): cada roteirização salva atualiza a fila do robô.
+          aoGravar: (nome, chave, texto) => window.__herrlogEnfileirar?.(nome, chave, texto),
         });
       } catch (erro) {
         console.warn('[Histórico no banco] indisponível, usando a pasta:', erro);
@@ -121,6 +123,44 @@ export function getFirestore(app) {
       }
     })();
   }
+  // Aba 📡 Monitoramento (21/12/2026): andamento das viagens na Herrlog, gravado pelo robô
+  // "Monitoramento Herrlog" (nexta_extractors/.../monitoramento_outbound_herrlog.py) em
+  // monitoramentoHerrlog/<nº da viagem>. Só leitura; as regras deixam só administrador/interno ler.
+  window.__lerMonitoramentoHerrlog = async (codigos) => {
+    await authorize();
+    const validos = [...new Set((codigos || []).filter(c => typeof c === 'string' && /^P[0-9A-Za-z_-]{1,40}$/.test(c)))];
+    const [meta, ...lidos] = await Promise.all([
+      get(ref(database, 'monitoramentoHerrlogMeta')),
+      ...validos.map(c => get(ref(database, 'monitoramentoHerrlog/' + c))),
+    ]);
+    const viagens = {};
+    lidos.forEach((s, i) => { const v = s.val(); if (v) viagens[validos[i]] = { ...v, eventos: Object.values(v.eventos || {}) }; });
+    return { viagens, atualizadoEm: meta.val()?.atualizadoEm || null };
+  };
+  // Fila do envio automático para a Herrlog (21/12/2026): herrlogFila/<nº> = {arquivo, chave, viagem, eventos,
+  // carregamento, atualizadoEm, atualizadoPor}. Substitui as entradas DESTE arquivo pelas novas (viagem que saiu
+  // da roteirização sai da fila). Quem sobe é o robô "Monitoramento Herrlog"; o resultado fica em herrlogEnvios.
+  window.__herrlogFilaAtualizar = async (arquivo, entradas) => {
+    const perfil = await authorize();
+    if (!['administrador', 'interno'].includes(perfil?.perfil)) return;
+    if (!(homologacao || testeLocal || GRAVACAO_SEMANA_TESTES || PRODUCAO_LIBERADA)) return;
+    const antes = (await get(consultaRealtime(ref(database, 'herrlogFila'), orderByChild('arquivo'), equalTo(arquivo)))).val() || {};
+    const upd = {};
+    Object.keys(antes).forEach(cod => { if (!entradas[cod]) upd['herrlogFila/' + cod] = null; });
+    const em = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const por = auth.currentUser?.email || perfil.nome || perfil.idLegado || auth.currentUser?.uid || '';
+    Object.entries(entradas).forEach(([cod, e]) => { upd['herrlogFila/' + cod] = { ...e, arquivo, atualizadoEm: em, atualizadoPor: por }; });
+    if (Object.keys(upd).length) await update(ref(database), upd);
+  };
+  // Resultado dos envios automáticos (gravado só pelo robô) — etiquetas e aba Monitoramento
+  window.__lerHerrlogEnvios = async (codigos) => {
+    await authorize();
+    const validos = [...new Set((codigos || []).filter(c => typeof c === 'string' && /^P[0-9A-Za-z_-]{1,40}$/.test(c)))];
+    const lidos = await Promise.all(validos.map(c => get(ref(database, 'herrlogEnvios/' + c))));
+    const out = {};
+    lidos.forEach((s, i) => { if (s.val()) out[validos[i]] = s.val(); });
+    return out;
+  };
   if (MOSTRAR_FAIXA_TESTES && GRAVACAO_SEMANA_TESTES && !homologacao) mostrarFaixaTestes();
   contexts.set(context, createCompatibilityApi({reader, writer,
     makeId: collection => push(ref(database, COLLECTION_PATHS[collection])).key}));

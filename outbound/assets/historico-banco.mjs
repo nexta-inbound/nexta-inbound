@@ -81,7 +81,9 @@ const naoEncontrado = nome => new DOMException(`"${nome}" não está no históri
 const agoraIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 // sdk = {ref, get, onValue, update} do Firebase (injetado: o teste usa um banco simulado)
-export function criarPastaBanco({ sdk, database, usuario, marcarTeste = false }) {
+// aoGravar(nome, chave, texto): chamado depois de cada gravação que mudou algo (21/12/2026: fila do envio
+// automático para a Herrlog). Não espera e não deixa erro dele atrapalhar o salvamento.
+export function criarPastaBanco({ sdk, database, usuario, marcarTeste = false, aoGravar = null }) {
   const r = caminho => sdk.ref(database, `${NO}/${caminho}`);
   const raiz = () => sdk.ref(database, NO);
   let indice = {};            // chave -> registro do índice (ao vivo)
@@ -141,6 +143,10 @@ export function criarPastaBanco({ sdk, database, usuario, marcarTeste = false })
     cache.set(k, { sha, b64 });
     indice[k] = registro;
     await idbGravar(idb, [[k, { sha, b64 }]]);
+    if (aoGravar) {
+      try { Promise.resolve(aoGravar(nome, k, texto)).catch(e => console.warn('[Histórico no banco] aoGravar:', e)); }
+      catch (e) { console.warn('[Histórico no banco] aoGravar:', e); }
+    }
   }
 
   async function lixeira(nome) {

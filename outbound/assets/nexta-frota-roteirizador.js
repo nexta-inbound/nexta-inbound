@@ -957,7 +957,7 @@ function baixarModeloExcel() {
 // ─── Utilitários ──────────────────────────────────────────────────────────────
 function nomeTerminais() { return terminaisCad.map(t => t.nome); }
 function showTab(name) {
-  const tabNames = ['terminais','clientes','pedidos','veiculos','resultado','mapa','operacao','dashboard_rot','frete','historico','aprendizado'];
+  const tabNames = ['terminais','clientes','pedidos','veiculos','resultado','mapa','operacao','dashboard_rot','frete','historico','monitoramento','aprendizado'];
   const routeRoot = document.getElementById('roteirizador-shell') || document;
   routeRoot.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active', tabNames[i] === name));
   routeRoot.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
@@ -997,6 +997,7 @@ function showTab(name) {
     _carregarJornadaHistoricoDoDia(_dsResultado).catch(() => {}).then(renderPainelJornadaVeiculos);
   }
   if (name === 'aprendizado') renderAprendizado();
+  if (name === 'monitoramento') renderMonitoramentoHerrlog();
   if (name === 'frete') {
     freteRenderContratos();
     freteRenderSpot();
@@ -9758,6 +9759,41 @@ let _herrlogViagensModal = [];
 if (HERRLOG_OUT_SO_LOCAL) {
   const _btnHrr = document.getElementById('btn-herrlog-massa');
   if (_btnHrr) _btnHrr.style.display = '';
+  // ⋯ Detalhar mais largo só no localhost, onde tem as colunas Planejado/Real (no site fica 640px — Amanda, 18/12)
+  const _cardDet = document.getElementById('modal-hist-detalhe-card');
+  if (_cardDet) _cardDet.style.maxWidth = '1100px';
+}
+// ── Envio AUTOMÁTICO para a Herrlog (Amanda, 21/12/2026) ─────────────────────────────────────────────
+// Toda roteirização salva no Histórico (banco) passa por aqui: monta as linhas da Herrlog com a MESMA conta do
+// Exportar Herrlog (_montarLinhasHerrlog) e deixa na fila herrlogFila/<nº>. Quem sobe é o robô "Monitoramento
+// Herrlog" do PC da logística (por enquanto com o código TESTE-<nº>). Roteirização substituída por uma revisão
+// tira as viagens dela da fila (a revisão põe as dela). Viagem sem nº P… (VIA…) não entra.
+window.__herrlogEnfileirar = async (nome, chave, texto) => {
+  if (typeof window.__herrlogFilaAtualizar !== 'function' || !/\.json$/i.test(nome || '')) return;
+  let data;
+  try { data = JSON.parse(texto); } catch (e) { return; }
+  if (!data || typeof data !== 'object' || !data.resultado || !Array.isArray(data.veiculos)) return; // não é roteirização
+  const entradas = {};
+  if (!data.substituidoPor) {
+    const { rowsViagens, rowsEventos } = _montarLinhasHerrlog(data.resultado || {}, data.veiculos || [], data.terminais || []);
+    rowsViagens.forEach(rv => {
+      const cod = String(rv['Código da Viagem*'] || '').trim();
+      if (!/^P[0-9A-Za-z_-]{1,40}$/.test(cod)) return;
+      entradas[cod] = {
+        chave,
+        carregamento: rv['Início Previsto*'] || '',
+        viagem: rv,
+        eventos: rowsEventos.filter(e => String(e['Código da Viagem*']).trim() === cod),
+      };
+    });
+  }
+  await window.__herrlogFilaAtualizar(nome, entradas);
+};
+// Aba 📡 Monitoramento no site oficial (Amanda, 21/12/2026): os dados vêm do Firebase do Outbound
+// (monitoramentoHerrlog, gravado pelo robô "Monitoramento Herrlog" da logística), não mais do ajudante local.
+{
+  const _abaMon = document.getElementById('tab-btn-monitoramento');
+  if (_abaMon) _abaMon.style.display = '';
 }
 let _herrlogGruposModal = [];         // [{ arquivo, rotulo }] — roteirizações na janela de envio
 let _herrlogDesmarcadas = new Set();  // nº das viagens que o analista desmarcou (mantém depois de enviar)
@@ -9815,6 +9851,101 @@ function _herrlogChipHtml(codigo, { semRegistro = true } = {}) {
   return `<span ${base}color:${s.cor};background:${s.bg};border:1px solid ${s.borda};" title="${_hrrEsc(titulo)}">🚚 ${s.icone} ${s.txt}${e.teste ? ' · TESTE' : ''}${quando ? ` · ${quando}` : ''}</span>`;
 }
 
+// Status da viagem no ⋯ Detalhar (Amanda, 15/12/2026): "se não subiu, deixe vermelho, se subiu, em verde".
+// Só dois estados na cor: VERDE = está na Herrlog (enviado/já existia); VERMELHO = qualquer outro caso.
+const _HRR_SUBIU = s => s === 'enviado' || s === 'ja_existia';
+// Verde = a viagem ESTÁ na Herrlog, pelo botão (automático) ou pela planilha (manual, achada no datalake);
+// vermelho = não está (Amanda, 15/12: P1226523 subiu pela planilha e aparecia como "não subiu").
+function _herrlogNaHerrlog(codigo) {
+  const e = _herrlogEnvios?.[codigo];
+  const m = _herrlogMonit?.[codigo];
+  if (_HRR_SUBIU(e?.situacao)) return { esta: true, como: 'automático', dt: e.codigoHerrlog || codigo };
+  if (m) return { esta: true, como: String(m.dt || '').startsWith('TESTE-') ? 'automático' : 'manual (planilha)', dt: m.dt };
+  return { esta: false };
+}
+function _herrlogStatusDetalheHtml(codigo) {
+  if (!HERRLOG_OUT_SO_LOCAL || !codigo || (!_herrlogEnvios && !Object.keys(_herrlogMonit || {}).length)) return '';
+  const e = _herrlogEnvios?.[codigo];
+  const na = _herrlogNaHerrlog(codigo);
+  const subiu = na.esta;
+  const quando = e?.enviadoEm || e?.atualizadoEm;
+  const quandoTxt = quando ? new Date(quando).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const detalhe = subiu
+    ? `${na.como} · ${na.dt}${na.como === 'automático' && quandoTxt ? ' · ' + quandoTxt : ''}`
+    : (!e || e.situacao === 'liberado' || e.situacao === 'simulado' ? 'nem automático nem pela planilha'
+       : (HERRLOG_SITUACOES[e.situacao]?.txt || e.situacao) + (quandoTxt ? ' · ' + quandoTxt : ''));
+  const titulo = [e?.codigoHerrlog || codigo, e?.motivo, e?.atualizadoPor && `por ${e.atualizadoPor}`].filter(Boolean).join(' · ');
+  const est = subiu
+    ? 'color:#fff;background:#16A34A;border:1px solid #15803D;'
+    : 'color:#fff;background:#DC2626;border:1px solid #B91C1C;';
+  return `<div class="hrr-chip" title="${_hrrEsc(titulo)}" style="margin:4px 0;padding:4px 8px;border-radius:6px;font-family:var(--font);letter-spacing:0;white-space:normal;max-width:190px;${est}">
+    <div style="font-size:11.5px;font-weight:800;">🚚 ${subiu ? '✅ Está na Herrlog' : '❌ Não está na Herrlog'}</div>
+    <div style="font-size:10px;font-weight:600;opacity:.92;">${_hrrEsc(detalhe)}</div>
+  </div>`;
+}
+// ── Planejado × real (Amanda, 15/12/2026) — vem do datalake da Herrlog pelo ajudante (só localhost) ──
+// { nºViagem: { dt, statusViagem, eventos: [{tipo:1 carreg./2 descarga, seq, cliente, planejado, previsao, chegada, saida}] } }
+let _herrlogMonit = {};
+async function _herrlogLerMonitoramento(petIds) {
+  _herrlogMonit = {};
+  if (!HERRLOG_OUT_SO_LOCAL || !petIds?.length) return;
+  try {
+    const ids = [...new Set(petIds.filter(Boolean))];
+    const r = await fetch(`${HERRLOG_OUT_LOCAL}/monitoramento?viagens=${encodeURIComponent(ids.join(','))}`);
+    const j = await r.json();
+    if (r.ok && j.monitoramento) _herrlogMonit = j.monitoramento;
+  } catch (e) { /* ajudante desligado: colunas ficam com "—" */ }
+}
+const HRR_TOLERANCIA_MIN = 15; // até 15 min depois do planejado = no horário (verde)
+function _hrrDataHora(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return isNaN(d) ? '' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+function _hrrDifTxt(min) {
+  const a = Math.abs(Math.round(min)), h = Math.floor(a / 60), m = a % 60;
+  return `${min < 0 ? '−' : '+'}${h ? `${h}h${String(m).padStart(2, '0')}` : `${m} min`}`;
+}
+// Evento da Herrlog para a entrega i (descargas em ordem de sequência) ou o carregamento (i = 'carreg').
+function _hrrEvento(petId, i) {
+  const m = _herrlogMonit?.[petId];
+  if (!m) return null;
+  if (i === 'carreg') return (m.eventos || []).find(e => e.tipo === 1) || null;
+  return (m.eventos || []).filter(e => e.tipo === 2)[i] || null;
+}
+function _hrrPlanejadoHtml(ev) {
+  if (!ev?.planejado) return `<span style="color:var(--text-3);" title="Viagem não encontrada na Herrlog">—</span>`;
+  return `<b>${_hrrDataHora(ev.planejado)}</b>`;
+}
+function _hrrRealHtml(ev) {
+  if (!ev) return `<span style="color:var(--text-3);" title="Viagem não encontrada na Herrlog">—</span>`;
+  const plan = ev.planejado ? new Date(ev.planejado) : null;
+  if (ev.chegada) {
+    const dif = plan ? (new Date(ev.chegada) - plan) / 60000 : null;
+    const atrasou = dif != null && dif > HRR_TOLERANCIA_MIN;
+    const cor = dif == null ? 'var(--text-1)' : (atrasou ? '#DC2626' : '#16A34A');
+    return `<b style="color:${cor};">${_hrrDataHora(ev.chegada)}</b>${dif != null ? ` <span style="font-size:10.5px;font-weight:800;color:${cor};">(${_hrrDifTxt(dif)})</span>` : ''}`
+      + (ev.saida ? `<div style="font-size:10px;color:var(--text-3);">saiu ${_hrrDataHora(ev.saida)}</div>` : '');
+  }
+  if (ev.previsao) {
+    const dif = plan ? (new Date(ev.previsao) - plan) / 60000 : null;
+    const atrasa = dif != null && dif > HRR_TOLERANCIA_MIN;
+    return `<span style="color:var(--text-3);font-size:10.5px;">ainda não chegou</span><div style="font-size:10.5px;color:${atrasa ? '#DC2626' : 'var(--text-2)'};" title="Previsão atual calculada pela Herrlog">previsão ${_hrrDataHora(ev.previsao)}${atrasa ? ` (${_hrrDifTxt(dif)})` : ''}</div>`;
+  }
+  return `<span style="color:var(--text-3);font-size:10.5px;">ainda não chegou</span>`;
+}
+
+// Resumo no topo do ⋯ Detalhar: quantas subiram / não subiram.
+function _herrlogResumoDetalheHtml(petIds) {
+  if (!HERRLOG_OUT_SO_LOCAL || !petIds?.length || (!_herrlogEnvios && !Object.keys(_herrlogMonit || {}).length)) return '';
+  const ids = [...new Set(petIds.filter(Boolean))];
+  const st = ids.map(_herrlogNaHerrlog);
+  const ok = st.filter(s => s.esta).length, auto = st.filter(s => s.esta && s.como === 'automático').length;
+  const nao = ids.length - ok;
+  const pill = (txt, bg) => `<span style="display:inline-block;font-size:12px;font-weight:800;color:#fff;background:${bg};border-radius:99px;padding:3px 10px;margin-left:6px;">${txt}</span>`;
+  return `<span style="font-size:12px;font-weight:700;color:var(--text-2);margin-left:10px;">🚚 Herrlog:</span>${pill(`✅ ${ok} na Herrlog (${auto} automático · ${ok - auto} manual)`, '#16A34A')}${pill(`❌ ${nao} não ${nao !== 1 ? 'estão' : 'está'}`, '#DC2626')}`;
+}
+
 // Resumo de um arquivo na lista do Histórico: quantas viagens subiram automático.
 function _herrlogTagArquivoHtml(data) {
   if (!HERRLOG_OUT_SO_LOCAL || !_herrlogEnvios || !Array.isArray(data?.petIds) || !data.petIds.length) return '';
@@ -9829,6 +9960,341 @@ function _herrlogTagArquivoHtml(data) {
   if (simul) partes.push(`${simul} simulada${simul !== 1 ? 's' : ''}`);
   const cor = ruins ? 'tag-red' : (ok === ids.length ? 'tag-green' : 'tag-gray');
   return `<span class="tag ${cor} hrr-chip" title="Viagens enviadas pelo botão 🚚 Enviar Herrlog (TESTE). As demais foram (ou não) pelo Excel manual — abra ⋯ Detalhar para ver viagem a viagem.">🚚 Herrlog TESTE: ${partes.join(' · ')}</span>`;
+}
+
+// ══ 📡 Aba Monitoramento (TESTE, só localhost — Amanda, 15/12/2026) ═══════════════════════════
+// "parecida com o inbound ... pra ver de forma mais simples, sem ficar clicando em 500 botões".
+// Uma linha por viagem que CARREGA no dia escolhido. O planejado vem das roteirizações salvas do
+// Histórico (mesmas linhas do Exportar Herrlog — _montarLinhasHerrlog) e o real do datalake da
+// Herrlog pelo ajudante (/herrlog/monitoramento). Nada é gravado: é só leitura.
+// Depois (com ok da Amanda) o robô grava em nexta-outbound/monitoramentoHerrlog e a aba lê de lá.
+let _monViagens = [];          // viagens do dia (planejado do Histórico)
+let _monMonit = {};            // { nºViagem: {dt, eventos:[...]} | null } — Herrlog
+let _monAbertas = new Set();   // viagens expandidas
+let _monDiaCarregado = '';
+let _monCarregando = false;
+let _monErroHerrlog = '';
+let _monAtualizadoEm = null;
+let _monTimer = null;
+const _monArqCache = new Map(); // arquivo do Histórico → JSON lido (relê só se o arquivo mudar)
+// Ciclo logístico T1..T5 — mesmos nomes do Inbound/Herrlog (CICLO_LABELS em herrlog_datalake.py),
+// adaptado a várias entregas: T3/T4 dizem em qual entrega está (Amanda, 15/12: "quero se tá em T1, T2, T3...")
+const MON_STATUS = {
+  fora:       { t: '',   txt: 'Fora da Herrlog',                  cor: '#fff',    bg: '#DC2626' },
+  aguardando: { t: '',   txt: 'Aguardando Herrlog',               cor: '#92400E', bg: '#FEF3C7' },
+  t1p:        { t: 'T1', txt: 'T1 - Programado',                  cor: '#374151', bg: '#E5E7EB' },
+  t1:         { t: 'T1', txt: 'T1 - Em deslocamento para Origem', cor: '#fff',    bg: '#0D9488' },
+  t2e:        { t: 'T2', txt: 'T2 - Espera para carregamento',    cor: '#fff',    bg: '#2563EB' },
+  t2:         { t: 'T2', txt: 'T2 - Na Origem',                   cor: '#fff',    bg: '#2563EB' },
+  t3:         { t: 'T3', txt: 'T3 - Em deslocamento para Destino', cor: '#fff',   bg: '#D97706' },
+  t4e:        { t: 'T4', txt: 'T4 - Espera para descarga',        cor: '#fff',    bg: '#7C3AED' },
+  t4:         { t: 'T4', txt: 'T4 - No Destino',                  cor: '#fff',    bg: '#7C3AED' },
+  t5:         { t: 'T5', txt: 'T5 - Viagem finalizada',           cor: '#fff',    bg: '#16A34A' },
+};
+const _monIso = s => s ? String(s).trim().replace(' ', 'T') : null; // "2026-12-15 06:00:00" → hora local
+const _monYmd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// Hora curta: só HH:MM quando é o próprio dia escolhido; senão DD/MM HH:MM
+function _monHora(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return _monYmd(d) === _monDiaCarregado ? hm : `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hm}`;
+}
+// Minutos de atraso de um evento: chegada real (ou previsão) − planejado. Se ainda não chegou,
+// não tem previsão e o planejado já passou, conta até agora. null = não dá para dizer.
+function _monAtrasoMin(plan, ev) {
+  if (!plan) return null;
+  const p = new Date(plan).getTime();
+  const ref = ev?.chegada || ev?.previsao;
+  if (ref) return (new Date(ref).getTime() - p) / 60000;
+  return Date.now() > p ? (Date.now() - p) / 60000 : null;
+}
+const _monAtrasou = min => min != null && min > HRR_TOLERANCIA_MIN;
+
+async function _monCarregarViagens(dia) {
+  if (!_histEntriesUltimas?.length) await carregarListaHistorico();
+  const [y, m, d] = dia.split('-').map(Number);
+  // Entrega pode ser no dia seguinte (pernoite) ou ter ficado no dia anterior: janela de -1 a +2 dias
+  const de = new Date(y, m - 1, d - 1), ate = new Date(y, m - 1, d + 2);
+  const vigentes = (_histEntriesUltimas || []).filter(({ data }) => !data.substituidoPor && _histDataEntregaNoIntervalo(data.datasEntrega, de, ate));
+  const vistos = new Set(), viagens = [];
+  for (const { name, data: meta } of vigentes) { // mais nova primeiro: o nº repetido fica com a mais recente
+    let data = _monArqCache.get(name);
+    if (!data || data._lm !== meta._lastModified) {
+      data = await _histLerArquivo(name);
+      data._lm = meta._lastModified;
+      _monArqCache.set(name, data);
+    }
+    const res = data.resultado || {};
+    const { rowsViagens, rowsEventos } = _montarLinhasHerrlog(res, data.veiculos || [], data.terminais || []);
+    const porCod = {};
+    (data.veiculos || []).forEach(v => (res[v.id] || []).filter(vi => vi && !vi._vazio && (vi.paradas || []).length)
+      .forEach((vi, idx) => { porCod[vi.petId || `VIA${v.placa}${idx + 1}`] = { v, vi }; }));
+    rowsViagens.forEach(rv => {
+      const cod = _hrrCod(rv);
+      if (!cod || vistos.has(cod) || String(rv['Início Previsto*'] || '').slice(0, 10) !== dia) return;
+      vistos.add(cod);
+      const { v, vi } = porCod[cod] || {};
+      const nomes = {};
+      (vi?.paradas || []).forEach(p => { if (p.pedido?.codigoSAP) nomes[p.pedido.codigoSAP] = p.pedido.cliente || ''; });
+      const evs = rowsEventos.filter(e => String(e['Código da Viagem*']).trim() === cod);
+      viagens.push({
+        cod,
+        placa: rv['Placa*'] || '',
+        km: Number(rv['KM']) || null, // KM previsto da roteirização (o mesmo do Exportar Herrlog)
+        transp: v?.transportadora || '',
+        motorista: v?.motorista || '',
+        terminal: [...new Set((vi?.paradas || []).map(p => p.pedido?.terminal).filter(Boolean))].join(' + ') || vi?.terminalOrigem || '',
+        carregPlan: _monIso(rv['Início Previsto*']),
+        entregas: evs.filter(e => e['Tipo Evento*'] === 'Descarga').map(e => ({
+          cliente: nomes[e['Codigo do Cliente*']] || String(e['Codigo do Cliente*'] || ''),
+          plan: _monIso(e['Data Planejada*']),
+        })),
+        salvoPor: meta.salvoPor || '',
+      });
+    });
+  }
+  viagens.sort((a, b) => String(a.carregPlan).localeCompare(String(b.carregPlan)) || a.placa.localeCompare(b.placa));
+  return viagens;
+}
+
+let _monHerrlogEm = null; // quando o robô gravou a Herrlog pela última vez (monitoramentoHerrlogMeta)
+async function _monLerHerrlog(cods) {
+  // Site oficial (e localhost): lê do Firebase do Outbound, gravado pelo robô a cada ~2 min.
+  if (typeof window.__lerMonitoramentoHerrlog === 'function') {
+    const { viagens, atualizadoEm } = await window.__lerMonitoramentoHerrlog(cods);
+    _monHerrlogEm = atualizadoEm || null;
+    return viagens;
+  }
+  // Sem o Firebase (página de teste antiga): ajudante local.
+  const out = {};
+  for (let i = 0; i < cods.length; i += 250) {
+    const r = await fetch(`${HERRLOG_OUT_LOCAL}/monitoramento?viagens=${encodeURIComponent(cods.slice(i, i + 250).join(','))}`);
+    const j = await r.json();
+    if (!r.ok || j.erro) throw new Error(j.erro || `HTTP ${r.status}`);
+    Object.assign(out, j.monitoramento || {});
+  }
+  return out;
+}
+
+// Junta o planejado (Histórico) com a Herrlog e decide status / atraso de UMA viagem
+function _monSituacao(x) {
+  const m = _monMonit[x.cod] || null;
+  const env = _herrlogEnvios?.[x.cod];
+  const evs = m?.eventos || [];
+  const carregEv = evs.find(e => e.tipo === 1) || null;
+  const desc = evs.filter(e => e.tipo === 2);
+  // Descargas na ordem de sequência = entregas na ordem da roteirização (igual ao ⋯ Detalhar)
+  const entregas = x.entregas.map((en, i) => ({ ...en, ev: desc[i] || null }));
+  desc.slice(x.entregas.length).forEach(ev => entregas.push({ cliente: ev.cliente || '', plan: null, ev }));
+  const feitas = entregas.filter(e => e.ev?.chegada).length;
+  // Ciclo: a mesma ordem de prioridade do monitor do Inbound (do fim da viagem para o começo)
+  const ultimaEnt = entregas[entregas.length - 1];
+  const noCliente = entregas.findIndex(e => e.ev?.chegada && !e.ev?.saida); // está num cliente agora
+  const esperaCarg = evs.find(e => e.tipo === 9 && e.chegada && !e.saida);
+  const esperaDesc = evs.find(e => e.tipo === 10 && e.chegada && !e.saida);
+  let status, entregaAtual = null; // entregaAtual = nº (1..n) da entrega em T3 (indo para) ou T4 (nela)
+  if (!m) status = _HRR_SUBIU(env?.situacao) ? 'aguardando' : 'fora';
+  else if (entregas.length && ultimaEnt.ev?.saida) status = 't5';
+  else if (noCliente >= 0) { status = 't4'; entregaAtual = noCliente + 1; }
+  else if (esperaDesc) status = 't4e';
+  else if (carregEv?.saida || feitas) status = 't3';
+  else if (carregEv?.chegada) status = 't2';
+  else if (esperaCarg) status = 't2e';
+  else status = m.statusViagem === 0 ? 't1p' : 't1';
+  if (status === 't3' || status === 't4e') {
+    let ult = -1; entregas.forEach((e, i) => { if (e.ev?.chegada) ult = i; });
+    entregaAtual = Math.min(ult + 2, entregas.length) || null;
+  }
+  const carregPlan = carregEv?.planejado || x.carregPlan;
+  // Sem chegada no terminal registrada mas já em rota/finalizada: a Herrlog perdeu o evento — não conta atraso
+  const atrasoCarreg = m && (carregEv?.chegada || status === 't1p' || status === 't1' || status === 't2e') ? _monAtrasoMin(carregPlan, carregEv) : null;
+  // Entrega sem chegada mas com uma DEPOIS dela já feita: evento perdido na Herrlog — também não conta
+  const atrasosEnt = entregas.map((e, i) => (!m || (!e.ev?.chegada && entregas.slice(i + 1).some(o => o.ev?.chegada)))
+    ? null : _monAtrasoMin(e.ev?.planejado || e.plan, e.ev));
+  const atrasada = !!m && (_monAtrasou(atrasoCarreg) || atrasosEnt.some(_monAtrasou));
+  let ultimaFeita = -1;
+  entregas.forEach((e, i) => { if (e.ev?.chegada) ultimaFeita = i; });
+  const proxima = entregas.findIndex((e, i) => i > ultimaFeita && !e.ev?.chegada);
+  const como = m ? (String(m.dt || '').startsWith('TESTE-') ? 'automático' : 'manual (planilha)') : (_HRR_SUBIU(env?.situacao) ? 'automático' : '');
+  return { m, env, carregEv, carregPlan, entregas, feitas, status, entregaAtual, atrasoCarreg, atrasosEnt, atrasada, proxima, como };
+}
+
+async function renderMonitoramentoHerrlog(forcar = false) {
+  const lista = document.getElementById('mon-lista');
+  if (!lista) return;
+  const inDia = document.getElementById('mon-dia');
+  if (inDia && !inDia.value) inDia.value = _monYmd(new Date());
+  const dia = inDia?.value || _monYmd(new Date());
+  // No site o Histórico vem do banco: a ligação é feita ao abrir a página — espera ela terminar.
+  if (!dirHandleHistorico && window.recuperarHandleHistoricoPromise) {
+    try { await window.recuperarHandleHistoricoPromise; } catch (e) { /* segue: cai na mensagem abaixo */ }
+  }
+  if (!dirHandleHistorico) {
+    lista.innerHTML = '<div class="empty">Selecione a pasta do Histórico (aba Histórico → Selecionar pasta) — é de lá que vêm as viagens programadas.</div>';
+    return;
+  }
+  if (_monCarregando) return;
+  if (!forcar && _monDiaCarregado === dia && _monAtualizadoEm && Date.now() - _monAtualizadoEm < 60000) { _monRender(); return; }
+  _monCarregando = true;
+  if (_monDiaCarregado !== dia) { _monViagens = []; _monMonit = {}; _monAbertas = new Set(); lista.innerHTML = '<div class="empty">Carregando as viagens do dia…</div>'; }
+  try {
+    if (!await _histGarantirPermissao()) { lista.innerHTML = '<div class="empty">Permissão negada na pasta do Histórico. Clique em "Selecionar pasta" na aba Histórico.</div>'; return; }
+    const viagens = await _monCarregarViagens(dia);
+    _monViagens = viagens;
+    _monDiaCarregado = dia;
+    _monErroHerrlog = '';
+    await _herrlogLerEnvios(true);
+    try {
+      _monMonit = viagens.length ? await _monLerHerrlog(viagens.map(v => v.cod)) : {};
+    } catch (e) {
+      _monErroHerrlog = `Não consegui ler a Herrlog agora (${e.message}). Mostrando só o planejado.`;
+    }
+    // Robô parado há mais de 15 min: avisa que o real pode estar atrasado (os dados continuam na tela)
+    if (!_monErroHerrlog && _monHerrlogEm && Date.now() - new Date(_monHerrlogEm).getTime() > 15 * 60000) {
+      _monErroHerrlog = `A Herrlog não é atualizada desde ${new Date(_monHerrlogEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} — o robô "Monitoramento Herrlog" do PC da logística pode estar parado.`;
+    }
+    _monAtualizadoEm = Date.now();
+  } catch (e) {
+    console.warn('[monitoramento]', e);
+    lista.innerHTML = `<div class="empty">Não consegui carregar as viagens: ${_hrrEsc(e.message)}</div>`;
+    return;
+  } finally {
+    _monCarregando = false;
+  }
+  _monRender();
+  // Atualiza sozinho a cada 5 min enquanto a aba estiver aberta
+  if (!_monTimer) {
+    _monTimer = setInterval(() => {
+      const aberta = document.getElementById('tab-monitoramento')?.classList.contains('active');
+      if (aberta && document.visibilityState === 'visible') renderMonitoramentoHerrlog(true);
+    }, 5 * 60000);
+  }
+}
+
+function _monToggle(cod) {
+  _monAbertas.has(cod) ? _monAbertas.delete(cod) : _monAbertas.add(cod);
+  _monRender();
+}
+
+function _monRender() {
+  const lista = document.getElementById('mon-lista');
+  if (!lista || !_monDiaCarregado) return;
+  const elAt = document.getElementById('mon-atualizado');
+  const _hm = d => new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  if (elAt) elAt.textContent = _monAtualizadoEm
+    ? `tela atualizada às ${_hm(_monAtualizadoEm)} · sozinha a cada 5 min${_monHerrlogEm ? ` · Herrlog lida às ${_hm(_monHerrlogEm)}` : ''}`
+    : '';
+  const aviso = document.getElementById('mon-aviso');
+  if (aviso) aviso.innerHTML = _monErroHerrlog
+    ? `<div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;font-size:12px;font-weight:600;">⚠️ ${_hrrEsc(_monErroHerrlog)}</div>` : '';
+
+  // Transportadoras do dia no filtro (mantém a escolhida)
+  const selT = document.getElementById('mon-transp');
+  if (selT) {
+    const atual = selT.value;
+    const nomes = [...new Set(_monViagens.map(x => x.transp).filter(Boolean))].sort();
+    selT.innerHTML = '<option value="">Todas as transportadoras</option>' + nomes.map(n => `<option value="${_hrrEsc(n)}"${n === atual ? ' selected' : ''}>${_hrrEsc(n)}</option>`).join('');
+  }
+  const fT = selT?.value || '';
+  const fBusca = (document.getElementById('mon-busca')?.value || '').trim().toLowerCase();
+  // Filtros próprios de placa e de ID da viagem (Amanda, 15/12/2026); placa ignora traço/espaço.
+  const soLetrasNum = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const fPlaca = soLetrasNum(document.getElementById('mon-placa')?.value);
+  const fIdViagem = (document.getElementById('mon-id-viagem')?.value || '').trim().toLowerCase();
+  const soAtraso = document.getElementById('mon-so-atraso')?.checked;
+  const soFora = document.getElementById('mon-so-fora')?.checked;
+
+  const todas = _monViagens.map(x => ({ x, s: _monSituacao(x) }));
+  const doTransp = todas.filter(({ x }) => !fT || x.transp === fT);
+  // Totais do dia (respeitam só a transportadora)
+  const cont = st => doTransp.filter(({ s }) => s.status === st).length;
+  const contT = t => doTransp.filter(({ s }) => MON_STATUS[s.status]?.t === t).length;
+  const naHrr = doTransp.filter(({ s }) => s.m || s.status === 'aguardando').length;
+  const card = (rotulo, valor, cor, dica) => `<div title="${_hrrEsc(dica)}" style="border:1px solid var(--border-dk);border-left:4px solid ${cor};border-radius:8px;padding:8px 10px;background:var(--surface);">
+      <div style="font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);">${rotulo}</div>
+      <div style="font-size:22px;font-weight:800;color:${cor};font-family:var(--font-cond);">${valor}</div></div>`;
+  document.getElementById('mon-totais').innerHTML = [
+    card('Viagens', doTransp.length, 'var(--text-1)', 'Viagens que carregam no dia'),
+    card('Na Herrlog', naHrr, '#16A34A', 'Achadas no datalake da Herrlog (automático ou planilha)'),
+    card('Fora da Herrlog', cont('fora'), '#DC2626', 'Não estão na Herrlog — nem automático nem pela planilha'),
+    card('T1', contT('T1'), '#0D9488', 'T1 - Programado / Em deslocamento para Origem'),
+    card('T2', contT('T2'), '#2563EB', 'T2 - Espera para carregamento / Na Origem (no terminal)'),
+    card('T3', contT('T3'), '#D97706', 'T3 - Em deslocamento para Destino (indo para uma entrega)'),
+    card('T4', contT('T4'), '#7C3AED', 'T4 - Espera para descarga / No Destino (num cliente)'),
+    card('T5', contT('T5'), '#16A34A', 'T5 - Viagem finalizada (saiu da última entrega)'),
+    card('Com atraso', doTransp.filter(({ s }) => s.atrasada).length, '#DC2626', `Algum evento mais de ${HRR_TOLERANCIA_MIN} min depois do planejado (real, previsão ou ainda não chegou)`),
+  ].join('');
+
+  const linhas = doTransp.filter(({ x, s }) => {
+    if (soAtraso && !s.atrasada) return false;
+    if (soFora && s.status !== 'fora') return false;
+    if (fPlaca && !soLetrasNum(x.placa).includes(fPlaca)) return false;
+    if (fIdViagem && !String(x.cod || '').toLowerCase().includes(fIdViagem)) return false;
+    if (fBusca && ![x.cod, x.placa, x.transp, x.motorista, x.terminal, ...x.entregas.map(e => e.cliente)].join(' ').toLowerCase().includes(fBusca)) return false;
+    return true;
+  });
+  if (!_monViagens.length) {
+    lista.innerHTML = `<div class="empty">Nenhuma viagem salva no Histórico com carregamento em ${_monDiaCarregado.split('-').reverse().join('/')}.</div>`;
+    return;
+  }
+  if (!linhas.length) { lista.innerHTML = '<div class="empty">Nenhuma viagem com esses filtros.</div>'; return; }
+
+  const th = t => `<th style="padding:7px 8px;text-align:left;font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);white-space:nowrap;">${t}</th>`;
+  const pill = (st, ent, tot) => { const c = MON_STATUS[st]; return `<span style="display:inline-block;font-size:11px;font-weight:800;padding:2px 9px;border-radius:99px;color:${c.cor};background:${c.bg};white-space:nowrap;">${c.txt}</span>${ent ? `<div style="font-size:10.5px;color:var(--text-3);margin-top:2px;">${st === 't4' ? 'na' : '→'} entrega ${ent}/${tot}</div>` : ''}`; };
+  const difTag = min => min == null ? '' : `<span style="font-size:10.5px;font-weight:800;color:${_monAtrasou(min) ? '#DC2626' : '#16A34A'};">${_hrrDifTxt(min)}</span>`;
+  // Célula "real" de um evento: chegou (verde/vermelho) · previsão · ainda não chegou
+  const realCel = (ev, plan, min) => {
+    if (!ev) return '<span style="color:var(--text-3);">—</span>';
+    if (ev.chegada) return `<b style="color:${_monAtrasou(min) ? '#DC2626' : '#16A34A'};">${_monHora(ev.chegada)}</b> ${difTag(min)}${ev.saida ? `<div style="font-size:10px;color:var(--text-3);">saiu ${_monHora(ev.saida)}</div>` : ''}`;
+    const passou = plan && Date.now() > new Date(plan).getTime() + HRR_TOLERANCIA_MIN * 60000;
+    if (ev.previsao) return `<span style="font-size:11px;color:${_monAtrasou(min) ? '#DC2626' : 'var(--text-2)'};" title="Previsão atual da Herrlog">prev. ${_monHora(ev.previsao)} ${difTag(min)}</span>`;
+    return `<span style="font-size:11px;color:${passou ? '#DC2626' : 'var(--text-3)'};">${passou ? 'não chegou (atrasado)' : 'ainda não chegou'}</span>`;
+  };
+
+  const corpo = linhas.map(({ x, s }) => {
+    const aberta = _monAbertas.has(x.cod);
+    const prox = s.proxima >= 0 ? s.entregas[s.proxima] : null;
+    const linha = `<tr onclick="_monToggle('${_hrrEsc(x.cod).replace(/'/g, "\\'")}')" style="cursor:pointer;border-top:1px solid var(--border-dk);${s.atrasada ? 'background:rgba(220,38,38,0.04);' : ''}">
+      <td style="padding:7px 8px;color:var(--text-3);">${aberta ? '▾' : '▸'}</td>
+      <td style="padding:7px 8px;white-space:nowrap;"><b style="font-family:var(--font-cond);letter-spacing:.03em;">${_hrrEsc(x.cod)}</b>${s.atrasada ? ' <span title="Com atraso" style="color:#DC2626;">⏰</span>' : ''}<div style="font-size:10.5px;color:var(--text-3);">${_hrrEsc(x.terminal)}</div></td>
+      <td style="padding:7px 8px;white-space:nowrap;"><b>${_hrrEsc(x.placa)}</b><div style="font-size:10.5px;color:var(--text-3);max-width:170px;overflow:hidden;text-overflow:ellipsis;">${_hrrEsc(x.transp)}</div></td>
+      <td style="padding:7px 8px;">${pill(s.status, s.entregaAtual, s.entregas.length)}</td>
+      <td style="padding:7px 8px;white-space:nowrap;"><span style="font-size:11px;color:var(--text-3);">plan.</span> <b>${_monHora(s.carregPlan)}</b><div>${s.m ? realCel(s.carregEv, s.carregPlan, s.atrasoCarreg) : ''}</div></td>
+      <td style="padding:7px 8px;">${prox
+        ? `<div style="font-size:12px;font-weight:600;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${_hrrEsc(prox.cliente)}">${_hrrEsc(prox.cliente)}</div><span style="font-size:11px;color:var(--text-3);">plan.</span> <b style="font-size:12px;">${_monHora(prox.ev?.planejado || prox.plan)}</b> ${s.m ? realCel(prox.ev, prox.ev?.planejado || prox.plan, s.atrasosEnt[s.proxima]) : ''}`
+        : (s.entregas.length ? '<span style="font-size:11px;color:#16A34A;font-weight:700;">todas entregues</span>' : '—')}</td>
+      <td style="padding:7px 8px;white-space:nowrap;">${x.km ? `<b>${x.km.toLocaleString('pt-BR')}</b> <span style="font-size:11px;color:var(--text-3);">km</span>` : '<span style="color:var(--text-3);">—</span>'}</td>
+      <td style="padding:7px 8px;white-space:nowrap;"><b>${s.feitas}/${s.entregas.length}</b>
+        <div style="height:5px;width:60px;background:#E5E7EB;border-radius:3px;margin-top:3px;"><div style="height:5px;width:${s.entregas.length ? Math.round(60 * s.feitas / s.entregas.length) : 0}px;background:#16A34A;border-radius:3px;"></div></div></td>
+    </tr>`;
+    if (!aberta) return linha;
+    const sub = (rot, cliente, plan, ev, min) => `<tr>
+        <td style="padding:4px 8px;font-size:11px;color:var(--text-3);white-space:nowrap;">${rot}</td>
+        <td style="padding:4px 8px;font-size:12px;">${_hrrEsc(cliente)}</td>
+        <td style="padding:4px 8px;font-size:12px;white-space:nowrap;"><b>${_monHora(plan) || '—'}</b></td>
+        <td style="padding:4px 8px;font-size:12px;">${s.m ? realCel(ev, plan, min) : '<span style="color:var(--text-3);">—</span>'}</td>
+      </tr>`;
+    const detalhe = `<tr style="background:var(--bg-2, var(--bg));"><td></td><td colspan="7" style="padding:6px 8px 12px;">
+      ${x.motorista ? `<div style="font-size:11px;color:var(--text-3);margin-bottom:4px;">Motorista: <b>${_hrrEsc(x.motorista)}</b></div>` : ''}
+      <table style="border-collapse:collapse;min-width:560px;">
+        <thead><tr>${th('Parada')}${th('Local')}${th('Planejado')}${th('Real / previsão')}</tr></thead>
+        <tbody>
+          ${sub('🛢️ Carregamento', x.terminal, s.carregPlan, s.carregEv, s.atrasoCarreg)}
+          ${s.entregas.map((e, i) => sub(`📍 Entrega ${i + 1}`, e.ev?.cliente || e.cliente, e.ev?.planejado || e.plan, e.ev, s.atrasosEnt[i])).join('')}
+        </tbody>
+      </table>
+      ${!s.m ? `<div style="font-size:11px;color:#B91C1C;margin-top:6px;">${s.status === 'aguardando' ? 'Subiu pela API; o datalake da Herrlog costuma mostrar em alguns minutos.' : 'Não achei esta viagem na Herrlog (nem automático nem pela planilha) — só o planejado da roteirização.'}</div>` : ''}
+    </td></tr>`;
+    return linha + detalhe;
+  }).join('');
+  lista.innerHTML = `<div style="border:1px solid var(--border-dk);border-radius:10px;overflow:hidden;">
+    <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+      <thead style="background:var(--bg-2, var(--bg));"><tr>${th('')}${th('Viagem')}${th('Placa · Transportadora')}${th('Ciclo logístico')}${th('Carregamento')}${th('Próxima entrega')}${th('KM previsto')}${th('Entregas')}</tr></thead>
+      <tbody>${corpo}</tbody>
+    </table></div>
+    <div style="font-size:11px;color:var(--text-3);margin-top:6px;">${linhas.length} de ${doTransp.length} viagem(ns) · atraso = mais de ${HRR_TOLERANCIA_MIN} min depois do planejado · planejado da Herrlog quando a viagem está lá, senão o da roteirização</div>`;
 }
 
 // Botão "🚚 Herrlog (TESTE)" do topo do Histórico (um lugar só — Amanda, 14/12/2026): junta
@@ -13771,6 +14237,8 @@ async function abrirDetalheHistorico(filename) {
     titulo.textContent = `Viagens — ${p2(dt.getDate())}/${p2(dt.getMonth()+1)}/${dt.getFullYear()} às ${p2(dt.getHours())}:${p2(dt.getMinutes())}`;
     const veics     = data.veiculos  || [];
     const resultado = data.resultado || {};
+    // Planejado × real na Herrlog (só localhost, pelo ajudante; desligado = colunas com "—")
+    await _herrlogLerMonitoramento(Object.values(resultado).flat().filter(vi => vi && !vi._vazio && (vi.paradas || []).length).map(vi => vi.petId));
     // Uma linha por PARADA (cliente), mas a célula do ID da viagem (petId,
     // ex.: "P0726201") usa rowspan e só aparece uma vez, mesclada, para todas
     // as paradas daquela viagem — assim, quando uma viagem atende dois
@@ -13936,7 +14404,7 @@ async function abrirDetalheHistorico(filename) {
                      ? `<div onclick="renumerarViagemHistorico('${v.id}', '${String(petId).replace(/'/g, "\\'")}')" title="Este nº também está em: ${outros.join(', ')} — clique para dar um nº novo a ESTA viagem" style="cursor:pointer;margin:3px 0;display:inline-block;font-size:10px;font-weight:700;color:#B91C1C;background:#FEE2E2;border:1px solid #FCA5A5;border-radius:4px;padding:1px 6px;font-family:var(--font);letter-spacing:0;">⚠ nº repetido · 🔢 dar nº novo</div>`
                      : '';
                  })()}
-                 ${_herrlogChipHtml(petId) ? `<div style="margin:3px 0;white-space:normal;max-width:170px;font-family:var(--font);letter-spacing:0;">${_herrlogChipHtml(petId)}</div>` : ''}
+                 ${_herrlogStatusDetalheHtml(petId)}
                  ${(() => {
                    // Transportadora: do veículo gravado na programação; se faltar, do cadastro atual da placa.
                    const tr = v.transportadora || (veiculos || []).find(x => x.placa && x.placa === v.placa)?.transportadora || '';
@@ -13959,7 +14427,10 @@ async function abrirDetalheHistorico(filename) {
                    try {
                      const ini = _histInicioCargaAbs(v, viagens, idx);
                      const alt = (vi._alteracoesManuais || []).slice(-1)[0];
-                     return `<div style="margin-top:3px;font-weight:500;color:var(--text-2);font-family:var(--font);font-size:11px;letter-spacing:0;">🕐 ${_fmtAbs(_histBaseDate(data, vi), ini).br}${alt ? ` <span title="Alterado por ${String(alt.por || '').replace(/"/g, '')} em ${new Date(alt.em).toLocaleString('pt-BR')} — antes: ${String(alt.de || '').replace(/"/g, '')}" style="color:#4338CA;font-weight:700;">🔁</span>` : ''}</div>`;
+                     const evC = HERRLOG_OUT_SO_LOCAL ? _hrrEvento(petId, 'carreg') : null;
+                     // Só o REAL do carregamento: o planejado já é o 🕐 logo acima (Amanda, 15/12: "fica duplicada")
+                     const carregHrr = evC ? `<div style="margin-top:2px;font-weight:500;font-family:var(--font);font-size:10.5px;letter-spacing:0;white-space:normal;max-width:190px;line-height:1.35;">✔ carregou: ${_hrrRealHtml(evC)}</div>` : '';
+                     return `<div style="margin-top:3px;font-weight:500;color:var(--text-2);font-family:var(--font);font-size:11px;letter-spacing:0;">🕐 ${_fmtAbs(_histBaseDate(data, vi), ini).br}${alt ? ` <span title="Alterado por ${String(alt.por || '').replace(/"/g, '')} em ${new Date(alt.em).toLocaleString('pt-BR')} — antes: ${String(alt.de || '').replace(/"/g, '')}" style="color:#4338CA;font-weight:700;">🔁</span>` : ''}</div>${carregHrr}`;
                    } catch (e) { return ''; }
                  })()}
                  <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;font-family:var(--font);letter-spacing:0;">
@@ -14000,6 +14471,8 @@ async function abrirDetalheHistorico(filename) {
             ${idCellHtml}
             <td style="padding:6px 8px;${bordaGrupo}">${cliente}${pedIdTxt}${manualTagHtml}${i === 0 ? pedagioTagHtml + rotaCidadesHtml : ''}</td>
             <td style="padding:6px 8px;white-space:nowrap;${bordaGrupo}">${entrega}</td>
+            ${HERRLOG_OUT_SO_LOCAL ? `<td style="padding:6px 8px;white-space:nowrap;${bordaGrupo}">${_hrrPlanejadoHtml(_hrrEvento(petId, i))}</td>
+            <td style="padding:6px 8px;white-space:nowrap;${bordaGrupo}">${_hrrRealHtml(_hrrEvento(petId, i))}</td>` : ''}
             <td style="padding:6px 8px;text-align:right;white-space:nowrap;${bordaGrupo}">
               ${volumes[i].toFixed(1)} m³
               <span onclick="abrirEditarVolumesParada(${ctxIdx})" title="Editar volume dos produtos dessa entrega, sem mexer no resto da viagem" style="cursor:pointer;margin-left:4px;">✏️</span>
@@ -14016,15 +14489,17 @@ async function abrirDetalheHistorico(filename) {
     }
     body.innerHTML = `
       <div style="font-size:12px;color:var(--text-2);margin-bottom:10px;">
-        ${totalViagens} ${totalViagens === 1 ? 'viagem' : 'viagens'} &nbsp;·&nbsp; <strong>${(totalM3 - totalM3Devolvido).toFixed(1)} m³</strong> no total${totalM3Devolvido > 0 ? ` <span style="color:var(--text-3);font-size:11px;">(${totalM3.toFixed(1)} m³ carregados − ${totalM3Devolvido.toFixed(1)} m³ devolvidos)</span>` : ''}
+        ${totalViagens} ${totalViagens === 1 ? 'viagem' : 'viagens'} &nbsp;·&nbsp; <strong>${(totalM3 - totalM3Devolvido).toFixed(1)} m³</strong> no total${totalM3Devolvido > 0 ? ` <span style="color:var(--text-3);font-size:11px;">(${totalM3.toFixed(1)} m³ carregados − ${totalM3Devolvido.toFixed(1)} m³ devolvidos)</span>` : ''}${_herrlogResumoDetalheHtml(Object.values(resultado).flat().filter(vi => vi && !vi._vazio && (vi.paradas || []).length).map(vi => vi.petId))}
       </div>
-      <div style="max-height:60vh;overflow:auto;border:0.5px solid var(--border);border-radius:8px;">
+      <div style="max-height:70vh;overflow:auto;border:0.5px solid var(--border);border-radius:8px;">
         <table style="width:100%;border-collapse:collapse;font-size:12px;">
           <thead style="position:sticky;top:0;background:var(--surface);">
             <tr>
               <th style="text-align:left;padding:6px 8px;">ID viagem</th>
               <th style="text-align:left;padding:6px 8px;">Cliente</th>
               <th style="text-align:left;padding:6px 8px;">Entrega</th>
+              ${HERRLOG_OUT_SO_LOCAL ? `<th style="text-align:left;padding:6px 8px;" title="Chegada planejada no cliente, como está na Herrlog">Planejado</th>
+              <th style="text-align:left;padding:6px 8px;" title="Chegada real no cliente pelo rastreamento da Herrlog — verde: até ${HRR_TOLERANCIA_MIN} min do planejado; vermelho: atrasou">Real</th>` : ''}
               <th style="text-align:right;padding:6px 8px;">Volume</th>
               <th style="text-align:center;padding:6px 8px;">Ocorrência</th>
             </tr>
