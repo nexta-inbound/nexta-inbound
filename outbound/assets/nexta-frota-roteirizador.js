@@ -10325,21 +10325,27 @@ function _monRender() {
 // as viagens de TODAS as roteirizações vigentes do filtro de Entrega numa janela só, agrupadas
 // por roteirização; o analista marca/desmarca e sobe em massa. Usa os dados CONGELADOS de cada
 // arquivo salvo, igual ao 📊 Exportar Herrlog do Histórico (exportarHerrlogHistorico).
-async function enviarHerrlogFiltro() {
+async function enviarHerrlogFiltro(deEscolhido, ateEscolhido) {
   if (!_histEntriesUltimas?.length) { alert('O Histórico ainda está carregando — espere a lista aparecer e clique de novo.'); return; }
-  const lerData = id => {
-    const v = document.getElementById(id)?.value;
+  const isoParaData = v => {
     if (!v) return null;
     const [y, m, d] = v.split('-').map(Number);
     return new Date(y, m - 1, d);
   };
-  const de = lerData('hist-filtro-de'), ate = lerData('hist-filtro-ate');
+  const lerData = id => isoParaData(document.getElementById(id)?.value);
+  let de = lerData('hist-filtro-de'), ate = lerData('hist-filtro-ate');
+  if (deEscolhido !== undefined) { de = isoParaData(deEscolhido); ate = isoParaData(ateEscolhido) || de; }
   if (!de && !ate) {
-    alert('Escolha antes a data de Entrega no filtro logo abaixo (de / até).\n\nO botão junta as viagens de todas as roteirizações daquela entrega — sem a data, viriam todas as roteirizações do Histórico.');
+    // Sem filtro de Entrega: abre direto a janela da Herrlog pedindo a data (Amanda, 22/12/2026 — o alert travava o fluxo)
+    _herrlogEscolherData();
     return;
   }
   const vigentes = _histEntriesUltimas.filter(({ data }) => !data.substituidoPor && _histDataEntregaNoIntervalo(data.datasEntrega, de, ate));
-  if (!vigentes.length) { alert('Nenhuma roteirização vigente com entrega nesse filtro.'); return; }
+  if (!vigentes.length) {
+    alert('Nenhuma roteirização salva com entrega nessa data.');
+    if (deEscolhido !== undefined) _herrlogEscolherData();
+    return;
+  }
   if (!await _histGarantirPermissao()) { alert('Não consegui abrir o Histórico agora. Atualize a página (Ctrl+F5) e tente de novo.'); return; }
   const p2 = n => String(n).padStart(2, '0');
   const grupos = [], falhas = [];
@@ -10357,6 +10363,50 @@ async function enviarHerrlogFiltro() {
   if (falhas.length) alert('Não consegui ler algumas roteirizações (ficam de fora):\n\n' + falhas.join('\n'));
   if (!grupos.length) return;
   await abrirEnvioHerrlog(grupos);
+}
+
+// Passo 1 da janela quando o filtro de Entrega está vazio: escolher a data ali mesmo (padrão = amanhã)
+function _herrlogEscolherData() {
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const hoje = new Date(); const amanha = new Date(hoje.getTime() + 86400000);
+  document.getElementById('hrr-modal')?.remove();
+  const modal = document.createElement('div');
+  modal.id = 'hrr-modal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:10050;padding:1rem;';
+  modal.onclick = e => { if (e.target === modal) modal.remove(); };
+  modal.innerHTML = `<div style="background:#fff;color:#111827;border-radius:14px;padding:18px 20px;width:100%;max-width:560px;box-shadow:0 20px 50px rgba(0,0,0,.3);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <div style="font-family:var(--font-cond);font-size:18px;font-weight:700;">🚚 Enviar para a Herrlog <span style="font-size:12px;font-weight:700;color:#B45309;background:#FEF3C7;border:1px solid #FCD34D;border-radius:6px;padding:1px 7px;vertical-align:middle;">TESTE</span></div>
+      <button class="btn btn-sm btn-danger" onclick="document.getElementById('hrr-modal')?.remove()">Fechar</button>
+    </div>
+    <div style="padding:12px 14px;border-radius:10px;background:#FEF3C7;border:2px solid #F59E0B;color:#78350F;font-size:13.5px;font-weight:600;line-height:1.45;">
+      ⚠️ As viagens entram na Herrlog com o código de <b>TESTE</b>:<br>
+      <span style="font-size:15px;">P1234567 → <b style="font-family:var(--font-cond);font-size:18px;background:#fff;border:1px solid #F59E0B;border-radius:6px;padding:1px 8px;">TESTE-P1234567</b></span>
+    </div>
+    <div style="margin-top:14px;font-size:13px;font-weight:700;color:#374151;">📅 De qual data de <b>entrega</b> são as viagens?</div>
+    <div style="display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap;">
+      <button type="button" class="btn btn-sm" id="hrr-d-hoje" style="font-size:12px;">Hoje</button>
+      <button type="button" class="btn btn-sm" id="hrr-d-amanha" style="font-size:12px;">Amanhã</button>
+      <input type="date" id="hrr-d-de" value="${iso(amanha)}" style="font-size:13px;padding:4px 6px;border:1px solid #D1D5DB;border-radius:6px;color:#111827;background:#fff;">
+      <span style="font-size:12px;color:#6B7280;">até</span>
+      <input type="date" id="hrr-d-ate" value="${iso(amanha)}" style="font-size:13px;padding:4px 6px;border:1px solid #D1D5DB;border-radius:6px;color:#111827;background:#fff;">
+    </div>
+    <div style="font-size:11.5px;color:#6B7280;margin-top:6px;">No próximo passo você escolhe a(s) <b>origem(ns)</b> e as viagens que vão subir.</div>
+    <div style="display:flex;justify-content:flex-end;margin-top:14px;">
+      <button type="button" class="btn btn-green btn-sm" id="hrr-d-ok">Continuar →</button>
+    </div>
+  </div>`;
+  document.body.appendChild(modal);
+  const de = modal.querySelector('#hrr-d-de'), ate = modal.querySelector('#hrr-d-ate');
+  modal.querySelector('#hrr-d-hoje').onclick = () => { de.value = ate.value = iso(hoje); };
+  modal.querySelector('#hrr-d-amanha').onclick = () => { de.value = ate.value = iso(amanha); };
+  de.onchange = () => { if (!ate.value || ate.value < de.value) ate.value = de.value; };
+  modal.querySelector('#hrr-d-ok').onclick = async () => {
+    if (!de.value) { alert('Escolha a data de entrega.'); return; }
+    const b = modal.querySelector('#hrr-d-ok'); b.disabled = true; b.textContent = '⏳ Carregando…';
+    modal.remove();
+    await enviarHerrlogFiltro(de.value, ate.value || de.value);
+  };
 }
 
 async function abrirEnvioHerrlog(grupos) {
