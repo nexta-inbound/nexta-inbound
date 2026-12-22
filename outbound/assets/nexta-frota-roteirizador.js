@@ -962,6 +962,9 @@ function showTab(name) {
   routeRoot.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active', tabNames[i] === name));
   routeRoot.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   routeRoot.querySelector('#tab-' + name)?.classList.add('active');
+  // Menu lateral do painel (22/12/2026): marca a tela atual lá
+  window.__rotTabAtual = name;
+  try { window.atualizarMenuOut?.(); } catch (e) { /* menu é só navegação */ }
   if (name === 'operacao') {
     // Confere/reserva os nºs de viagem ANTES de mostrar a OR (antes, só ao
     // salvar — a OR podia sair com um nº que mudava depois).

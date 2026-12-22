@@ -271,3 +271,76 @@ input:disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-al
 :is(#roteirizador-shell, .modal-card, body) select.time-sel.time-filled { background: var(--lime-bg2) !important; color: var(--lime) !important; border-color: var(--border2) !important; }
 :is(#roteirizador-shell, .modal-card, body) select.time-sel.time-blank  { background: rgba(228, 242, 200, .05) !important; color: rgba(228, 242, 200, .45) !important; border-color: rgba(228, 242, 200, .15) !important; }
 :is(#roteirizador-shell, .modal-card, body) select.time-na { background: rgba(255, 107, 95, .07) !important; color: rgba(255, 107, 95, .55) !important; border-color: rgba(255, 107, 95, .2) !important; }
+
+/* ── MENU LATERAL do painel (Amanda, 22/12/2026: "igual ao Inbound e ao Nextoques, pra padronizar") ──
+   Mesmo padrão do Inbound: 248px aberto, 64px recolhido (só ícones), topo de 64px com a faixa amarela.
+   Substitui as abas do topo do painel, as do Roteirizador e as sub-abas de Cadastros (montarMenuOut, main.js). */
+body.com-menu-out { --mo-w: 248px; padding-left: var(--mo-w); }
+body.com-menu-out.menu-out-recolhido { --mo-w: 64px; }
+body.com-menu-out .admin-tabs,
+body.com-menu-out #roteirizador-shell > .tabs,
+body.com-menu-out .reg-subtabs { display: none !important; }
+.menu-out {
+  position: fixed; top: 0; bottom: 0; left: 0; width: var(--mo-w, 248px); z-index: 250;
+  display: flex; flex-direction: column;
+  background: linear-gradient(180deg, #111A0A 0%, #1A2A20 100%); border-right: 1px solid var(--border);
+  overflow: hidden; transition: width .16s ease;
+}
+body.menu-out-flutuante .menu-out { width: 248px; z-index: 1200; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+.mo-fundo { display: none; position: fixed; inset: 0; z-index: 1190; }
+body.menu-out-flutuante .mo-fundo { display: block; }
+.mo-topo {
+  flex-shrink: 0; height: 64px; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 14px 0 20px; border-bottom: 3px solid var(--nexta-amarelo);
+}
+.mo-marca { color: var(--nexta-amarelo); font: 700 26px 'Barlow Condensed', sans-serif; letter-spacing: .06em; white-space: nowrap; }
+.mo-marca small { font-size: 13px; color: var(--lime); letter-spacing: .12em; text-transform: uppercase; margin-left: 4px; }
+.mo-alternar {
+  width: 32px; height: 32px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; padding: 0;
+  background: rgba(238,254,122,.10); border: 1px solid rgba(238,254,122,.48); border-radius: 50%; color: var(--nexta-amarelo); cursor: pointer;
+}
+.mo-alternar:hover { background: rgba(238,254,122,.22); }
+.mo-alternar svg { width: 16px; height: 16px; }
+.mo-alternar .ic-abrir { display: none; }
+.mo-traco { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mo-secoes { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px 0; scrollbar-width: thin; scrollbar-color: var(--border2) transparent; }
+.mo-secao-btn {
+  width: 100%; min-height: 46px; display: flex; align-items: center; gap: 14px; padding: 0 18px 0 19px;
+  background: none; border: none; border-left: 3px solid transparent; border-radius: 0;
+  font: 700 14px 'Barlow Condensed', sans-serif !important; letter-spacing: .06em; text-transform: uppercase; text-align: left; white-space: nowrap;
+  color: var(--dim); cursor: pointer; transition: background .15s, color .15s;
+}
+.mo-secao-btn:hover { background: rgba(255,255,255,.05); color: var(--text); }
+.mo-secao.ativa > .mo-secao-btn { color: var(--nexta-amarelo); border-left-color: var(--nexta-amarelo); }
+.mo-ic { width: 20px; height: 20px; flex-shrink: 0; }
+.mo-rotulo { flex: 1; }
+.mo-seta { width: 14px; height: 14px; flex-shrink: 0; transition: transform .16s; }
+.mo-secao.aberta .mo-seta { transform: rotate(90deg); }
+.mo-itens { display: none; padding: 4px 0 8px; background: rgba(141,200,48,.07); }
+.mo-secao.aberta > .mo-itens { display: block; }
+.mo-item {
+  display: block; width: 100%; padding: 9px 16px 9px 53px; background: none; border: none; border-left: 3px solid transparent; border-radius: 0;
+  font-size: 13px; font-weight: 500; line-height: 1.3; text-align: left; color: var(--dim); cursor: pointer;
+}
+.mo-item:hover { color: var(--text); background: rgba(255,255,255,.05); }
+.mo-item.ativo { color: var(--nexta-amarelo); font-weight: 700; border-left-color: var(--nexta-amarelo); background: rgba(141,200,48,.15); }
+.mo-secao-btn:focus-visible, .mo-item:focus-visible, .mo-alternar:focus-visible { outline: 2px solid var(--lime); outline-offset: -2px; }
+/* recolhido: só o ícone de cada seção */
+body.menu-out-recolhido:not(.menu-out-flutuante) .mo-topo { justify-content: center; padding: 0; }
+body.menu-out-recolhido:not(.menu-out-flutuante) .mo-marca,
+body.menu-out-recolhido:not(.menu-out-flutuante) .mo-alternar .ic-fechar,
+body.menu-out-recolhido:not(.menu-out-flutuante) .mo-rotulo,
+body.menu-out-recolhido:not(.menu-out-flutuante) .mo-seta,
+body.menu-out-recolhido:not(.menu-out-flutuante) .mo-itens { display: none; }
+body.menu-out-recolhido:not(.menu-out-flutuante) .mo-alternar .ic-abrir { display: block; }
+body.menu-out-recolhido:not(.menu-out-flutuante) .mo-secao-btn { justify-content: center; padding: 0 3px 0 0; }
+body.menu-out-recolhido:not(.menu-out-flutuante) .mo-secao.ativa > .mo-secao-btn { background: rgba(141,200,48,.15); }
+/* com o menu aberto a marca NEXTA fica nele; recolhido volta para o cabeçalho (igual ao Inbound) */
+body.com-menu-out:not(.menu-out-recolhido) .topbar-left .wordmark,
+body.com-menu-out:not(.menu-out-recolhido) .topbar-left .topbar-div { display: none; }
+@media (max-width: 760px) {
+  body.com-menu-out, body.com-menu-out.menu-out-recolhido { --mo-w: 64px; }
+  body.com-menu-out:not(.menu-out-flutuante) :is(.mo-marca, .mo-rotulo, .mo-seta, .mo-itens, .mo-alternar) { display: none; }
+  body.com-menu-out:not(.menu-out-flutuante) .mo-secao-btn { justify-content: center; padding: 0 3px 0 0; }
+}
+@media (prefers-reduced-motion: reduce) { .menu-out, .mo-seta { transition: none; } }

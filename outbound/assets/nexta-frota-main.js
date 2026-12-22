@@ -2536,6 +2536,7 @@ async function render(){
   const app=document.getElementById("app");
   // Sempre salva o shell antes de qualquer innerHTML para não perdê-lo
   parkRoteirizadorShell();
+  removerMenuOut(); // o painel (renderAdmin) monta de novo; login, telão e transportador ficam sem menu
   if(!S.user){ _telaoParar(); app.innerHTML=renderLogin(); return; }
   const u=USERS_DB[S.user];
   // Telão (sala de operação): tela cheia, sem menu — só admin/operacional.
@@ -3204,8 +3205,9 @@ async function renderAdmin(){
   // estiver numa aba restrita.
   if(S.adminTab==="archives") S.adminTab="export";
   if(S.adminTab==="users") S.adminTab="register";
+  montarMenuOut();
   mc.innerHTML=`
-    <p class="sec-title">${isOper?"Painel operacional":"Painel do administrador"}</p>
+    <p class="sec-title" id="menu-out-titulo">${isOper?"Painel operacional":"Painel do administrador"}</p>
     <div class="tabs admin-tabs">
       ${tabs.map(t=>`<button class="tab ${S.adminTab===t.id?"active":""}" data-tab="${t.id}" onclick="setTab('${t.id}')">${t.label}</button>`).join("")}
     </div>
@@ -3257,7 +3259,153 @@ async function renderTabBody(){
     await renderRoteirizador(body);
   }
   else await renderUsers(body);
+  atualizarMenuOut();
 }
+// ═══════════════════════════════════════════════════════════
+// MENU LATERAL (Amanda, 22/12/2026: "igual ao Inbound e ao Nextoques, pra padronizar")
+// Substitui as abas do topo do painel E as abas de dentro do Roteirizador. Tudo que é cadastro fica na
+// seção Cadastros ("senão fica muito confuso e os usuários se perdem"): Terminais, Clientes e Veículos &
+// Turnos continuam sendo telas do Roteirizador (mesmos dados), só mudaram de lugar no menu.
+// Estado em classes do <body>: com-menu-out (há menu), menu-out-recolhido (só ícones), menu-out-flutuante
+// (aberto por cima, ao clicar num ícone com o menu recolhido). Escolhas ficam no localStorage da máquina.
+// ═══════════════════════════════════════════════════════════
+const MENU_OUT_RECOLHIDO_KEY="nexta_outbound_menu_recolhido";
+const MENU_OUT_SECOES_KEY="nexta_outbound_menu_secoes";
+const _MO_IC={
+  visao:'<path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/>',
+  rot:'<circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8.2 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.8"/>',
+  sob:'<path d="M4.5 17.5H2V6h12.5v11.5H9.5M14.5 9.5H19l3 4v4h-2.5"/><circle cx="7" cy="17.5" r="2.2"/><circle cx="17" cy="17.5" r="2.2"/>',
+  cad:'<rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1zM9 11h6M9 15h6"/>',
+};
+function _menuOutSecoes(){
+  const u=USERS_DB[S.user]||{};
+  const isAdmin=u.role==="admin", isInterno=u.role==="operacional";
+  return [
+    {id:"visao",rot:"Visão geral",itens:[
+      {rot:"Daily Briefing",ch:"tab:dashboard"},{rot:"KPIs Mensais",ch:"tab:kpis"},
+      {rot:"Painel de Disponibilidade",ch:"tab:today"},{rot:"Auditoria",ch:"tab:history"},{rot:"Relatórios",ch:"tab:export"}]},
+    {id:"rot",rot:"Roteirizador",itens:[
+      {rot:"Pedidos",ch:"rt:pedidos"},{rot:"Otimização Rotas",ch:"rt:resultado"},{rot:"Resumo Operação",ch:"rt:mapa"},
+      {rot:"Envio Transportadora",ch:"rt:operacao"},{rot:"Dashboard",ch:"rt:dashboard_rot"},{rot:"Frete",ch:"rt:frete"},
+      {rot:"Histórico",ch:"rt:historico"},{rot:"Monitoramento",ch:"rt:monitoramento"},{rot:"Aprendizado",ch:"rt:aprendizado"}]},
+    {id:"sob",rot:"Sob demanda",itens:[{rot:"Operação sob demanda",ch:"tab:sobdemanda"}]},
+    {id:"cad",rot:"Cadastros",itens:[
+      {rot:"Terminais",ch:"rt:terminais"},{rot:"Clientes",ch:"rt:clientes"},{rot:"Veículos & Turnos",ch:"rt:veiculos"},
+      {rot:"Placas",ch:"reg:plates"},{rot:"Motoristas",ch:"reg:drivers"},{rot:"Operações",ch:"reg:ops"},
+      ...(isAdmin?[{rot:"Usuários",ch:"reg:users"}]:[]),...(isInterno?[{rot:"Transportadoras",ch:"reg:users"}]:[])]},
+  ];
+}
+// Tela atual no formato das chaves do menu
+function _menuOutAtual(){
+  if(S.adminTab==="roteirizador") return "rt:"+(window.__rotTabAtual||"terminais");
+  if(S.adminTab==="register") return "reg:"+(S.registerSubTab||"plates");
+  return "tab:"+S.adminTab;
+}
+function montarMenuOut(){
+  document.getElementById("menu-out")?.remove();
+  document.getElementById("menu-out-fundo")?.remove();
+  const tr=d=>`<svg class="mo-traco" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+  const nav=document.createElement("nav");
+  nav.id="menu-out"; nav.className="menu-out"; nav.setAttribute("aria-label","Menu do Outbound");
+  nav.innerHTML=`
+    <div class="mo-topo">
+      <span class="mo-marca">NEXTA <small>Outbound</small></span>
+      <button type="button" class="mo-alternar" id="mo-alternar" onclick="alternarMenuOut()">
+        <svg class="mo-traco ic-fechar" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+        <svg class="mo-traco ic-abrir" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+    <div class="mo-secoes">
+      ${_menuOutSecoes().map(s=>`
+        <div class="mo-secao" id="mo-sec-${s.id}">
+          <button type="button" class="mo-secao-btn" onclick="alternarSecaoMenuOut('${s.id}')" title="${esc(s.rot)}" aria-expanded="false">
+            ${tr(_MO_IC[s.id]).replace('class="mo-traco"','class="mo-traco mo-ic"')}
+            <span class="mo-rotulo">${esc(s.rot)}</span>
+            ${tr('<path d="M9 5l7 7-7 7"/>').replace('class="mo-traco"','class="mo-traco mo-seta"')}
+          </button>
+          <div class="mo-itens">
+            ${s.itens.map(i=>`<button type="button" class="mo-item" data-mo="${i.ch}" onclick="irMenuOut('${i.ch}')">${esc(i.rot)}</button>`).join("")}
+          </div>
+        </div>`).join("")}
+    </div>`;
+  const fundo=document.createElement("div");
+  fundo.id="menu-out-fundo"; fundo.className="mo-fundo"; fundo.onclick=fecharMenuOutFlutuante;
+  document.body.append(fundo,nav);
+  const corpo=document.body.classList;
+  corpo.add("com-menu-out");
+  let salvo=null; try{ salvo=localStorage.getItem(MENU_OUT_RECOLHIDO_KEY); }catch(e){}
+  corpo.toggle("menu-out-recolhido", salvo===null ? window.innerWidth<1500 : salvo==="true");
+  let abertas=[]; try{ abertas=(localStorage.getItem(MENU_OUT_SECOES_KEY)||"").split(","); }catch(e){}
+  document.querySelectorAll(".mo-secao").forEach(s=>{ if(abertas.includes(s.id)) _abrirSecaoMenuOut(s,true); });
+  if(!window.__menuOutEsc){ window.__menuOutEsc=true; document.addEventListener("keydown",e=>{ if(e.key==="Escape") fecharMenuOutFlutuante(); }); }
+}
+function removerMenuOut(){
+  document.getElementById("menu-out")?.remove();
+  document.getElementById("menu-out-fundo")?.remove();
+  document.body.classList.remove("com-menu-out","menu-out-flutuante");
+}
+function alternarMenuOut(){
+  const corpo=document.body.classList;
+  if(corpo.contains("menu-out-flutuante")) return fecharMenuOutFlutuante();
+  const rec=corpo.toggle("menu-out-recolhido");
+  try{ localStorage.setItem(MENU_OUT_RECOLHIDO_KEY,String(rec)); }catch(e){}
+  atualizarMenuOut();
+}
+function fecharMenuOutFlutuante(){
+  if(!document.body.classList.contains("menu-out-flutuante")) return;
+  document.body.classList.remove("menu-out-flutuante");
+  atualizarMenuOut();
+}
+// Clique na seção: abre/fecha. Com o menu recolhido, abre o menu por cima já nessa seção.
+function alternarSecaoMenuOut(id){
+  const secao=document.getElementById("mo-sec-"+id);
+  const corpo=document.body.classList;
+  if(!secao) return;
+  const estreito=window.matchMedia("(max-width:760px)").matches; // no celular o menu fica sempre só com ícones
+  if((corpo.contains("menu-out-recolhido")||estreito)&&!corpo.contains("menu-out-flutuante")){
+    corpo.add("menu-out-flutuante"); _abrirSecaoMenuOut(secao,true); atualizarMenuOut(); return;
+  }
+  _abrirSecaoMenuOut(secao,!secao.classList.contains("aberta"));
+  try{ localStorage.setItem(MENU_OUT_SECOES_KEY,[...document.querySelectorAll(".mo-secao.aberta")].map(s=>s.id).join(",")); }catch(e){}
+}
+function _abrirSecaoMenuOut(secao,abrir){
+  if(!secao) return;
+  secao.classList.toggle("aberta",abrir);
+  secao.querySelector(".mo-secao-btn")?.setAttribute("aria-expanded",String(abrir));
+}
+async function irMenuOut(chave){
+  const [tipo,val]=chave.split(":");
+  fecharMenuOutFlutuante();
+  if(tipo==="tab") await setTab(val);
+  else if(tipo==="reg"){ S.registerSubTab=val; await setTab("register"); }
+  else if(tipo==="rt"){
+    if(S.adminTab!=="roteirizador") await setTab("roteirizador");
+    if(typeof window.showTab==="function") window.showTab(val);
+  }
+  atualizarMenuOut();
+  window.scrollTo(0,0);
+}
+// Marca a tela atual, abre a seção dela e põe "Seção › Tela" no título da página
+function atualizarMenuOut(){
+  if(!document.getElementById("menu-out")) return;
+  const atual=_menuOutAtual();
+  let secaoAtual=null, rotAtual="";
+  document.querySelectorAll(".mo-item").forEach(b=>{
+    const sim=b.dataset.mo===atual;
+    b.classList.toggle("ativo",sim);
+    if(sim){ b.setAttribute("aria-current","page"); secaoAtual=b.closest(".mo-secao"); rotAtual=b.textContent; } else b.removeAttribute("aria-current");
+  });
+  document.querySelectorAll(".mo-secao").forEach(s=>s.classList.toggle("ativa",s===secaoAtual));
+  if(secaoAtual) _abrirSecaoMenuOut(secaoAtual,true);
+  const tit=document.getElementById("menu-out-titulo");
+  if(tit&&secaoAtual) tit.textContent=`${secaoAtual.querySelector(".mo-rotulo").textContent} › ${rotAtual}`;
+  const corpo=document.body.classList;
+  const soIcones=corpo.contains("menu-out-recolhido")&&!corpo.contains("menu-out-flutuante");
+  const b=document.getElementById("mo-alternar");
+  if(b){ b.title=soIcones?"Abrir o menu":"Recolher o menu"; b.setAttribute("aria-label",b.title); b.setAttribute("aria-expanded",String(!soIcones)); }
+}
+window.irMenuOut=irMenuOut; window.alternarMenuOut=alternarMenuOut; window.alternarSecaoMenuOut=alternarSecaoMenuOut;
+window.atualizarMenuOut=atualizarMenuOut;
 function parkRoteirizadorShell(){
   const shell=document.getElementById("roteirizador-shell");
   const stash=document.getElementById("roteirizador-stash");
@@ -5300,7 +5448,7 @@ async function renderRegister(body){
   const isInterno=u&&u.role==='operacional';
   if(!S.registerSubTab) S.registerSubTab='plates';
   const subTabs=`
-    <div style="display:flex;gap:4px;background:var(--mid);border:1px solid var(--border);border-radius:var(--radius);padding:4px;width:fit-content;margin-bottom:1.5rem">
+    <div class="reg-subtabs" style="display:flex;gap:4px;background:var(--mid);border:1px solid var(--border);border-radius:var(--radius);padding:4px;width:fit-content;margin-bottom:1.5rem">
       <button class="tab ${S.registerSubTab==='plates'?'active':''}" onclick="setRegSubTab('plates')">🚛 Placas</button>
       <button class="tab ${S.registerSubTab==='drivers'?'active':''}" onclick="setRegSubTab('drivers')">👤 Motoristas</button>
       ${(isAdmin||isInterno)?`<button class="tab ${S.registerSubTab==='ops'?'active':''}" onclick="setRegSubTab('ops')">📍 Operações</button>`:''}
