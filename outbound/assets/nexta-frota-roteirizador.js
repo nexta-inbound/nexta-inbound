@@ -10325,7 +10325,7 @@ function _monRender() {
 // por roteirização; o analista marca/desmarca e sobe em massa. Usa os dados CONGELADOS de cada
 // arquivo salvo, igual ao 📊 Exportar Herrlog do Histórico (exportarHerrlogHistorico).
 async function enviarHerrlogFiltro() {
-  if (!_histEntriesUltimas?.length) { alert('Selecione a pasta do Histórico primeiro.'); return; }
+  if (!_histEntriesUltimas?.length) { alert('O Histórico ainda está carregando — espere a lista aparecer e clique de novo.'); return; }
   const lerData = id => {
     const v = document.getElementById(id)?.value;
     if (!v) return null;
@@ -10334,12 +10334,12 @@ async function enviarHerrlogFiltro() {
   };
   const de = lerData('hist-filtro-de'), ate = lerData('hist-filtro-ate');
   if (!de && !ate) {
-    alert('Escolha a data de Entrega no filtro do Histórico (de / até).\n\nO botão sobe as viagens de todas as roteirizações daquela entrega — sem filtro seriam todas as roteirizações da pasta.');
+    alert('Escolha antes a data de Entrega no filtro logo abaixo (de / até).\n\nO botão junta as viagens de todas as roteirizações daquela entrega — sem a data, viriam todas as roteirizações do Histórico.');
     return;
   }
   const vigentes = _histEntriesUltimas.filter(({ data }) => !data.substituidoPor && _histDataEntregaNoIntervalo(data.datasEntrega, de, ate));
   if (!vigentes.length) { alert('Nenhuma roteirização vigente com entrega nesse filtro.'); return; }
-  if (!await _histGarantirPermissao()) { alert('Permissão negada. Selecione a pasta novamente.'); return; }
+  if (!await _histGarantirPermissao()) { alert('Não consegui abrir o Histórico agora. Atualize a página (Ctrl+F5) e tente de novo.'); return; }
   const p2 = n => String(n).padStart(2, '0');
   const grupos = [], falhas = [];
   for (const { name } of vigentes) {
