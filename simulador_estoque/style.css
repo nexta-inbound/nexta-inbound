@@ -603,3 +603,9 @@ body.modo-telao .matriz-scroll{overflow-x:hidden}
 /* TQ cheio HOJE: mesmo azul do TQ cheio, piscando (usuaria, 22/12/2026: "deixa o azul anterior mesmo") */
 .matriz-risco td.cheio.cheio-hoje button{animation:pisca-cheio-hoje 1.4s ease-in-out infinite}
 @keyframes pisca-cheio-hoje{0%,100%{opacity:1}50%{opacity:.35}}
+/* Versao da Equipe aberta na Simulacao (usuaria, 22/12/2026) */
+.versao-aberta{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 12px;padding:10px 14px;border:1px solid #EEFE7A;border-radius:10px;background:#EEFE7A14;color:var(--text);font-size:13px}
+.versao-aberta button{flex:none;border:1px solid #EEFE7A;background:transparent;color:#EEFE7A;border-radius:8px;padding:6px 12px;font-weight:700;cursor:pointer}
+.versao-aberta button:hover{background:#EEFE7A;color:#111}
+.hist-botoes{white-space:nowrap}
+.hist-botoes .hist-ver{margin-left:6px;background:transparent;border:1px solid var(--border);color:var(--dim);font-size:11px}

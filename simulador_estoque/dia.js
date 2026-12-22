@@ -486,7 +486,8 @@
         <td>v${it.versao}</td>
         <td>${esc(it.autorNome || '—')}${it.motivo ? `<br><small>${esc(it.motivo)}</small>` : ''}</td>
         <td>${it.atualizadoEm ? new Date(it.atualizadoEm).toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'}) : '—'}</td>
-        <td><button type="button" data-abrir-hist="${itensHist.push(it) - 1}">Abrir</button></td>
+        <td class="hist-botoes">${(i => `<button type="button" data-abrir-hist="${i}" title="Abre na Simulação de estoques com os números de quando foi salva">Abrir</button>
+          <button type="button" class="hist-ver" data-ver-hist="${i}" title="Só consulta, exatamente como foi salva">Ver como foi salvo</button>`)(itensHist.push(it) - 1)}</td>
       </tr>`).join('')}</tbody></table>
     </details>`).join('');
   }
@@ -525,9 +526,21 @@
       </tbody></table></div>`;
     dialogoHist.showModal();
   }
+  // "Abrir" leva pra SIMULACAO com os numeros de quando foi salva, editavel (usuaria, 22/12/2026; ver versaoAberta
+  // no app.js). A janela congelada continua em "Ver como foi salvo". Sem acesso a Simulacao (perfil base) ou se o
+  // recorte nao existir mais na carga de hoje, cai na janela congelada.
+  function abrirNaSimulacao(it) {
+    let s;
+    try { s = JSON.parse(it.conteudo); } catch { alert('Não foi possível ler esta versão salva.'); return; }
+    if (window.SIM_AUTH?.profile?.perfil === 'base') { abrirVersaoSalva(it); return; }
+    abrirCenario(it.base, it.produto, s.scenario || it.cenario);
+    versaoAberta = {s, it}; select();
+    if (!versaoAberta) { trocarAba('historico'); abrirVersaoSalva(it); }
+  }
   listaHist.addEventListener('click', event => {
-    const botao = event.target.closest('[data-abrir-hist]'); if (!botao) return;
-    const it = itensHist[+botao.dataset.abrirHist]; if (it) abrirVersaoSalva(it);
+    const abrir = event.target.closest('[data-abrir-hist]'), ver = event.target.closest('[data-ver-hist]');
+    const it = itensHist[+(abrir?.dataset.abrirHist ?? ver?.dataset.verHist ?? -1)]; if (!it) return;
+    if (abrir) abrirNaSimulacao(it); else abrirVersaoSalva(it);
   });
   [campoDiaHist, campoRegiaoHist].forEach(el => el.onchange = renderHistorico);
   let atrasoHist;

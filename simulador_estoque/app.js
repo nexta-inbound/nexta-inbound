@@ -41,6 +41,23 @@ let depositosAtivos=new Set(),empresasAtivas=new Set(),modoCombinado=false;
 // todas as bases; sem produto marcado = todos; varios produtos podem ser marcados. Sem cidade ou com 2+ produtos o
 // grafico soma e a tabela fica SO' LEITURA (somenteLeitura; trava em compartilhado.js lock()).
 let produtosAtivos=new Set(),somenteLeitura=false;
+// Versao salva na equipe aberta NA SIMULACAO (usuaria, 22/12/2026: o "Abrir" da Equipe so' mostrava uma janela
+// travada; "preciso que volte pra tela de simulacao" com os numeros de quando a pessoa clicou em Salvar).
+// versaoAberta = {s: conteudo salvo, it: item da Equipe}. Enquanto aberta: a tabela usa o que foi salvo (nao a fonte
+// de hoje), da' pra editar, nada vai pro rascunho do navegador, e "Salvar na equipe" cria uma versao nova.
+// Versao de dia anterior: a tabela comeca HOJE (como sempre), com o estoque que a simulacao salva projetava pra hoje.
+let versaoAberta=null;
+function estadoDaVersao(salvo){const v=structuredClone(salvo);const d=Math.max(0,Math.round((new Date(D.date+'T12:00:00')-new Date(v.date+'T12:00:00'))/864e5));
+ if(d>0){const calc=E.calculate(v,30);v.opening=calc[d]?.opening??v.opening;for(const k of Object.keys(v.movements))v.movements[k]=[...v.movements[k].slice(d),...Array(d).fill(0)];
+  if(v.sugestaoDesde!=null)v.sugestaoDesde=Math.max(0,v.sugestaoDesde-d);v.date=D.date;}
+ delete v.sourceBaseline;return v;}
+function faixaVersao(){let el=$('versao-aberta');
+ if(!versaoAberta){if(el)el.hidden=true;return;}
+ if(!el){el=document.createElement('div');el.id='versao-aberta';el.className='versao-aberta';(document.querySelector('.cloud-bar')||document.querySelector('.filters')).after(el);
+  el.addEventListener('click',e=>{if(e.target.closest('[data-versao-sair]')){versaoAberta=null;select();message('Voltou aos dados de hoje.');}});}
+ const {it,s}=versaoAberta,quando=it.atualizadoEm?new Date(it.atualizadoEm).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+ const outroDia=s.date<D.date;
+ el.hidden=false;el.innerHTML=`<span>📂 Versão salva por <strong>${(it.autorNome||'—').replace(/[<>&]/g,'')}</strong>${quando?` em ${quando}`:''} (v${it.versao})${outroDia?' · começa hoje, com o estoque que ela projetava':''}</span><button type="button" data-versao-sair>Voltar aos dados de hoje</button>`;}
 function mergeSource(saved,current){const next=structuredClone(current),previous=saved.sourceBaseline;if(previous){for(const [k]of parameters)if(saved[k]!==previous[k])next[k]=saved[k];for(const [k]of E.rows)for(let i=0;i<30;i++)if(saved.movements[k][i]!==previous.movements[k][i])next.movements[k][i]=saved.movements[k][i];}else{for(const [k]of parameters)next[k]=saved[k];next.movements=structuredClone(saved.movements);}next.name=saved.name;if(saved.sugestaoDesde!=null)next.sugestaoDesde=saved.sugestaoDesde;return next;}
 const parameters=[['opening','Estoque inicial / abertura'],['lastro','Lastro mínimo'],['min','Estoque mínimo'],['mid','Estoque médio'],['max','Estoque máximo'],['capacity','Capacidade física']];
 function simulationToday(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
@@ -225,7 +242,7 @@ function sourceNote(k,i){const loaded=record.bi?.days[day(i)],mode=state.scenari
  }
  const field=k==='sale'?'vmd':k;if(loaded?.missingModelRow)return 'Sem linha de dados para este recorte nas fontes; valor inicial zero.';return `${D.bi?.formulas[field]??D.bi?.formulas[k]??k} · ${loaded?.[field]==null?'sem valor na fonte, considerado zero na simulação':fmt(loaded[field])+' m³ importados'} · ${day(i)}`;}
 function message(s){$('message').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('message').textContent='',7000);}
-function persist(){if(somenteLeitura){$('saved').textContent='SOMENTE LEITURA';return;}try{state.sourceBaseline=baseline;localStorage.setItem(key(),JSON.stringify(state));$('saved').textContent='SALVO NESTE NAVEGADOR';}catch{$('saved').textContent='SEM SALVAMENTO LOCAL';message('Não foi possível salvar no navegador. Exporte o JSON para guardar suas alterações.');}}
+function persist(){if(somenteLeitura){$('saved').textContent='SOMENTE LEITURA';return;}if(versaoAberta){$('saved').textContent='VERSÃO SALVA · NÃO GRAVA NO NAVEGADOR';return;}try{state.sourceBaseline=baseline;localStorage.setItem(key(),JSON.stringify(state));$('saved').textContent='SALVO NESTE NAVEGADOR';}catch{$('saved').textContent='SEM SALVAMENTO LOCAL';message('Não foi possível salvar no navegador. Exporte o JSON para guardar suas alterações.');}}
 function options(el,values){el.replaceChildren(...values.map(v=>new Option(v,v)));}
 // Cidade+deposito (pedido da usuaria, 2026-10-01: "deixa primeiro sem nenhuma selecao, e filtra cidade
 // e depois o deposito" — antes era um unico select de 'base' com tudo junto, ex. "Betim POTENCIAL").
@@ -315,6 +332,11 @@ function select(){
  else baseline=fresh(record);
  // Visao geral / varios produtos: so' a fonte, sem rascunho do navegador (a tabela nem edita nesse modo).
  state=structuredClone(baseline);if(!somenteLeitura)try{const saved=localStorage.getItem(key());if(saved){const candidate=E.validate(JSON.parse(saved));if(candidate.id===record.id&&candidate.date===D.date){state=mergeSource(candidate,baseline);}}}catch{message('Cenário local inválido ou indisponível. Abertura original carregada.');}
+ // Versao da Equipe aberta neste mesmo recorte/cenario: vale o que foi salvo (sem o transito de hoje por cima).
+ // Trocou de recorte: sai da versao.
+ if(versaoAberta&&(modoCombinado||somenteLeitura||versaoAberta.it.base!==record.base||versaoAberta.it.produto!==record.product||versaoAberta.s.scenario!==$('scenario').value))versaoAberta=null;
+ faixaVersao();
+ if(versaoAberta){state=estadoDaVersao(versaoAberta.s);state.id=record.id;E.rows.find(r=>r[0]==='sale')[1]=({VMD:'Vendas · VMD reprojetada',LE:'Vendas · LE vigente',['Pedidos em tela']:'Vendas · Pedidos em tela',Real:'Vendas · Faturamento',['Disp MIS']:'Vendas · Disp. MIS'})[state.scenario]||'Vendas';premises();render(true);$('saved').textContent='VERSÃO SALVA · NÃO GRAVA NO NAVEGADOR';return;}
  // FOB/CIF/Transferencia de hoje em diante vem SEMPRE da fonte (trânsito ao vivo), mesmo com rascunho salvo no
  // navegador (usuaria, 2026-10-29: Brasilia TECBRAS Hidratado ficou com 60 de um rascunho com 2 viagens de 60 no
  // popup — "melhor dar o refresh"). Antes so' valia com o filtro de Status da viagem ligado (2026-10-19).
@@ -897,7 +919,7 @@ $('clamp').onchange=()=>{state.clamp=$('clamp').checked;persist();render();};$('
 // Restaurar, junto da tabela) — mesma acao, so' que exposta num unico lugar agora. Exportar CSV/Salvar
 // JSON/Abrir cenario (arquivo local) nao tem mais botao na tela; o Firebase ("Salvar na equipe") segue
 // disponivel pra compartilhar cenarios com a equipe.
-function restaurarDaFonte(){avisosSugestao={};$('entrada').value='auto';if(modoCombinado){const registros=registrosSelecionados();const {baseline:combinada,openingSomado}=freshCombinado(registros);record=construirRegistroCombinado(registros,openingSomado);baseline=combinada;}else baseline=fresh(record);state=structuredClone(baseline);persist();premises();render(true);message('Recorte restaurado aos dados da fonte (origem da entrada voltou para Trânsito real).');}
+function restaurarDaFonte(){avisosSugestao={};if(versaoAberta){versaoAberta=null;faixaVersao();}$('entrada').value='auto';if(modoCombinado){const registros=registrosSelecionados();const {baseline:combinada,openingSomado}=freshCombinado(registros);record=construirRegistroCombinado(registros,openingSomado);baseline=combinada;}else baseline=fresh(record);state=structuredClone(baseline);persist();premises();render(true);message('Recorte restaurado aos dados da fonte (origem da entrada voltou para Trânsito real).');}
 $('entrada').onchange=()=>{persist();select();};
 $('reset-tabela').onclick=restaurarDaFonte;
 // Sugestao de cadencia (pedido da usuaria, 2026-10-12, a partir de uma planilha dela): preenche a linha
