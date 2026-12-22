@@ -1,6 +1,6 @@
 import { getDatabase, ref, get, onValue, runTransaction, push, set, remove, update, query as consultaRealtime, orderByChild, equalTo } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
 import { getAuth } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import { criarPastaBanco } from './historico-banco.mjs';
+import { criarPastaBanco, chaveDoArquivo } from './historico-banco.mjs';
 import { COLLECTION_PATHS } from './realtime-codec.mjs';
 import { createRealtimeReader } from './realtime-reader.mjs';
 import { createRealtimeWriter } from './realtime-writer.mjs';
@@ -160,6 +160,34 @@ export function getFirestore(app) {
     const out = {};
     lidos.forEach((s, i) => { if (s.val()) out[validos[i]] = s.val(); });
     return out;
+  };
+  // Botão 🚚 Herrlog (TESTE) no site oficial (22/12/2026): situação de todas as viagens + o estado que o robô
+  // publicou (monitoramentoHerrlogMeta/envio = {ativo, modo, prefixo, operacao, em}). Só administrador/interno.
+  window.__lerHerrlogEnviosTodos = async () => {
+    await authorize();
+    const [envios, estado] = await Promise.all([get(ref(database, 'herrlogEnvios')), get(ref(database, 'monitoramentoHerrlogMeta/envio'))]);
+    return { envios: envios.val() || {}, estado: estado.val() || null };
+  };
+  // Pedido do botão: a viagem entra (ou é atualizada) na fila com pedidoEnvioEm — o robô envia mesmo fora da
+  // janela de hoje/amanhã. viagem/eventos como TEXTO (JSON): o banco não aceita "$" em nome de campo ("Valor (R$)").
+  window.__herrlogPedirEnvio = async (itens) => {
+    const perfil = await authorize();
+    if (!['administrador', 'interno'].includes(perfil?.perfil)) throw new Error('só administrador/interno pode enviar');
+    if (!(homologacao || testeLocal || GRAVACAO_SEMANA_TESTES || PRODUCAO_LIBERADA)) throw new Error('gravação desligada nesta página');
+    const em = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const por = auth.currentUser?.email || perfil.nome || perfil.idLegado || auth.currentUser?.uid || '';
+    const upd = {};
+    (itens || []).forEach(x => {
+      if (!/^P[0-9A-Za-z_-]{1,40}$/.test(String(x?.cod || '')) || !x.arquivo) return;
+      upd['herrlogFila/' + x.cod] = {
+        arquivo: x.arquivo, chave: chaveDoArquivo(x.arquivo), carregamento: x.viagem?.['Início Previsto*'] || '',
+        viagem: JSON.stringify(x.viagem || {}), eventos: JSON.stringify(x.eventos || []),
+        atualizadoEm: em, atualizadoPor: por, pedidoEnvioEm: em, pedidoEnvioPor: por,
+      };
+    });
+    if (!Object.keys(upd).length) throw new Error('nenhuma viagem válida');
+    await update(ref(database), upd);
+    return em;
   };
   if (MOSTRAR_FAIXA_TESTES && GRAVACAO_SEMANA_TESTES && !homologacao) mostrarFaixaTestes();
   contexts.set(context, createCompatibilityApi({reader, writer,

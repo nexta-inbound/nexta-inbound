@@ -9748,6 +9748,11 @@ async function exportarHerrlogHistorico(filename) {
 // não aparecem. Linhas: as mesmas do Exportar Herrlog (_montarLinhasHerrlog).
 const HERRLOG_OUT_LOCAL = 'http://127.0.0.1:8766/herrlog';
 const HERRLOG_OUT_SO_LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+// Site oficial (22/12/2026, Amanda: "eu quero que apareça"): o botão não fala com o ajudante local — ele
+// deixa o PEDIDO na fila do banco (herrlogFila) e quem envia é o robô "Monitoramento Herrlog" do PC da
+// logística; a situação de cada viagem volta por herrlogEnvios. No localhost, ?robo testa este caminho.
+const HERRLOG_VIA_ROBO = !HERRLOG_OUT_SO_LOCAL || new URLSearchParams(location.search).has('robo');
+let _herrlogPedidos = {};    // { nº: instante do pedido feito nesta tela } — "⏳ aguardando o robô" até ele responder
 let _herrlogEnvios = null;   // { nºViagem: { situacao, motivo, codigoHerrlog, atualizadoEm, ... } } — null = não lido
 let _herrlogEstado = null;   // { modo: 'simulacao'|'envio', prefixo, operacao } — null = ajudante desligado
 let _herrlogLendo = null;
@@ -9756,9 +9761,11 @@ let _herrlogViagensModal = [];
 // Botão visível desde a abertura no localhost (o script é "defer": a página já está montada aqui).
 // Sem roteirização, o clique avisa "Execute a otimização primeiro".
 // Um botão só, no topo do Histórico (Amanda, 14/12/2026): sobe as roteirizações SALVAS do filtro de Entrega.
-if (HERRLOG_OUT_SO_LOCAL) {
+{
   const _btnHrr = document.getElementById('btn-herrlog-massa');
   if (_btnHrr) _btnHrr.style.display = '';
+}
+if (HERRLOG_OUT_SO_LOCAL) {
   // ⋯ Detalhar mais largo só no localhost, onde tem as colunas Planejado/Real (no site fica 640px — Amanda, 18/12)
   const _cardDet = document.getElementById('modal-hist-detalhe-card');
   if (_cardDet) _cardDet.style.maxWidth = '1100px';
@@ -9779,11 +9786,13 @@ window.__herrlogEnfileirar = async (nome, chave, texto) => {
     rowsViagens.forEach(rv => {
       const cod = String(rv['Código da Viagem*'] || '').trim();
       if (!/^P[0-9A-Za-z_-]{1,40}$/.test(cod)) return;
+      // viagem/eventos vão como TEXTO (JSON): o banco não aceita "$" em nome de campo e a coluna
+      // "Valor (R$)" fazia a gravação inteira ser recusada (fila vazia em 21/12/2026). O robô lê o JSON.
       entradas[cod] = {
         chave,
         carregamento: rv['Início Previsto*'] || '',
-        viagem: rv,
-        eventos: rowsEventos.filter(e => String(e['Código da Viagem*']).trim() === cod),
+        viagem: JSON.stringify(rv),
+        eventos: JSON.stringify(rowsEventos.filter(e => String(e['Código da Viagem*']).trim() === cod)),
       };
     });
   }
@@ -9812,12 +9821,19 @@ const _hrrCod = v => String(v?.['Código da Viagem*'] ?? '').trim();
 // Lê a situação de todas as viagens no ajudante. Desligado → null (sem etiquetas), e
 // não tenta de novo sozinho por 1 min (a lista do Histórico redesenha várias vezes).
 async function _herrlogLerEnvios(forcar = false) {
-  if (!HERRLOG_OUT_SO_LOCAL) return null;
   if (_herrlogEnvios && !forcar) return _herrlogEnvios;
   if (!forcar && Date.now() - _herrlogFalhouEm < 60000) return null;
   if (_herrlogLendo) return _herrlogLendo;
   _herrlogLendo = (async () => {
     try {
+      if (HERRLOG_VIA_ROBO) {
+        if (typeof window.__lerHerrlogEnviosTodos !== 'function') throw new Error('sem banco');
+        const { envios, estado } = await window.__lerHerrlogEnviosTodos();
+        // estado = o que o robô publicou (monitoramentoHerrlogMeta/envio); robô desligado → null
+        _herrlogEstado = estado?.ativo ? { modo: estado.modo, prefixo: estado.prefixo, operacao: estado.operacao, robo: true, em: estado.em } : null;
+        _herrlogEnvios = envios || {};
+        return _herrlogEnvios;
+      }
       const r = await fetch(`${HERRLOG_OUT_LOCAL}/envios`);
       const j = await r.json();
       if (!r.ok || j.erro) throw new Error(j.erro || `HTTP ${r.status}`);
@@ -9837,9 +9853,13 @@ async function _herrlogLerEnvios(forcar = false) {
 
 // Etiqueta de UMA viagem. semRegistro=true mostra "✋ não subiu automático" para quem nunca passou pelo botão.
 function _herrlogChipHtml(codigo, { semRegistro = true } = {}) {
-  if (!HERRLOG_OUT_SO_LOCAL || !_herrlogEnvios || !codigo) return '';
+  if (!_herrlogEnvios || !codigo) return '';
   const base = 'class="hrr-chip" style="display:inline-block;font-size:10px;font-weight:700;padding:1px 7px;border-radius:10px;font-family:var(--font);letter-spacing:0;white-space:normal;';
   const e = _herrlogEnvios[codigo];
+  const pedido = _herrlogPedidos[codigo];
+  if (pedido && (!e?.em || e.em < pedido)) {
+    return `<span ${base}color:#1D4ED8;background:#EFF6FF;border:1px solid #BFDBFE;" title="Pedido feito às ${new Date(pedido).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. O robô do PC da logística passa a cada ~2 min.">⏳ Aguardando o robô</span>`;
+  }
   if (!e) {
     return semRegistro
       ? `<span ${base}color:#6B7280;background:#F9FAFB;border:1px solid #E5E7EB;" title="Essa viagem não passou pelo botão 🚚 Enviar Herrlog (TESTE). Se foi para a Herrlog, foi pelo Excel (manual).">✋ Não subiu automático</span>`
@@ -9948,7 +9968,7 @@ function _herrlogResumoDetalheHtml(petIds) {
 
 // Resumo de um arquivo na lista do Histórico: quantas viagens subiram automático.
 function _herrlogTagArquivoHtml(data) {
-  if (!HERRLOG_OUT_SO_LOCAL || !_herrlogEnvios || !Array.isArray(data?.petIds) || !data.petIds.length) return '';
+  if (!_herrlogEnvios || !Array.isArray(data?.petIds) || !data.petIds.length) return '';
   const ids = [...new Set(data.petIds)];
   const sit = ids.map(id => _herrlogEnvios[id]?.situacao);
   const ok = sit.filter(s => s === 'enviado' || s === 'ja_existia').length;
@@ -10350,6 +10370,10 @@ async function abrirEnvioHerrlog(grupos) {
   });
   if (!itens.length) { alert('Nenhuma viagem para enviar nessas roteirizações.'); return; }
   await _herrlogLerEnvios(true);
+  if (!_herrlogEstado && HERRLOG_VIA_ROBO) {
+    alert('O envio automático para a Herrlog está desligado no robô "Monitoramento Herrlog" (PC da logística) — ou ele ainda não rodou com a versão nova.\n\nNada foi enviado. Enquanto isso, use o ⬇ Exportar Herrlog (Excel) de sempre.');
+    return;
+  }
   if (!_herrlogEstado) {
     alert('O ajudante da Herrlog não está ligado.\n\nNum terminal, na pasta nexta-dev, rode:\n\n    python testes/outbound/herrlog_envio_local.py\n\nEle começa em SIMULAÇÃO: monta o arquivo de cada viagem e não envia nada para a Herrlog.');
     return;
@@ -10376,9 +10400,10 @@ function _herrlogRenderModal() {
   if (!card) return;
   const est = _herrlogEstado || {};
   const prefixo = est.prefixo || 'TESTE-';
-  const faixa = est.modo === 'envio'
+  const faixa = (est.modo === 'envio'
     ? `<div style="padding:9px 12px;border-radius:9px;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;font-size:12.5px;font-weight:600;">⚠️ ENVIO REAL — as viagens marcadas entram na Herrlog de verdade (operação ${_hrrEsc(est.operacao)}), com o código <b>${_hrrEsc(prefixo)}&lt;nº&gt;</b>. Depois de conferir, cancele as viagens TESTE na Herrlog.</div>`
-    : `<div style="padding:9px 12px;border-radius:9px;background:#EEF2FF;color:#3730A3;border:1px solid #C7D2FE;font-size:12.5px;font-weight:600;">🧪 SIMULAÇÃO — nada vai para a Herrlog. O ajudante monta o arquivo de cada viagem (template oficial, código <b>${_hrrEsc(prefixo)}&lt;nº&gt;</b>) e guarda para conferência.</div>`;
+    : `<div style="padding:9px 12px;border-radius:9px;background:#EEF2FF;color:#3730A3;border:1px solid #C7D2FE;font-size:12.5px;font-weight:600;">🧪 SIMULAÇÃO — nada vai para a Herrlog. ${est.robo ? 'O robô do PC da logística monta a planilha' : 'O ajudante monta o arquivo de cada viagem'} (template oficial, código <b>${_hrrEsc(prefixo)}&lt;nº&gt;</b>) e guarda para conferência.</div>`)
+    + (est.robo ? `<div style="font-size:11.5px;color:#6B7280;margin-top:6px;">Quem envia é o robô "Monitoramento Herrlog" do PC da logística: depois de clicar, a situação de cada viagem aparece aqui em até ~2 min (🔄 reabra a janela para atualizar).</div>` : '');
   const bloqueadas = new Set(['enviado', 'ja_existia', 'incerto']);
   const linhaViagem = x => {
     const e = _herrlogEnvios?.[x.cod];
@@ -10390,7 +10415,7 @@ function _herrlogRenderModal() {
     if (x.repetido) avisos.push('⚠ nº repetido (em outra viagem desta lista) — dê um nº novo no Histórico (⋯ Detalhar) antes de enviar');
     if (x.divergencias.length) avisos.push(`📅 descarga em data diferente do pedido (${x.divergencias.map(d => `planilha ${d.dataPlanilha.slice(0, 5)} × pedido ${d.dataPedido.slice(0, 5)}`).join(', ')})`);
     if (e?.motivo && !['enviado'].includes(e.situacao)) avisos.push(e.motivo);
-    const liberar = e?.situacao === 'incerto'
+    const liberar = e?.situacao === 'incerto' && !est.robo
       ? ` <button onclick="_herrlogLiberar('${_hrrEsc(x.cod).replace(/'/g, "\\'")}')" style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;border:1px solid #FCD34D;background:#FFFBEB;color:#92400E;cursor:pointer;" title="Use só depois de conferir na Herrlog que ${_hrrEsc(prefixo + x.cod)} NÃO entrou">Conferi: não entrou → liberar</button>`
       : '';
     return `<tr style="border-top:1px solid #F3F4F6;">
@@ -10498,6 +10523,23 @@ async function _herrlogEnviarSelecionadas() {
   const btn = document.getElementById('hrr-btn-enviar');
   if (btn) { btn.disabled = true; btn.textContent = `⏳ ${real ? 'Enviando' : 'Simulando'} ${itens.length}…`; }
   const usuario = (typeof S !== 'undefined' && S?.user) ? S.user : '';
+  if (_herrlogEstado?.robo) {
+    // Site oficial: só deixa o pedido na fila; o robô do PC da logística envia (ou simula) em até ~2 min
+    try {
+      if (typeof window.__herrlogPedirEnvio !== 'function') throw new Error('banco indisponível nesta página');
+      const em = await window.__herrlogPedirEnvio(itens.map(x => ({
+        cod: x.cod, arquivo: _herrlogGruposModal[x.grupo]?.arquivo || '', viagem: x.viagem, eventos: x.eventos,
+      })));
+      itens.forEach(x => { _herrlogPedidos[x.cod] = em; });
+      showToast(`${real ? '🚚' : '🧪'} ${itens.length} viagem(ns) na fila do robô — ${real ? 'sobem' : 'são simuladas'} em até ~2 min`, true);
+      setTimeout(async () => { await _herrlogLerEnvios(true); _herrlogRenderModal(); _herrlogAtualizarTelas(); }, 150000);
+    } catch (e) {
+      alert(`Não consegui deixar o pedido na fila: ${e.message}\n\nNada foi enviado. Use o ⬇ Exportar Herrlog (Excel) de sempre.`);
+    }
+    _herrlogRenderModal();
+    _herrlogAtualizarTelas();
+    return;
+  }
   try {
     const r = await fetch(`${HERRLOG_OUT_LOCAL}/enviar`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -13945,7 +13987,7 @@ function _histRenderLista(entries) {
   if (!el) return;
   _devCarregarCacheRegistros(); // dispara em segundo plano (fire-and-forget) — re-renderiza sozinho quando chegar
   // Situação na Herrlog (TESTE, só localhost): lê uma vez e redesenha a lista quando chegar
-  if (HERRLOG_OUT_SO_LOCAL && !_herrlogEnvios && !_herrlogLendo) {
+  if (!_herrlogEnvios && !_herrlogLendo) {
     _herrlogLerEnvios().then(r => { if (r && _histEntriesUltimas?.length) _histRenderLista(_histEntriesUltimas); });
   }
   if (!entries.length) {
