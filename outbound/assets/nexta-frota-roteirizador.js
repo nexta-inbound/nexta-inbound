@@ -10402,11 +10402,20 @@ function _herrlogRenderModal() {
   const card = document.getElementById('hrr-card');
   if (!card) return;
   const est = _herrlogEstado || {};
-  const prefixo = est.prefixo || 'TESTE-';
+  const prefixo = est.prefixo ?? 'TESTE-'; // '' = robô com TESTE desligado: sobe com o nº normal
   const faixa = (est.modo === 'envio'
     ? `<div style="padding:9px 12px;border-radius:9px;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;font-size:12.5px;font-weight:600;">⚠️ ENVIO REAL — as viagens marcadas entram na Herrlog de verdade (operação ${_hrrEsc(est.operacao)}), com o código <b>${_hrrEsc(prefixo)}&lt;nº&gt;</b>. Depois de conferir, cancele as viagens TESTE na Herrlog.</div>`
     : `<div style="padding:9px 12px;border-radius:9px;background:#EEF2FF;color:#3730A3;border:1px solid #C7D2FE;font-size:12.5px;font-weight:600;">🧪 SIMULAÇÃO — nada vai para a Herrlog. ${est.robo ? 'O robô do PC da logística monta a planilha' : 'O ajudante monta o arquivo de cada viagem'} (template oficial, código <b>${_hrrEsc(prefixo)}&lt;nº&gt;</b>) e guarda para conferência.</div>`)
     + (est.robo ? `<div style="font-size:11.5px;color:#6B7280;margin-top:6px;">Quem envia é o robô "Monitoramento Herrlog" do PC da logística: depois de clicar, a situação de cada viagem aparece aqui em até ~2 min (🔄 reabra a janela para atualizar).</div>` : '');
+  // Destaque do código de TESTE (Amanda, 22/12/2026: "frisar que a viagem vai subir lá como TESTE-Pxxxxxx")
+  const exCod = _herrlogViagensModal[0]?.cod || 'P1234567';
+  const avisoTeste = prefixo
+    ? `<div style="margin-top:8px;padding:12px 14px;border-radius:10px;background:#FEF3C7;border:2px solid #F59E0B;color:#78350F;font-size:13.5px;font-weight:600;line-height:1.45;">
+        ⚠️ As viagens entram na Herrlog com o código de <b>TESTE</b>, não com o número normal:<br>
+        <span style="font-size:15px;">${_hrrEsc(exCod)} → <b style="font-family:var(--font-cond);font-size:18px;letter-spacing:.04em;background:#fff;border:1px solid #F59E0B;border-radius:6px;padding:1px 8px;">${_hrrEsc(prefixo + exCod)}</b></span>
+        <div style="font-size:11.5px;font-weight:500;margin-top:4px;">Para achar na Herrlog, procure por <b>${_hrrEsc(prefixo)}</b> + nº da viagem. Depois dos testes, as viagens ${_hrrEsc(prefixo)} precisam ser canceladas na Herrlog.</div>
+      </div>`
+    : '';
   const bloqueadas = new Set(['enviado', 'ja_existia', 'incerto']);
   const linhaViagem = x => {
     const e = _herrlogEnvios?.[x.cod];
@@ -10423,7 +10432,7 @@ function _herrlogRenderModal() {
       : '';
     return `<tr style="border-top:1px solid #F3F4F6;">
       <td style="padding:6px 6px 6px 22px;vertical-align:top;"><input type="checkbox" data-hrr-cod="${_hrrEsc(x.cod)}" data-hrr-g="${x.grupo}" ${marcada ? 'checked' : ''} ${travada ? 'disabled' : ''}/></td>
-      <td style="padding:6px 6px;vertical-align:top;font-weight:700;font-family:var(--font-cond);letter-spacing:.03em;white-space:nowrap;">${_hrrEsc(prefixo + x.cod)}</td>
+      <td style="padding:6px 6px;vertical-align:top;font-weight:700;font-family:var(--font-cond);letter-spacing:.03em;white-space:nowrap;">${prefixo ? `<span style="color:#B45309;background:#FEF3C7;border-radius:4px;padding:0 3px;">${_hrrEsc(prefixo)}</span>` : ''}${_hrrEsc(x.cod)}</td>
       <td style="padding:6px 6px;vertical-align:top;white-space:nowrap;">${_hrrEsc(x.viagem['Placa*'])}</td>
       <td style="padding:6px 6px;vertical-align:top;white-space:nowrap;">${_hrrEsc(String(x.viagem['Início Previsto*'] || '').slice(0, 16))}</td>
       <td style="padding:6px 6px;vertical-align:top;white-space:nowrap;">${nCarga} carga · ${nDesc} descarga</td>
@@ -10453,6 +10462,7 @@ function _herrlogRenderModal() {
       <button class="btn btn-sm btn-danger" onclick="document.getElementById('hrr-modal')?.remove()">Fechar</button>
     </div>
     ${faixa}
+    ${avisoTeste}
     <div style="margin:10px 0 6px;font-size:12px;color:#4B5563;">${_herrlogViagensModal.length} viagem(ns) ·
       <b style="color:#15803D;">${cont(['enviado', 'ja_existia'])} subiram</b> ·
       <b style="color:#B91C1C;">${cont(['recusado', 'pendencia'])} não subiram</b> ·
