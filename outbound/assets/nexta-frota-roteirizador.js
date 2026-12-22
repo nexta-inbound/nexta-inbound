@@ -10285,7 +10285,8 @@ function _monRender() {
     const linha = `<tr onclick="_monToggle('${_hrrEsc(x.cod).replace(/'/g, "\\'")}')" style="cursor:pointer;border-top:1px solid var(--border-dk);${s.atrasada ? 'background:rgba(220,38,38,0.04);' : ''}">
       <td style="padding:7px 8px;color:var(--text-3);">${aberta ? '▾' : '▸'}</td>
       <td style="padding:7px 8px;white-space:nowrap;"><b style="font-family:var(--font-cond);letter-spacing:.03em;">${_hrrEsc(x.cod)}</b>${s.atrasada ? ' <span title="Com atraso" style="color:#DC2626;">⏰</span>' : ''}<div style="font-size:10.5px;color:var(--text-3);">${_hrrEsc(x.terminal)}</div></td>
-      <td style="padding:7px 8px;white-space:nowrap;"><b>${_hrrEsc(x.placa)}</b>${x.eixos ? ` <span title="Quantidade de eixos do CT (cadastro de Veículos)" style="font-size:10.5px;font-weight:800;color:#1D4ED8;background:rgba(37,99,235,0.10);border:1px solid rgba(37,99,235,0.30);border-radius:99px;padding:1px 7px;margin-left:3px;">${x.eixos} eixos</span>` : ''}<div style="font-size:10.5px;color:var(--text-3);max-width:170px;overflow:hidden;text-overflow:ellipsis;">${_hrrEsc(x.transp)}</div></td>
+      <td style="padding:7px 8px;white-space:nowrap;"><b>${_hrrEsc(x.placa)}</b><div style="font-size:10.5px;color:var(--text-3);max-width:170px;overflow:hidden;text-overflow:ellipsis;">${_hrrEsc(x.transp)}</div></td>
+      <td style="padding:7px 8px;white-space:nowrap;text-align:center;" title="Quantidade de eixos do CT (cadastro de Veículos)">${x.eixos ? `<b>${x.eixos}</b>` : '<span style="color:var(--text-3);" title="Sem eixos no cadastro de Veículos">—</span>'}</td>
       <td style="padding:7px 8px;">${pill(s.status, s.entregaAtual, s.entregas.length)}</td>
       <td style="padding:7px 8px;white-space:nowrap;"><span style="font-size:11px;color:var(--text-3);">plan.</span> <b>${_monHora(s.carregPlan)}</b><div>${s.m ? realCel(s.carregEv, s.carregPlan, s.atrasoCarreg) : ''}</div></td>
       <td style="padding:7px 8px;">${prox
@@ -10302,7 +10303,7 @@ function _monRender() {
         <td style="padding:4px 8px;font-size:12px;white-space:nowrap;"><b>${_monHora(plan) || '—'}</b></td>
         <td style="padding:4px 8px;font-size:12px;">${s.m ? realCel(ev, plan, min) : '<span style="color:var(--text-3);">—</span>'}</td>
       </tr>`;
-    const detalhe = `<tr style="background:var(--bg-2, var(--bg));"><td></td><td colspan="7" style="padding:6px 8px 12px;">
+    const detalhe = `<tr style="background:var(--bg-2, var(--bg));"><td></td><td colspan="8" style="padding:6px 8px 12px;">
       ${x.motorista ? `<div style="font-size:11px;color:var(--text-3);margin-bottom:4px;">Motorista: <b>${_hrrEsc(x.motorista)}</b></div>` : ''}
       <table style="border-collapse:collapse;min-width:560px;">
         <thead><tr>${th('Parada')}${th('Local')}${th('Planejado')}${th('Real / previsão')}</tr></thead>
@@ -10317,7 +10318,7 @@ function _monRender() {
   }).join('');
   lista.innerHTML = `<div style="border:1px solid var(--border-dk);border-radius:10px;overflow:hidden;">
     <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
-      <thead style="background:var(--bg-2, var(--bg));"><tr>${th('')}${th('Viagem')}${th('Placa · Eixos · Transportadora')}${th('Ciclo logístico')}${th('Carregamento')}${th('Próxima entrega')}${th('KM previsto')}${th('Entregas')}</tr></thead>
+      <thead style="background:var(--bg-2, var(--bg));"><tr>${th('')}${th('Viagem')}${th('Placa · Transportadora')}${th('Eixos')}${th('Ciclo logístico')}${th('Carregamento')}${th('Próxima entrega')}${th('KM previsto')}${th('Entregas')}</tr></thead>
       <tbody>${corpo}</tbody>
     </table></div>
     <div style="font-size:11px;color:var(--text-3);margin-top:6px;">${linhas.length} de ${doTransp.length} viagem(ns) · atraso = mais de ${HRR_TOLERANCIA_MIN} min depois do planejado · planejado da Herrlog quando a viagem está lá, senão o da roteirização</div>`;
