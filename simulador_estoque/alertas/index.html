@@ -4,10 +4,10 @@
 <title>Nextoques | Simulador de estoques de combustíveis</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=e68fa9b200">
+<link rel="stylesheet" href="style.css?v=05441641dd">
 
 
-<script type="module" src="online.js?v=e68fa9b200"></script></head><body class="auth-pending">
+<script type="module" src="online.js?v=05441641dd"></script></head><body class="auth-pending">
 <section id="login-screen" aria-labelledby="login-title">
 <form id="login-form" class="login-box">
 <div class="brand"><svg class="brand-mark" viewBox="0 0 44 44" aria-hidden="true"><rect x="2" y="2" width="40" height="40" rx="13" fill="#152318" stroke="#8DC830" stroke-width="1.4"/><clipPath id="nxtq-tank"><circle cx="21" cy="24" r="12"/></clipPath><circle cx="21" cy="24" r="12" fill="none" stroke="#3a5a2e" stroke-width="1.4"/><g clip-path="url(#nxtq-tank)"><path d="M9 26 Q15 23 21 26 T33 26 V38 H9 Z" fill="#8DC830"/></g><path d="M8 15 L19 9 L29 13 L36 7" fill="none" stroke="#EEFE7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="1 4"/><path d="M32 7 L36 7 L36 11" fill="none" stroke="#EEFE7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Nex<span>toques</span></div>
@@ -45,14 +45,14 @@
 <label>Região<select id="semana-regiao"><option value="">Todas</option><option value="SP">SP</option><option value="MG_RJ">MG/RJ</option><option value="CO">Centro-Oeste</option></select></label>
 <label>Cidade<input id="semana-base" type="search" placeholder="Filtrar por cidade"></label>
 <label>Vendas<select id="semana-venda"><option value="VMD">VMD reprojetada</option><option value="Disp MIS">Disp. MIS</option><option value="Pedidos em tela">Pedidos em tela</option><option value="Real">Faturamento</option></select></label>
-<label>Situação<select id="semana-situacao"><option value="">Todas</option><option value="critico">Crítico</option><option value="cheio">Tanque cheio</option><option value="atencao">Atenção</option><option value="ok">OK</option></select></label>
+<label>Situação<select id="semana-situacao"><option value="">Todas</option><option value="critico">Crítico</option><option value="cheio">TQ cheio</option><option value="atencao">Atenção</option><option value="ok">OK</option></select></label>
 </div>
 <p id="semana-status" class="muted" role="status"></p>
 <div id="semana-barra" class="semana-barra"></div>
 <div class="matriz-legenda">
 <div class="critico-hoje"><b>Crítico hoje</b><span>O fechamento de <strong>hoje</strong> fica negativo ou abaixo do lastro.</span></div>
 <div class="critico"><b>Crítico de amanhã a D+5</b><span>Hoje está ok, mas em algum dia até D+5 o fechamento fica negativo ou abaixo do lastro. A célula mostra a data do primeiro dia.</span></div>
-<div class="cheio"><b>Tanque cheio</b><span>Tem caminhão chegando (hoje até D+5) que não cabe: estoque do início do dia + o que chega, somando os depósitos da cidade, passa da capacidade dos tanques. Acima do tanque sem nada chegando não é alerta.</span></div>
+<div class="cheio"><b>TQ cheio</b><span>Tem caminhão chegando (hoje até D+5) que não cabe: estoque do início do dia + o que chega, somando os depósitos da cidade, passa da capacidade dos tanques. Acima do tanque sem nada chegando não é alerta.</span></div>
 <div class="atencao"><b>Atenção</b><span>Nenhum dia crítico nem tanque cheio, mas em algum dia até D+5 o fechamento fica igual ou abaixo do estoque mínimo.</span></div>
 <div class="ok"><b>OK</b><span>Todos os dias até D+5 com fechamento acima do estoque mínimo e dentro da capacidade do tanque.</span></div>
 </div>

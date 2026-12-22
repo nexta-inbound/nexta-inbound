@@ -20,7 +20,7 @@
     critico: {rotulo: 'Crítico até D+' + DIAS_A_FRENTE, peso: 1},
     // Tanque cheio (usuaria, 15/12/2026): acima da capacidade hoje ou com risco de passar dela ate' D+5. OK fica
     // so' entre o estoque minimo e a capacidade.
-    cheio: {rotulo: 'Tanque cheio', peso: 2},
+    cheio: {rotulo: 'TQ cheio', peso: 2}, // "TQ" no lugar de "Tanque" (usuaria, 22/12/2026)
     atencao: {rotulo: 'Atenção', peso: 3},
     ok: {rotulo: 'OK', peso: 4},
   };
@@ -158,10 +158,10 @@
     // Data do dia que nao cabe embaixo; se for hoje, tudo em negrito com "hoje" (usuaria, 21/12/2026)
     if (it.situacao === 'cheio') {
       const dia = c.cheio?.dia;
-      if (!dia) return 'Tanque cheio';
+      if (!dia) return 'TQ cheio';
       return dia === iso(indiceHoje())
-        ? '<strong>Tanque cheio · hoje</strong>'
-        : `Tanque cheio · ${dataCurta(dia)}`;
+        ? '<strong>TQ cheio · hoje</strong>'
+        : `TQ cheio · ${dataCurta(dia)}`;
     }
     return it.situacao === 'critico-hoje' ? 'NOK · hoje' : `NOK · ${dataCurta(it.primeiroCritico)}`;
   }
