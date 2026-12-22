@@ -3272,27 +3272,31 @@ async function renderTabBody(){
 const MENU_OUT_RECOLHIDO_KEY="nexta_outbound_menu_recolhido";
 const MENU_OUT_SECOES_KEY="nexta_outbound_menu_secoes";
 const _MO_IC={
-  visao:'<path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/>',
   rot:'<circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8.2 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.8"/>',
-  sob:'<path d="M4.5 17.5H2V6h12.5v11.5H9.5M14.5 9.5H19l3 4v4h-2.5"/><circle cx="7" cy="17.5" r="2.2"/><circle cx="17" cy="17.5" r="2.2"/>',
+  arq:'<path d="M3 7.5a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   cad:'<rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1zM9 11h6M9 15h6"/>',
+  ind:'<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
 };
+// Ordem definida pela Amanda em 22/12/2026 (Roteirizador / Arquivos / Cadastro / Indicadores)
 function _menuOutSecoes(){
   const u=USERS_DB[S.user]||{};
   const isAdmin=u.role==="admin", isInterno=u.role==="operacional";
   return [
-    {id:"visao",rot:"Visão geral",itens:[
-      {rot:"Daily Briefing",ch:"tab:dashboard"},{rot:"KPIs Mensais",ch:"tab:kpis"},
-      {rot:"Painel de Disponibilidade",ch:"tab:today"},{rot:"Auditoria",ch:"tab:history"},{rot:"Relatórios",ch:"tab:export"}]},
     {id:"rot",rot:"Roteirizador",itens:[
-      {rot:"Pedidos",ch:"rt:pedidos"},{rot:"Otimização Rotas",ch:"rt:resultado"},{rot:"Resumo Operação",ch:"rt:mapa"},
-      {rot:"Envio Transportadora",ch:"rt:operacao"},{rot:"Dashboard",ch:"rt:dashboard_rot"},{rot:"Frete",ch:"rt:frete"},
-      {rot:"Histórico",ch:"rt:historico"},{rot:"Monitoramento",ch:"rt:monitoramento"},{rot:"Aprendizado",ch:"rt:aprendizado"}]},
-    {id:"sob",rot:"Sob demanda",itens:[{rot:"Operação sob demanda",ch:"tab:sobdemanda"}]},
-    {id:"cad",rot:"Cadastros",itens:[
-      {rot:"Terminais",ch:"rt:terminais"},{rot:"Clientes",ch:"rt:clientes"},{rot:"Veículos & Turnos",ch:"rt:veiculos"},
-      {rot:"Placas",ch:"reg:plates"},{rot:"Motoristas",ch:"reg:drivers"},{rot:"Operações",ch:"reg:ops"},
+      {rot:"Painel de Disponibilidade",ch:"tab:today"},{rot:"Pedidos",ch:"rt:pedidos"},
+      {rot:"Otimização de Rotas",ch:"rt:resultado"},{rot:"Resumo Operação",ch:"rt:mapa"},
+      {rot:"Envio Transportadora",ch:"rt:operacao"},{rot:"Monitoramento",ch:"rt:monitoramento"},
+      {rot:"Sob demanda",ch:"tab:sobdemanda"}]},
+    {id:"arq",rot:"Arquivos",itens:[
+      {rot:"Histórico",ch:"rt:historico"},{rot:"Aprendizado",ch:"rt:aprendizado"},{rot:"Relatórios",ch:"tab:export"}]},
+    {id:"cad",rot:"Cadastro",itens:[
+      {rot:"Frete",ch:"rt:frete"},{rot:"Terminais",ch:"rt:terminais"},{rot:"Clientes",ch:"rt:clientes"},
+      {rot:"Veículos & Turnos",ch:"rt:veiculos"},{rot:"Placas",ch:"reg:plates"},{rot:"Motoristas",ch:"reg:drivers"},
+      {rot:"Operações",ch:"reg:ops"},
       ...(isAdmin?[{rot:"Usuários",ch:"reg:users"}]:[]),...(isInterno?[{rot:"Transportadoras",ch:"reg:users"}]:[])]},
+    {id:"ind",rot:"Indicadores",itens:[
+      {rot:"KPIs Mensais",ch:"tab:kpis"},{rot:"Daily Briefing",ch:"tab:dashboard"},
+      {rot:"Auditoria",ch:"tab:history"},{rot:"Dashboard",ch:"rt:dashboard_rot"}]},
   ];
 }
 // Tela atual no formato das chaves do menu
