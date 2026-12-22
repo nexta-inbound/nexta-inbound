@@ -600,5 +600,6 @@ body.modo-telao .matriz-risco td button{white-space:nowrap;overflow:hidden;text-
 body.modo-telao .matriz-risco td button{padding-inline:4px}
 /* Sem barra de rolagem no telao nem por 1px de arredondamento (usuaria, 21/12/2026) */
 body.modo-telao .matriz-scroll{overflow-x:hidden}
-/* TQ cheio HOJE: azul mais escuro, letra branca (usuaria, 22/12/2026) */
-.matriz-risco td.cheio.cheio-hoje button{background:#0E5E54;color:#FFFFFF}
+/* TQ cheio HOJE: azul royal piscando, letra branca (usuaria, 22/12/2026: "muda pra outra cor... deixa ele piscando") */
+.matriz-risco td.cheio.cheio-hoje button{background:#1D4ED8;color:#FFFFFF;animation:pisca-cheio-hoje 1.4s ease-in-out infinite}
+@keyframes pisca-cheio-hoje{0%,100%{opacity:1}50%{opacity:.35}}
