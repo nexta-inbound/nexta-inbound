@@ -9809,6 +9809,7 @@ window.__herrlogEnfileirar = async (nome, chave, texto) => {
 }
 let _herrlogGruposModal = [];         // [{ arquivo, rotulo }] — roteirizações na janela de envio
 let _herrlogDesmarcadas = new Set();  // nº das viagens que o analista desmarcou (mantém depois de enviar)
+let _herrlogDestinoSel = '';          // destino escolhido no filtro da janela ('' = nenhum)
 const HERRLOG_SITUACOES = {
   enviado:    { icone: '✅', txt: 'Subiu automático',      cor: '#15803D', bg: 'rgba(22,163,74,0.10)',  borda: 'rgba(22,163,74,0.40)' },
   ja_existia: { icone: '✅', txt: 'Já estava na Herrlog',  cor: '#15803D', bg: 'rgba(22,163,74,0.10)',  borda: 'rgba(22,163,74,0.40)' },
@@ -9833,7 +9834,7 @@ async function _herrlogLerEnvios(forcar = false) {
         if (typeof window.__lerHerrlogEnviosTodos !== 'function') throw new Error('sem banco');
         const { envios, estado } = await window.__lerHerrlogEnviosTodos();
         // estado = o que o robô publicou (monitoramentoHerrlogMeta/envio); robô desligado → null
-        _herrlogEstado = estado?.ativo ? { modo: estado.modo, prefixo: estado.prefixo, operacao: estado.operacao, robo: true, em: estado.em } : null;
+        _herrlogEstado = estado?.ativo ? { modo: estado.modo, prefixo: estado.prefixo, operacao: estado.operacao, robo: true, em: estado.em, soBotao: estado.soBotao !== false } : null;
         _herrlogEnvios = envios || {};
         return _herrlogEnvios;
       }
@@ -9865,7 +9866,7 @@ function _herrlogChipHtml(codigo, { semRegistro = true } = {}) {
   }
   if (!e) {
     return semRegistro
-      ? `<span ${base}color:#6B7280;background:#F9FAFB;border:1px solid #E5E7EB;" title="Essa viagem não passou pelo botão 🚚 Enviar Herrlog (TESTE). Se foi para a Herrlog, foi pelo Excel (manual).">✋ Não subiu automático</span>`
+      ? `<span ${base}color:#6B7280;background:#F9FAFB;border:1px solid #E5E7EB;" title="Essa viagem não passou pelo botão 🚚 Enviar Herrlog (TESTE). Se foi para a Herrlog, foi pelo Excel (manual).">✋ Ainda não enviada</span>`
       : '';
   }
   const s = HERRLOG_SITUACOES[e.situacao] || { icone: '•', txt: e.situacao, cor: '#4B5563', bg: '#F3F4F6', borda: '#D1D5DB' };
@@ -10362,10 +10363,17 @@ async function abrirEnvioHerrlog(grupos) {
   const itens = [];
   grupos.forEach((g, gi) => {
     const { rowsViagens, rowsEventos, divergenciasData } = _montarLinhasHerrlog(g.resultado, g.veiculos, g.terminais);
+    // Cidades de entrega de cada viagem — filtro "Destino" da janela (Amanda, 22/12/2026: testes por destino).
+    // Mesmo nº de viagem do _montarLinhasHerrlog (petId, ou VIA<placa><n> contando só as viagens com paradas).
+    const destinosPorCod = {};
+    (g.veiculos || []).forEach(v => (g.resultado[v.id] || []).filter(vi => vi && !vi._vazio && (vi.paradas || []).length)
+      .forEach((vi, idx) => {
+        destinosPorCod[vi.petId || `VIA${v.placa}${idx + 1}`] = [...new Set(vi.paradas.map(p => String(p.pedido?.cidade || '').trim()).filter(Boolean))];
+      }));
     rowsViagens.forEach(v => {
       const cod = _hrrCod(v);
       itens.push({
-        grupo: gi, cod, viagem: v,
+        grupo: gi, cod, viagem: v, destinos: destinosPorCod[cod] || [],
         eventos: rowsEventos.filter(e => String(e['Código da Viagem*']).trim() === cod),
         divergencias: divergenciasData.filter(d => d.codViagem === cod),
       });
@@ -10387,7 +10395,9 @@ async function abrirEnvioHerrlog(grupos) {
   itens.forEach(x => { x.repetido = qtdPorCodigo[x.cod] > 1; });
   _herrlogGruposModal = grupos.map(g => ({ arquivo: g.arquivo, rotulo: g.rotulo }));
   _herrlogViagensModal = itens;
-  _herrlogDesmarcadas = new Set();
+  // Fase de testes (Amanda, 22/12/2026): a janela abre com NADA marcado — a pessoa escolhe o destino ou as viagens
+  _herrlogDesmarcadas = new Set(itens.map(x => x.cod));
+  _herrlogDestinoSel = '';
   document.getElementById('hrr-modal')?.remove();
   const modal = document.createElement('div');
   modal.id = 'hrr-modal';
@@ -10406,7 +10416,7 @@ function _herrlogRenderModal() {
   const faixa = (est.modo === 'envio'
     ? `<div style="padding:9px 12px;border-radius:9px;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;font-size:12.5px;font-weight:600;">⚠️ ENVIO REAL — as viagens marcadas entram na Herrlog de verdade (operação ${_hrrEsc(est.operacao)}), com o código <b>${_hrrEsc(prefixo)}&lt;nº&gt;</b>. Depois de conferir, cancele as viagens TESTE na Herrlog.</div>`
     : `<div style="padding:9px 12px;border-radius:9px;background:#EEF2FF;color:#3730A3;border:1px solid #C7D2FE;font-size:12.5px;font-weight:600;">🧪 SIMULAÇÃO — nada vai para a Herrlog. ${est.robo ? 'O robô do PC da logística monta a planilha' : 'O ajudante monta o arquivo de cada viagem'} (template oficial, código <b>${_hrrEsc(prefixo)}&lt;nº&gt;</b>) e guarda para conferência.</div>`)
-    + (est.robo ? `<div style="font-size:11.5px;color:#6B7280;margin-top:6px;">Quem envia é o robô "Monitoramento Herrlog" do PC da logística: depois de clicar, a situação de cada viagem aparece aqui em até ~2 min (🔄 reabra a janela para atualizar).</div>` : '');
+    + (est.robo ? `<div style="font-size:11.5px;color:#6B7280;margin-top:6px;">${est.soBotao ? '<b style="color:#374151;">Fase de testes: só sobem as viagens que você marcar aqui</b> — salvar a roteirização não sobe nada sozinho. ' : ''}Quem envia é o robô "Monitoramento Herrlog" do PC da logística: depois de clicar, a situação de cada viagem aparece aqui em até ~2 min (🔄 reabra a janela para atualizar).</div>` : '');
   // Destaque do código de TESTE (Amanda, 22/12/2026: "frisar que a viagem vai subir lá como TESTE-Pxxxxxx")
   const exCod = _herrlogViagensModal[0]?.cod || 'P1234567';
   const avisoTeste = prefixo
@@ -10434,6 +10444,7 @@ function _herrlogRenderModal() {
       <td style="padding:6px 6px 6px 22px;vertical-align:top;"><input type="checkbox" data-hrr-cod="${_hrrEsc(x.cod)}" data-hrr-g="${x.grupo}" ${marcada ? 'checked' : ''} ${travada ? 'disabled' : ''}/></td>
       <td style="padding:6px 6px;vertical-align:top;font-weight:700;font-family:var(--font-cond);letter-spacing:.03em;white-space:nowrap;">${prefixo ? `<span style="color:#B45309;background:#FEF3C7;border-radius:4px;padding:0 3px;">${_hrrEsc(prefixo)}</span>` : ''}${_hrrEsc(x.cod)}</td>
       <td style="padding:6px 6px;vertical-align:top;white-space:nowrap;">${_hrrEsc(x.viagem['Placa*'])}</td>
+      <td style="padding:6px 6px;vertical-align:top;max-width:200px;">${_hrrEsc(x.destinos.join(' · ') || '—')}</td>
       <td style="padding:6px 6px;vertical-align:top;white-space:nowrap;">${_hrrEsc(String(x.viagem['Início Previsto*'] || '').slice(0, 16))}</td>
       <td style="padding:6px 6px;vertical-align:top;white-space:nowrap;">${nCarga} carga · ${nDesc} descarga</td>
       <td style="padding:6px 6px;vertical-align:top;">${_herrlogChipHtml(x.cod) || ''}${liberar}
@@ -10447,7 +10458,7 @@ function _herrlogRenderModal() {
     const subiram = doGrupo.filter(x => ['enviado', 'ja_existia'].includes(_herrlogEnvios?.[x.cod]?.situacao)).length;
     return `<tr style="background:#F9FAFB;border-top:2px solid #E5E7EB;">
       <td style="padding:7px 6px;"><input type="checkbox" data-hrr-grupo="${gi}" title="Marcar/desmarcar esta roteirização inteira"/></td>
-      <td colspan="5" style="padding:7px 6px;font-size:12px;"><b>Roteirização ${_hrrEsc(g.rotulo)}</b>
+      <td colspan="6" style="padding:7px 6px;font-size:12px;"><b>Roteirização ${_hrrEsc(g.rotulo)}</b>
         <span style="color:#6B7280;"> · ${doGrupo.length} viagem(ns)${subiram ? ` · ${subiram} já subiram` : ''}</span></td>
     </tr>${doGrupo.map(linhaViagem).join('')}`;
   }).join('');
@@ -10472,11 +10483,22 @@ function _herrlogRenderModal() {
     <div style="display:flex;gap:6px;margin:0 0 6px;">
       <button id="hrr-desmarcar" class="btn btn-sm" style="font-size:11px;padding:3px 10px;" title="Tira a marca de todas — depois marque só as que quer subir">☐ Desmarcar todas</button>
       <button id="hrr-marcar" class="btn btn-sm" style="font-size:11px;padding:3px 10px;" title="Marca todas as que podem subir">☑ Marcar todas</button>
+      <label style="display:flex;align-items:center;gap:6px;margin-left:10px;font-size:12px;font-weight:700;color:#374151;">📍 Destino:
+        <select id="hrr-destino" style="font-size:12px;padding:3px 6px;border:1px solid #D1D5DB;border-radius:6px;background:#fff;color:#111827;" title="Marca só as viagens que entregam nessa cidade (as outras ficam desmarcadas)">
+          <option value="">— escolha para marcar —</option>
+          ${(() => {
+            const cont = {};
+            _herrlogViagensModal.forEach(x => x.destinos.forEach(d => { cont[d] = (cont[d] || 0) + 1; }));
+            return Object.keys(cont).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+              .map(d => `<option value="${_hrrEsc(d)}"${d === _herrlogDestinoSel ? ' selected' : ''}>${_hrrEsc(d)} (${cont[d]})</option>`).join('');
+          })()}
+        </select>
+      </label>
     </div>
     <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
       <thead><tr style="text-align:left;color:#6B7280;font-size:11px;text-transform:uppercase;letter-spacing:.04em;">
         <th style="padding:4px 6px;"><input type="checkbox" data-hrr-todas title="Marcar/desmarcar todas"/></th>
-        <th style="padding:4px 6px;">Código na Herrlog</th><th style="padding:4px 6px;">Placa</th><th style="padding:4px 6px;">Início previsto</th>
+        <th style="padding:4px 6px;">Código na Herrlog</th><th style="padding:4px 6px;">Placa</th><th style="padding:4px 6px;">Destino</th><th style="padding:4px 6px;">Início previsto</th>
         <th style="padding:4px 6px;">Eventos</th><th style="padding:4px 6px;">Situação</th>
       </tr></thead>
       <tbody>${linhas}</tbody>
@@ -10519,6 +10541,16 @@ function _herrlogRenderModal() {
   card.querySelector('input[data-hrr-todas]')?.addEventListener('change', e => { marcar(viagensLivres(), e.target.checked); sincronizar(); });
   card.querySelector('#hrr-desmarcar')?.addEventListener('click', () => { marcar(viagensLivres(), false); sincronizar(); });
   card.querySelector('#hrr-marcar')?.addEventListener('click', () => { marcar(viagensLivres(), true); sincronizar(); });
+  // Destino: marca SÓ as viagens que entregam na cidade escolhida (as demais ficam desmarcadas)
+  card.querySelector('#hrr-destino')?.addEventListener('change', e => {
+    _herrlogDestinoSel = e.target.value;
+    if (!_herrlogDestinoSel) return;
+    viagensLivres().forEach(i => {
+      const x = _herrlogViagensModal.find(y => y.cod === i.getAttribute('data-hrr-cod'));
+      marcar([i], !!x?.destinos.includes(_herrlogDestinoSel));
+    });
+    sincronizar();
+  });
   sincronizar();
 }
 

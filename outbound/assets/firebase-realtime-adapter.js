@@ -149,7 +149,11 @@ export function getFirestore(app) {
     Object.keys(antes).forEach(cod => { if (!entradas[cod]) upd['herrlogFila/' + cod] = null; });
     const em = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
     const por = auth.currentUser?.email || perfil.nome || perfil.idLegado || auth.currentUser?.uid || '';
-    Object.entries(entradas).forEach(([cod, e]) => { upd['herrlogFila/' + cod] = { ...e, arquivo, atualizadoEm: em, atualizadoPor: por }; });
+    // Salvar de novo não apaga um pedido do botão 🚚 Herrlog (TESTE) que o robô ainda não atendeu (22/12/2026)
+    Object.entries(entradas).forEach(([cod, e]) => {
+      const ped = antes[cod]?.pedidoEnvioEm ? { pedidoEnvioEm: antes[cod].pedidoEnvioEm, pedidoEnvioPor: antes[cod].pedidoEnvioPor || '' } : {};
+      upd['herrlogFila/' + cod] = { ...e, ...ped, arquivo, atualizadoEm: em, atualizadoPor: por };
+    });
     if (Object.keys(upd).length) await update(ref(database), upd);
   };
   // Resultado dos envios automáticos (gravado só pelo robô) — etiquetas e aba Monitoramento
