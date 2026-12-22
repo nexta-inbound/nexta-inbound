@@ -395,7 +395,9 @@
     const linhaCidade = cid => `<tr><th>${esc(cid)}</th>${colunas.map(([p]) => {
         const c = celulas.get(`${cid}|${p}`);
         if (!c || !passaSituacao(c)) return '<td class="vazio">—</td>';
-        return `<td class="${c.pior.situacao}"><button type="button" data-abrir="${esc(c.pior.registro.base)}|${esc(p)}" data-celula="${esc(`${cid}|${p}`)}" aria-label="${esc(`${cid} · ${p}: ${SITUACOES[c.pior.situacao].rotulo}`)}">${textoCelula(c)}</button></td>`;
+        // TQ cheio HOJE: azul mais escuro com letra branca (usuaria, 22/12/2026)
+        const cheioHoje = c.pior.situacao === 'cheio' && c.cheio?.dia === iso(indiceHoje());
+        return `<td class="${c.pior.situacao}${cheioHoje ? ' cheio-hoje' : ''}"><button type="button" data-abrir="${esc(c.pior.registro.base)}|${esc(p)}" data-celula="${esc(`${cid}|${p}`)}" aria-label="${esc(`${cid} · ${p}: ${SITUACOES[c.pior.situacao].rotulo}`)}">${textoCelula(c)}</button></td>`;
       }).join('')}</tr>`;
     tabela.innerHTML = `<thead><tr><th>Cidade / produto</th>${colunas.map(([, rotulo]) => `<th>${esc(rotulo)}</th>`).join('')}</tr></thead><tbody>`
       + REGIONAIS.map(([codigo, rotulo]) => {

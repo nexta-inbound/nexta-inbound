@@ -102,7 +102,8 @@
     // de uma vez todos os terminais alterados. Fica fixo no topo ao rolar.
     const algumEditavel = cidade.terminais.some(t => terminalVisivel(t) && cloud.canEditAbertura(t.empDep));
     $('ab-cidade').innerHTML = `<div class="ab-cidade-topo"><h3>${esc(cidade.cidade)}</h3>${algumEditavel
-      ? `<button type="button" class="ab-salvar" id="ab-salvar-cidade" ${pendentes.size ? '' : 'disabled'}>Salvar ${esc(cidade.cidade)}</button>` : ''}</div>`
+      // Sempre liberado (usuaria, 22/12/2026): salvar sem mudar nada tambem vale — "avaliei e esta' tudo certo".
+      ? `<button type="button" class="ab-salvar" id="ab-salvar-cidade">Salvar ${esc(cidade.cidade)}</button>` : ''}</div>`
       + cidade.terminais.filter(terminalVisivel).map(t => {
       const pode = cloud.canEditAbertura(t.empDep), ult = ultimaAtualizacao(t);
       let unidadeAtual = null, linhas = '';
@@ -156,11 +157,14 @@
     return linhas.some(l => Object.values(l.valores).some(v => Number.isNaN(v))) ? null : {t, linhas};
   }
 
-  // Salva de uma vez todos os terminais alterados da cidade aberta, com UM aviso so' (vazios + diferencas >10%).
+  // Salva de uma vez TODOS os terminais da cidade aberta que a pessoa pode editar — alterados ou nao (usuaria,
+  // 22/12/2026: "se alguma pessoa clicou no botao pra Salvar, independentemente de ser 0 ou qlq outro valor,
+  // considerar o valor que estiver no simulador"). Terminal sem mudanca e' regravado igual (sem linha no historico,
+  // ver salvarAberturaTerminal), so' com quem salvou e quando. UM aviso so' (vazios + diferencas >10%).
   async function salvarCidade() {
     const cidade = layout.cidades.find(c => c.aba === cidadeAberta);
-    const alvos = (cidade?.terminais || []).filter(t => terminalVisivel(t) && cloud.canEditAbertura(t.empDep) && pendentes.has(t.empDep));
-    if (!alvos.length) { status('Nenhuma alteração para salvar.'); return; }
+    const alvos = (cidade?.terminais || []).filter(t => terminalVisivel(t) && cloud.canEditAbertura(t.empDep));
+    if (!alvos.length) { status('Nenhum terminal desta cidade liberado para o seu acesso.'); return; }
     const lotes = alvos.map(coletar);
     if (lotes.some(l => !l)) { status('Há valores inválidos: use apenas números inteiros (negativo só na Abertura Dia).', true); return; }
     // Qualquer abertura de combustivel zerada/em branco (usuaria, 2026-11-10: antes so' avisava com o terminal
