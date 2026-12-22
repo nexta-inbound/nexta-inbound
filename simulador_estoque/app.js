@@ -52,7 +52,7 @@ let produtosAtivos=new Set(),somenteLeitura=false;
 function estadoDaVersao(salvo){const v=structuredClone(salvo);delete v.sourceBaseline;return v;}
 function faixaVersao(){let el=$('versao-aberta');
  if(!versaoAberta){if(el)el.hidden=true;return;}
- if(!el){el=document.createElement('div');el.id='versao-aberta';el.className='versao-aberta';(document.querySelector('.cloud-bar')||document.querySelector('.filters')).after(el);
+ if(!el){el=document.createElement('div');el.id='versao-aberta';el.className='versao-aberta';el.dataset.aba='simulacao';(document.querySelector('.cloud-bar')||document.querySelector('.filters')).after(el);
   el.addEventListener('click',e=>{if(e.target.closest('[data-versao-sair]')){versaoAberta=null;select();message('Voltou aos dados de hoje.');}});}
  const {it,s}=versaoAberta,quando=it.atualizadoEm?new Date(it.atualizadoEm).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
  const outroDia=s.date<D.date,diaSalvo=new Date(s.date+'T12:00:00').toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
