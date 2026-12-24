@@ -670,9 +670,9 @@
   const pad = n => String(n).padStart(2, "0");
   const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const hojeStr = () => ymd(new Date());
-  const amanhaStr = () => { const d = new Date(); d.setDate(d.getDate() + 1); return ymd(d); };
-  // Última data de faturamento aceita ao abrir chamado: amanhã (D+1); na sexta e no sábado, até a segunda-feira
-  const maxFaturamentoStr = () => { const d = new Date(), dow = d.getDay(); d.setDate(d.getDate() + (dow === 5 ? 3 : dow === 6 ? 2 : 1)); return ymd(d); };
+  // Última data de faturamento aceita ao abrir chamado: até D+5, qualquer dia da semana (domingo segue bloqueado por ehDomingo)
+  const DIAS_MAX_FATURAMENTO = 5;
+  const maxFaturamentoStr = () => { const d = new Date(); d.setDate(d.getDate() + DIAS_MAX_FATURAMENTO); return ymd(d); };
   const diaSemana = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("pt-BR", { weekday: "long" }); };
   // Domingo não tem faturamento: o formulário de novo chamado recusa a data e já sugere amanhã, ou a segunda se amanhã for domingo
   const ehDomingo = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d).getDay() === 0; };
@@ -733,7 +733,7 @@
     return `${Math.floor(min / 1440)} d`;
   }
   // Lista de clientes do chamado ({ nome, segmento, modal, volume }). Chamados antigos tinham um cliente só, em campos soltos.
-  // Tipo do pedido na abertura: D0 = faturamento no mesmo dia, D+1 = no dia seguinte (D+2/D+3: sexta ou sábado pedindo para segunda).
+  // Tipo do pedido na abertura: D0 = faturamento no mesmo dia, D+1 = no dia seguinte, e assim por diante até D+5.
   // Chamados antigos gravaram "D-0"/"D-1" (dias antes do faturamento); exibidos no formato novo.
   const tipoDe = c => ({ "D-0": "D0", "D-1": "D+1" })[c.tipo] || c.tipo || "—";
   function clientesDe(c) {
@@ -2242,8 +2242,7 @@
       const dd = difDias(v.dataEntrega);
       const maxFat = maxFaturamentoStr();
       if (dd < 0 || v.dataEntrega > maxFat) {
-        err.textContent = maxFat === amanhaStr() ? "O faturamento precisa ser hoje (D0) ou amanhã (D+1)."
-          : `O faturamento precisa ser entre hoje (D0) e ${diaSemana(maxFat)}, ${fmtData(maxFat)} (D+${difDias(maxFat)}).`;
+        err.textContent = `O faturamento precisa ser entre hoje (D0) e ${diaSemana(maxFat)}, ${fmtData(maxFat)} (D+${difDias(maxFat)}).`;
         return;
       }
       if (ehDomingo(v.dataEntrega)) { err.textContent = "Não há faturamento no domingo. Escolha outra data."; data.focus(); return; }
