@@ -1685,7 +1685,9 @@
   .est-status.em_analise { background: var(--accent2-dim); color: var(--accent2); }
   .est-status.aguardando_transportador { background: var(--danger-dim); color: var(--danger); }
   .est-status.concluida { background: var(--success-dim); color: var(--success); }
+  .est-status.recusada { background: transparent; color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
   .est-status.cancelada { background: var(--surface); color: var(--text-muted); }
+  .est-titulo-decisao { font-size: 11px; color: var(--text-muted); margin-bottom: 4px; }
 
   /* ── ACESSO POR ABA (perfis/<uid>/abas — ver aplicarAbasDoPerfil) ──
      Aba sem acesso some do menu; aba "só visualização" esconde os botões que gravam.
@@ -4862,6 +4864,7 @@
         <option value="em_analise">Em análise</option>
         <option value="aguardando_transportador">Aguardando transportador</option>
         <option value="concluida">Concluída</option>
+        <option value="recusada">Recusada</option>
         <option value="cancelada">Cancelada</option>
       </select>
       <select class="filter-input" id="estMes" onchange="renderEstadias()" style="width:200px" title="Mês em que a viagem terminou"><option value="">Todos os meses</option></select>
@@ -21099,12 +21102,15 @@ function recalcularDescargaPorLeadtime(v) {
 
 // ── ESTADIA — regra oficial: especificação funcional "Estadias" da equipe Nexta ──
 // (decisão do usuário 07/12/2026; substitui o cálculo por hora do contrato 2.4.1)
-// Diária fechada, contada da PROGRAMAÇÃO vigente do local (carregamento na origem, descarga no
-// destino), não da chegada real:
+// Diária fechada. A conta começa na chegada real ou na PROGRAMAÇÃO vigente do local (carregamento na
+// origem, descarga no destino), o que vier mais tarde (decisão do usuário 23/12/2026; antes contava
+// sempre da programação, e o atrasado ganhava horas em que ainda não estava lá):
 //  - chegou antes da programação: espera a janela sem custo (a contagem começa na programação);
-//  - as primeiras 24h são franquia; passou delas, 1 diária; cada 24h completas a mais, mais 1 diária
-//    ("será cobrada uma nova diária quando completar as próximas 24h ... até o último minuto"):
-//    24h01–48h00 = 1 diária, 48h01–72h00 = 2... (leitura B do documento, escolhida pelo usuário);
+//  - chegou depois: a permanência é saída − chegada;
+//  - as primeiras 24h são franquia; depois delas, 1 diária a cada 24h COMPLETAS de estadia ("será cobrado
+//    uma nova diária quando completar as próximas 24hs ... até o último minuto"; não completar "as próximas
+//    24 horas" é motivo de reprovação): 48h00–71h59 = 1 diária, 72h00–95h59 = 2... Pedido do usuário
+//    23/12/2026, só pelo texto da especificação (antes uma fração de 24h já gerava diária);
 //  - domingo e os dias de DSR da viagem não contam: as horas deles dentro da permanência saem da
 //    conta (sábado conta normal se não for DSR — decisão do usuário 07/12);
 //  - chegada real mais de 3h depois da programação (tolerância, decisão 07/12) = atraso do
@@ -21116,7 +21122,7 @@ function recalcularDescargaPorLeadtime(v) {
 // ajustarDataHoraDescarga). O valor da diária é por transportador.
 const REGRA_ESTADIA = {
   franquiaHoras: 24,          // até aqui (inclusive) não há estadia
-  diariaHoras: 24,            // cada diária cobre 24h, até o último minuto
+  diariaHoras: 24,            // cada diária exige 24h completas de estadia (fração não gera)
   toleranciaAtrasoHoras: 3,   // chegada até 3h depois da programação ainda é "no horário"
 };
 const NOMES_DIAS_SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
@@ -21183,7 +21189,7 @@ function calcularEstadia({ programacao = null, apresentacao, saida, local, diasS
 
   let inicio, ajusteInicio = '';
   if (prog) {
-    inicio = new Date(prog);
+    inicio = new Date(Math.max(prog.getTime(), ap.getTime()));
   } else if (local === 'destino') {
     inicio = ajustarDataHoraDescarga(ap);
     if (inicio.getTime() !== ap.getTime()) ajusteInicio = ajustarDataHoraDescarga.motivo;
@@ -21197,14 +21203,14 @@ function calcularEstadia({ programacao = null, apresentacao, saida, local, diasS
   const minutosDescanso = descansos.reduce((s, d) => s + d.minutos, 0);
   const minutosConsiderados = Math.max(0, minutosPermanencia - minutosDescanso);
   const franquia = regra.franquiaHoras * 60;
-  const diariasBrutas = minutosConsiderados > franquia ? Math.ceil((minutosConsiderados - franquia) / (regra.diariaHoras * 60)) : 0;
+  const diariasBrutas = Math.max(0, Math.floor((minutosConsiderados - franquia) / (regra.diariaHoras * 60)));
   const diariasDescontadas = atrasado && diariasBrutas > 0 ? 1 : 0;
   const diarias = diariasBrutas - diariasDescontadas;
   const valor = Number(valorDiaria);
   const vd = valorDiaria === null || valorDiaria === undefined || valorDiaria === '' || !isFinite(valor) ? null : valor;
   return {
     ok: true, local, regra: { ...regra }, diasSemCobranca: [...diasSemCobranca],
-    programacao: prog, apresentacao: ap, saida: sa, inicio, contaDaProgramacao: !!prog, ajusteInicio,
+    programacao: prog, apresentacao: ap, saida: sa, inicio, contaDaProgramacao: !!prog && ap <= prog, ajusteInicio,
     minutosAtraso, atrasado,
     horasPermanencia: minutosPermanencia / 60,
     descansos: descansos.map(d => ({ data: d.data, horas: d.minutos / 60 })),
@@ -25385,7 +25391,9 @@ function exportarHistoricoOfertas() {
 //     fimViagem, prazo, diasSemCobranca, viagem: { origem, base, destino, ... },
 //     locais: { origem|destino: { solicitado, programacao, apresentacaoHerrlog, saidaHerrlog,
 //               apresentacaoInformada, saidaInformada, justificativa, diariasCalculadas, valorCalculado,
-//               decisao: { resultado, diariasAprovadas, valorDiaria, valorAprovado, motivo, porUid, porNome, em } } },
+//               decisao: { resultado, diariasAprovadas, valorDiaria, valorAprovado, motivo, porUid, porNome, em },
+//               defesa: { texto, em, porUid, porNome, decisaoAnterior: {decisão contestada},
+//                         pedidoAnterior: {pedido como estava quando foi reprovado} } } },
 //     mensagens: { <push>: { autorUid, autorNome, autorTipo, texto, em } },
 //     historico: { <push>: { acao, em, porUid, porNome } } }
 // "apresentacao*" = chegada real (entrada no pátio ou no local). Horários: 'AAAA-MM-DDTHH:mm' no
@@ -25393,11 +25401,15 @@ function exportarHistoricoOfertas() {
 // Fica fora de sessoes/*/viagens de propósito: pedir ou avaliar estadia não mexe na viagem (nem no
 // viagensIndice). A tela da equipe recalcula sempre pela programação atual da viagem, pela Herrlog,
 // pelo DSR e pelo valor da diária do cadastro; o que o transportador grava é só o pedido dele. Sem
-// anexos nem contestação por enquanto (decisões do usuário 07/12): justificativa por local e mensagens.
+// anexos por enquanto (decisão do usuário 07/12): justificativa por local e mensagens.
+// Defesa (pedido do usuário 21/12/2026): local reprovado dá direito a uma defesa do transportador. Ela
+// arquiva a decisão contestada e o pedido como estava, tira a decisão do local e volta a solicitação
+// para "Em análise"; depois de enviada não muda (complemento vai pela conversa). Sem prazo próprio.
 const STATUS_ESTADIA = {
   em_analise: 'Em análise',
   aguardando_transportador: 'Aguardando transportador',
   concluida: 'Concluída',
+  recusada: 'Recusada', // todos os locais pedidos reprovados (ver statusPelasDecisoesEstadia)
   cancelada: 'Cancelada',
 };
 const LOCAIS_ESTADIA = { origem: 'Origem — carregamento', destino: 'Destino — descarga' };
@@ -25415,7 +25427,7 @@ let estadias = {};            // { [idViagem]: registro }
 let estadiasCarregadas = false;
 let estadiasErro = '';
 let valoresDiariaEstadia = {}; // { [nomeTransportador]: valor da diária }
-let _estModal = null;         // { id, v, mon, sujo } — solicitação aberta no modal
+let _estModal = null;         // { id, v, mon, sujo, defesa } — solicitação aberta no modal (defesa: escrevendo a defesa)
 let _estFiltradas = [];       // o que está na tabela (exportação)
 
 function _estAgoraUtc() { return new Date().toISOString(); }
@@ -25467,6 +25479,80 @@ function badgeStatusEstadia(status) {
 function locaisSolicitadosEstadia(reg) {
   return Object.keys(LOCAIS_ESTADIA).filter(l => reg?.locais?.[l]?.solicitado === true);
 }
+
+// Status de uma solicitação com todos os locais decididos.
+function statusPelasDecisoesEstadia(decisoes) {
+  return decisoes.every(d => d?.resultado === 'reprovada') ? 'recusada' : 'concluida';
+}
+
+// Até 21/12/2026 a solicitação toda reprovada era gravada como "concluida": na leitura vira "recusada".
+function normalizarEstadia(reg) {
+  if (reg?.status !== 'concluida') return reg;
+  const locais = locaisSolicitadosEstadia(reg);
+  if (!locais.length) return reg;
+  return { ...reg, status: statusPelasDecisoesEstadia(locais.map(l => reg.locais[l].decisao)) };
+}
+
+// Prazo da defesa (especificação: "a apresentação da defesa para os casos reprovadas devem ser reenviadas em 2 uteis
+// dias pelo transportador"; pedido do usuário 23/12/2026): até o fim do 2º dia útil depois do dia da reprovação. Dia
+// útil = seg a sex fora dos feriados nacionais (FERIADOS_NACIONAIS_PADRAO, a lista do prazo de aceite). Só a página
+// confere, como o prazo do dia 15: a regra do banco não calcula dias úteis. Vencido, a equipe ainda reabre pelo
+// "Desfazer decisão" (a nova reprovação abre outro prazo).
+const ESTADIA_DEFESA_DIAS_UTEIS = 2;
+function prazoDefesaEstadia(decisaoEm) {
+  const d = _dataValida(decisaoEm);
+  if (!d) return null;
+  const fim = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+  for (let uteis = 0; uteis < ESTADIA_DEFESA_DIAS_UTEIS;) {
+    fim.setDate(fim.getDate() + 1);
+    if (fim.getDay() !== 0 && fim.getDay() !== 6 && !FERIADOS_NACIONAIS_PADRAO[isoLocal(fim)]) uteis++;
+  }
+  return fim;
+}
+
+// Locais reprovados ainda sem defesa (uma por local), dentro ou fora do prazo.
+function _locaisReprovadosSemDefesaEstadia(reg) {
+  if (reg?.status !== 'recusada' && reg?.status !== 'concluida') return [];
+  return locaisSolicitadosEstadia(reg).filter(l => reg.locais[l].decisao?.resultado === 'reprovada' && !reg.locais[l].defesa);
+}
+
+function _defesaNoPrazoEstadia(reg, local) {
+  const prazo = prazoDefesaEstadia(reg.locais[local].decisao.em);
+  return !prazo || Date.now() <= prazo.getTime();
+}
+
+// Locais que o transportador ainda pode defender: reprovados, sem defesa e no prazo.
+function locaisParaDefesaEstadia(reg) {
+  return _locaisReprovadosSemDefesaEstadia(reg).filter(l => _defesaNoPrazoEstadia(reg, l));
+}
+
+// Prazo mais próximo entre os locais que ainda podem ser defendidos (Date ou null).
+function prazoDefesaMaisProximoEstadia(reg) {
+  const prazos = locaisParaDefesaEstadia(reg).map(l => prazoDefesaEstadia(reg.locais[l].decisao.em)).filter(Boolean);
+  return prazos.length ? new Date(Math.min(...prazos.map(d => d.getTime()))) : null;
+}
+
+// Locais com defesa apresentada, à espera da nova decisão.
+function locaisEmDefesaEstadia(reg) {
+  return locaisSolicitadosEstadia(reg).filter(l => reg.locais[l].defesa && !reg.locais[l].decisao);
+}
+
+function temDefesaEstadia(reg) {
+  return locaisSolicitadosEstadia(reg).some(l => reg.locais[l].defesa);
+}
+
+// Complemento do status na tabela, no modal e no botão da linha.
+function notaDefesaEstadia(reg) {
+  if (locaisEmDefesaEstadia(reg).length) return isTransportador() ? 'defesa em análise' : 'defesa do transportador';
+  if (locaisParaDefesaEstadia(reg).length) {
+    const ate = prazoDefesaMaisProximoEstadia(reg);
+    return (isTransportador() ? 'cabe defesa' : 'defesa possível') + (ate ? ` até ${fmtDiaEstadia(ate)}` : '');
+  }
+  if (temDefesaEstadia(reg)) return 'após defesa';
+  return isTransportador() && _locaisReprovadosSemDefesaEstadia(reg).length ? 'prazo da defesa encerrado' : '';
+}
+
+function _estNoLocal(local) { return local === 'origem' ? 'na origem' : 'no destino'; }
 
 function diasSemCobrancaRegistro(reg) {
   const dias = Array.isArray(reg?.diasSemCobranca) ? reg.diasSemCobranca.filter(d => Number.isInteger(d)) : [];
@@ -25565,14 +25651,14 @@ function configurarListenerEstadias() {
   if (isTransportador() && !nome) { estadiasCarregadas = true; return; }
   const desde = new Date(Date.now() - ESTADIA_JANELA_EQUIPE_DIAS * 86400000).toISOString();
   const assinatura = window._fb.ouvirEstadias(nome, desde, {
-    onAdded: (id, dados) => { estadias[id] = dados; _agendarRefreshEstadias(id); },
-    onChanged: (id, dados) => { estadias[id] = dados; _agendarRefreshEstadias(id); },
+    onAdded: (id, dados) => { estadias[id] = normalizarEstadia(dados); _agendarRefreshEstadias(id); },
+    onChanged: (id, dados) => { estadias[id] = normalizarEstadia(dados); _agendarRefreshEstadias(id); },
     onRemoved: (id) => { delete estadias[id]; _agendarRefreshEstadias(id); },
   });
   window._fbUnsubEstadias = assinatura.parar;
   assinatura.inicial.then(dados => {
     if (dados === null) return;
-    estadias = dados || {};
+    estadias = Object.fromEntries(Object.entries(dados || {}).map(([id, reg]) => [id, normalizarEstadia(reg)]));
     estadiasCarregadas = true;
     Object.keys(estadias).forEach(id => _estIdsMudados.add(id));
     atualizarTelasEstadia();
@@ -25601,14 +25687,14 @@ function atualizarTelasEstadia() {
   }
 }
 
-const TEXTO_REGRA_ESTADIA = 'Conta da programação (chegada antes dela não gera custo); as primeiras 24h são franquia; passou disso, 1 diária, e mais 1 a cada 24h completas. Domingo e DSR não contam. Chegada mais de 3h depois da programação: a 1ª diária não é paga.';
+const TEXTO_REGRA_ESTADIA = 'Conta da chegada; quem chega antes da programação conta da programação (a espera antecipada não gera custo); as primeiras 24h são franquia; depois delas, 1 diária a cada 24h completas (menos de 24h além da franquia não gera diária). Domingo e DSR não contam. Chegada mais de 3h depois da programação: a 1ª diária não é paga.';
 
 function aplicarRotulosEstadias(transportador) {
   const titulo = document.getElementById('estTitulo');
   const sub = document.getElementById('estSub');
   if (titulo) titulo.textContent = transportador ? 'Minhas Estadias' : 'Estadias';
   if (sub) sub.textContent = transportador
-    ? `Peça estadia das viagens finalizadas até o dia 15 do mês seguinte ao fim da viagem e acompanhe a análise da Nexta. ${TEXTO_REGRA_ESTADIA}`
+    ? `Peça estadia das viagens finalizadas até o dia 15 do mês seguinte ao fim da viagem e acompanhe a análise da Nexta. Se um local for reprovado, você pode apresentar uma defesa em até ${ESTADIA_DEFESA_DIAS_UTEIS} dias úteis. ${TEXTO_REGRA_ESTADIA}`
     : `Pedidos de estadia dos transportadores. ${TEXTO_REGRA_ESTADIA}`;
   atualizarRotuloAbaEstadias(transportador);
 }
@@ -25675,8 +25761,9 @@ function renderBotaoEstadiaLinha(v) {
   const estilo = 'padding:4px 8px;font-size:11px';
   const reg = estadias[v.idViagem];
   if (reg) {
-    const icone = { em_analise: '🕵', aguardando_transportador: '❗', concluida: '✔', cancelada: '✕' }[reg.status] || '';
-    return `<button class="btn btn-secondary btn-sm" style="${estilo}" data-id="${esc(v.idViagem)}" onclick="abrirEstadia(this.dataset.id)" title="Estadia: ${esc(rotuloStatusEstadia(reg.status))}">⏱${icone}</button>`;
+    const icone = { em_analise: '🕵', aguardando_transportador: '❗', concluida: '✔', recusada: '⛔', cancelada: '✕' }[reg.status] || '';
+    const nota = notaDefesaEstadia(reg);
+    return `<button class="btn btn-secondary btn-sm" style="${estilo}" data-id="${esc(v.idViagem)}" onclick="abrirEstadia(this.dataset.id)" title="Estadia: ${esc(rotuloStatusEstadia(reg.status))}${nota ? ` (${esc(nota)})` : ''}">⏱${icone}</button>`;
   }
   if (!isTransportador() || !estadiasCarregadas || estadiasErro) return '';
   const sit = situacaoNovaEstadia(v);
@@ -25723,8 +25810,8 @@ function renderEstadias() {
       r.viagem?.placa, r.viagem?.nomeMotorista].join(' ').toLowerCase().includes(busca)));
   const lista = base.filter(r => !status || r.status === status);
   const prioridade = transp
-    ? { aguardando_transportador: 0, em_analise: 1, concluida: 2, cancelada: 3 }
-    : { em_analise: 0, aguardando_transportador: 1, concluida: 2, cancelada: 3 };
+    ? { aguardando_transportador: 0, em_analise: 1, recusada: 2, concluida: 3, cancelada: 4 }
+    : { em_analise: 0, aguardando_transportador: 1, concluida: 2, recusada: 3, cancelada: 4 };
   lista.sort((a, b) => (prioridade[a.status] ?? 9) - (prioridade[b.status] ?? 9)
     || String(b.atualizadoEm || '').localeCompare(String(a.atualizadoEm || '')));
   _estFiltradas = lista;
@@ -25761,6 +25848,7 @@ function renderEstadias() {
       ? `${fmtDiariasEstadia(apr.diarias)}${dim(fmtReaisEstadia(apr.valor) + (apr.decididos < apr.total ? ` · ${apr.decididos} de ${apr.total} locais` : ''))}`
       : '—';
     const atualizada = _dataValida(r.atualizadoEm);
+    const notaDefesa = notaDefesaEstadia(r);
     return `<tr>
       <td style="font-weight:700;white-space:nowrap">${esc(r.idViagem)}${dim(esc(locais))}</td>
       <td class="est-col-transp">${esc(r.transportador)}</td>
@@ -25768,7 +25856,7 @@ function renderEstadias() {
       <td style="white-space:nowrap">${fmtDtEstadia(r.fimViagem)}${dim('pedir até ' + fmtDiaEstadia(r.prazo))}</td>
       <td style="white-space:nowrap">${fmtDiariasEstadia(ped.diarias)}${dim(fmtReaisEstadia(ped.valor))}</td>
       <td style="white-space:nowrap">${herrlog}</td>
-      <td>${badgeStatusEstadia(r.status)}</td>
+      <td>${badgeStatusEstadia(r.status)}${notaDefesa ? dim(esc(notaDefesa)) : ''}</td>
       <td style="white-space:nowrap">${aprovado}</td>
       <td style="white-space:nowrap" title="${esc(fmtDtEstadia(r.atualizadoEm))}">${atualizada ? esc(formatRelativo(atualizada)) : '—'}</td>
       <td><button class="btn btn-secondary btn-sm leitura-ok" data-id="${esc(r.idViagem)}" onclick="abrirEstadia(this.dataset.id)">Abrir</button></td>
@@ -25914,10 +26002,11 @@ function htmlProgramacaoEstadia(local, programacao, extra = '') {
     + ` · chegada sem atraso até ${fmtCurtoEstadia(limite)}${extra}</div>`;
 }
 
-// Itens da conta, na ordem da tabela. "excedente" usa a franquia da regra.
+// Itens da conta, na ordem da tabela. "excedente" = "Tempo de estadia", o nome da especificação para as horas
+// depois da franquia (antes "Além da franquia de 24h", que lia como arredondamento — usuário 23/12/2026).
 const ITENS_CONTA_ESTADIA = [
-  ['chegada', 'Chegada'], ['saida', 'Saída'], ['inicio', 'Conta a partir de'], ['permanencia', 'Permanência'],
-  ['semCobranca', 'Domingo/DSR'], ['consideradas', 'Horas consideradas'], ['excedente', `Além da franquia de ${REGRA_ESTADIA.franquiaHoras}h`],
+  ['agendamento', 'Agendamento'], ['chegada', 'Chegada'], ['saida', 'Saída'], ['permanencia', 'Permanência'],
+  ['excedente', 'Tempo de estadia'],
   ['atraso', 'Atraso na chegada'], ['diarias', 'Diárias a pagar'], ['valor', 'Valor'],
 ];
 
@@ -25927,27 +26016,39 @@ function linhasContaEstadia(calc, notaChegada = '') {
   if (!calc.ok) return { erro: calc.erro };
   const tol = calc.regra.toleranciaAtrasoHoras;
   const a = calc.minutosAtraso;
-  const notaAtraso = !calc.contaDaProgramacao ? ''
+  const notaAtraso = !calc.programacao ? ''
     : a <= 0 ? 'antes da programação'
     : calc.atrasado ? `${fmtHorasEstadia(a / 60)} depois da programação: atraso`
     : `${fmtHorasEstadia(a / 60)} depois da programação, na tolerância de ${tol}h`;
   const L = {
+    // Agendamento = programação do local (pedido do usuário 23/12/2026), só data e hora.
+    agendamento: calc.programacao ? { v: fmtCurtoEstadia(calc.programacao) } : { v: '—', n: 'viagem sem programação' },
     chegada: { v: fmtCurtoEstadia(calc.apresentacao), n: [notaChegada, notaAtraso].filter(Boolean).join(' · ') },
     saida: { v: fmtCurtoEstadia(calc.saida) },
-    inicio: { v: fmtCurtoEstadia(calc.inicio), n: calc.contaDaProgramacao ? 'programação'
-      : calc.ajusteInicio ? `base fechada (${calc.ajusteInicio})` : 'chegada (viagem sem programação)' },
-    permanencia: { v: fmtHorasEstadia(calc.horasPermanencia), n: calc.horasPermanencia > 0 ? '' : 'saiu antes da programação' },
   };
+  // Permanência já sem domingo/DSR (pedido do usuário 23/12/2026: uma linha só no lugar de "Conta a partir de",
+  // "Domingo/DSR" e "Horas consideradas"). A nota diz de onde a conta partiu, quando não foi da chegada, e o
+  // que foi descontado.
+  const notasPermanencia = [];
+  if (calc.horasPermanencia <= 0) notasPermanencia.push('saiu antes da programação');
+  else if (calc.contaDaProgramacao) notasPermanencia.push('desde a programação (chegou antes)');
+  else if (calc.ajusteInicio) notasPermanencia.push(`desde ${fmtCurtoEstadia(calc.inicio)}: base fechada (${calc.ajusteInicio})`);
   if (calc.descansos.length) {
-    L.semCobranca = { v: `−${fmtHorasEstadia(calc.horasDescanso)}`, n: calc.descansos.map(d => {
-      const dia = d.data.getDay();
-      return `${fmtHorasEstadia(d.horas)} ${DIAS_CURTOS_ESTADIA[dia]} ${_p2(d.data.getDate())}/${_p2(d.data.getMonth() + 1)}${dia === 0 ? '' : ' (DSR)'}`;
-    }).join(', ') };
+    const diaCurto = d => `${DIAS_CURTOS_ESTADIA[d.data.getDay()]} ${_p2(d.data.getDate())}/${_p2(d.data.getMonth() + 1)}${d.data.getDay() === 0 ? '' : ' DSR'}`;
+    const lista = calc.descansos.length === 1 ? diaCurto(calc.descansos[0])
+      : calc.descansos.map(d => `${fmtHorasEstadia(d.horas)} ${diaCurto(d)}`).join(', ');
+    const tipo = calc.descansos.every(d => d.data.getDay() === 0) ? 'domingo'
+      : calc.descansos.every(d => d.data.getDay() !== 0) ? 'DSR' : 'domingo/DSR';
+    notasPermanencia.push(`${fmtHorasEstadia(calc.horasPermanencia)} − ${fmtHorasEstadia(calc.horasDescanso)} de ${tipo} (${lista})`);
   }
-  L.consideradas = { v: fmtHorasEstadia(calc.horasConsideradas) };
+  L.permanencia = { v: fmtHorasEstadia(calc.horasConsideradas), n: notasPermanencia.join(' · ') };
   const excedente = calc.horasConsideradas - calc.regra.franquiaHoras;
   L.excedente = excedente > 0
-    ? { v: fmtHorasEstadia(excedente), n: `= ${fmtDiariasEstadia(calc.diariasBrutas)} (1 a cada ${calc.regra.diariaHoras}h ou fração)` }
+    ? { v: fmtHorasEstadia(excedente), n: `após a franquia de ${calc.regra.franquiaHoras}h · ` + (calc.diariasBrutas
+        ? `${calc.diariasBrutas * calc.regra.diariaHoras}h completas = ${fmtDiariasEstadia(calc.diariasBrutas)}`
+          + (Math.round((excedente - calc.diariasBrutas * calc.regra.diariaHoras) * 60) > 0
+            ? ` (as ${fmtHorasEstadia(excedente - calc.diariasBrutas * calc.regra.diariaHoras)} restantes não geram diária)` : '')
+        : `não completou ${calc.regra.diariaHoras}h: sem diária`) }
     : { v: '—', n: 'dentro da franquia: sem diária' };
   if (calc.diariasDescontadas) L.atraso = { v: `−${fmtDiariasEstadia(calc.diariasDescontadas)}`, n: `chegou mais de ${tol}h depois da programação: a 1ª diária não é paga` };
   L.diarias = { v: String(calc.diarias) };
@@ -25994,12 +26095,24 @@ function htmlHerrlogLocalEstadia(mon, local, prefixo = 'Herrlog: ') {
   return `<div class="est-herrlog">${prefixo}chegada ${fmtDtEstadia(h.apresentacao)}${fonte ? ` (${fonte})` : ''} · saída ${fmtDtEstadia(h.saida)}</div>`;
 }
 
-function htmlDecisaoEstadia(dec) {
+function htmlDecisaoEstadia(dec, titulo = '') {
   if (!dec) return '';
   const cor = dec.resultado === 'reprovada' ? 'badge-danger' : dec.resultado === 'parcial' ? 'badge-warn' : 'badge-success';
-  return `<div class="est-decisao"><span class="badge ${cor}">${esc(RESULTADOS_ESTADIA[dec.resultado] || dec.resultado)}</span>
+  return `<div class="est-decisao">${titulo ? `<div class="est-titulo-decisao">${esc(titulo)}</div>` : ''}<span class="badge ${cor}">${esc(RESULTADOS_ESTADIA[dec.resultado] || dec.resultado)}</span>
     <b style="margin-left:6px">${fmtDiariasEstadia(dec.diariasAprovadas)} × ${fmtReaisEstadia(dec.valorDiaria)} = ${fmtReaisEstadia(dec.valorAprovado)}</b>
     <div class="est-herrlog" style="margin:4px 0 0">${dec.motivo ? esc(dec.motivo) + ' · ' : ''}${esc(dec.porNome || '')} em ${fmtDtEstadia(dec.em)}</div></div>`;
+}
+
+// Defesa apresentada no local: a decisão contestada, o que o transportador escreveu e, se ele corrigiu
+// os horários, como o pedido estava antes.
+function htmlDefesaEstadia(bloco) {
+  const def = bloco?.defesa;
+  if (!def) return '';
+  const ant = def.pedidoAnterior || {};
+  const mudou = (ant.apresentacaoInformada || '') !== (bloco.apresentacaoInformada || '') || (ant.saidaInformada || '') !== (bloco.saidaInformada || '');
+  return `${htmlDecisaoEstadia(def.decisaoAnterior, 'Decisão contestada')}
+    <div class="est-just" style="margin-top:8px"><b>Defesa do transportador · ${esc(def.porNome || '')} em ${fmtDtEstadia(def.em)}</b>${esc(def.texto)}</div>
+    ${mudou ? `<div class="est-aviso">Horários corrigidos na defesa. Pedido anterior: chegada ${fmtCurtoEstadia(ant.apresentacaoInformada)} · saída ${fmtCurtoEstadia(ant.saidaInformada)} · ${fmtDiariasEstadia(Number(ant.diariasCalculadas) || 0)}.</div>` : ''}`;
 }
 
 function htmlMensagensEstadia(reg) {
@@ -26027,9 +26140,17 @@ function htmlHistoricoEstadia(reg) {
 function transportadorPodeEditarEstadia(reg) {
   if (!isTransportador()) return false;
   if (!reg) return true;
-  if (reg.status === 'concluida') return false;
+  if (reg.status === 'concluida' || reg.status === 'recusada') return false;
   if (reg.status === 'cancelada') return !reg.prazo || !prazoEstadiaVencido(new Date(reg.prazo));
   return true;
+}
+
+// Local com decisão ou com defesa enviada não muda; durante a defesa também não entra local novo no pedido.
+function localEditavelTransportador(reg, local) {
+  if (!transportadorPodeEditarEstadia(reg)) return false;
+  const bloco = reg?.locais?.[local];
+  if (bloco?.decisao || bloco?.defesa) return false;
+  return !temDefesaEstadia(reg) || bloco?.solicitado === true;
 }
 
 function equipePodeEditarEstadia(reg) {
@@ -26052,7 +26173,9 @@ function renderModalEstadia() {
   const placas = [vg.placa, vg.placaCarreta1, vg.placaCarreta2].filter(Boolean).join(' / ');
   const diasTxt = ctx.diasSemCobranca.map(d => d === 0 ? 'domingo' : `${NOMES_DIAS_SEMANA[d]} (DSR)`).join(', ');
 
-  document.getElementById('estModalTitulo').innerHTML = `Estadia · ${esc(id)} ${reg ? badgeStatusEstadia(reg.status) : ''}`;
+  const notaDefesa = reg ? notaDefesaEstadia(reg) : '';
+  document.getElementById('estModalTitulo').innerHTML = `Estadia · ${esc(id)} ${reg ? badgeStatusEstadia(reg.status) : ''}`
+    + (notaDefesa ? ` <span class="est-nota">${esc(notaDefesa)}</span>` : '');
   document.getElementById('estModalSub').innerHTML = `${transp ? '' : `<b>${esc(ctx.transportador)}</b> · `}`
     + `${esc(vg.origem || '—')}${vg.base ? ` (${esc(vg.base)})` : ''} → ${esc(vg.destino || '—')}${vg.destinoBase ? ` (${esc(vg.destinoBase)})` : ''}`
     + ` · ${esc(vg.produto || '')}${vg.volume ? ` · ${formatarM3(vg.volume)} m³` : ''}`
@@ -26061,11 +26184,16 @@ function renderModalEstadia() {
     + ` · valor da diária: ${ctx.valorDiaria === null ? 'não cadastrado' : fmtReaisEstadia(ctx.valorDiaria)}`;
 
   const editavelTransp = transportadorPodeEditarEstadia(reg);
+  const paraDefesa = transp ? locaisParaDefesaEstadia(reg) : [];
+  // A equipe pode ter mudado a decisão com a defesa ainda aberta na tela
+  const defendendo = _estModal.defesa = !!_estModal.defesa && paraDefesa.length > 0;
   const blocos = Object.keys(LOCAIS_ESTADIA).map(local =>
-    transp ? htmlLocalTransportador(local, reg, mon, ctx, editavelTransp) : htmlLocalEquipe(local, reg, mon, ctx)).join('');
+    !transp ? htmlLocalEquipe(local, reg, mon, ctx)
+      : defendendo && paraDefesa.includes(local) ? htmlFormDefesaEstadia(local, reg, mon, ctx)
+      : htmlLocalTransportador(local, reg, mon, ctx)).join('');
 
   const conversa = reg ? `<div class="modal-label" style="margin-top:4px">Conversa</div>${htmlMensagensEstadia(reg)}` : '';
-  const podeEscrever = reg && (transp ? reg.status !== 'cancelada' || editavelTransp : equipePodeEditarEstadia(reg) && reg.status !== 'cancelada');
+  const podeEscrever = reg && !defendendo && (transp ? reg.status !== 'cancelada' || editavelTransp : equipePodeEditarEstadia(reg) && reg.status !== 'cancelada');
   const campoMsg = podeEscrever
     ? `<textarea class="config-input" id="estMsgTexto" rows="2" maxlength="${ESTADIA_TEXTO_MAX}" oninput="marcarEstadiaAlterada()"
         placeholder="${transp ? 'Mensagem para a Nexta (opcional ao salvar; obrigatória ao responder um pedido de informação)' : 'Mensagem para o transportador'}"></textarea>` : '';
@@ -26073,6 +26201,7 @@ function renderModalEstadia() {
   document.getElementById('estModalCorpo').innerHTML =
     `<div class="est-erro" id="estModalAviso" style="display:none;margin-bottom:8px"></div>`
     + (transp && !reg ? `<div class="section-sub" style="margin-bottom:10px">Os horários vêm da Herrlog, e o local já vem marcado quando a conta dá ao menos 1 diária. Se discordar, marque o local, informe o horário certo e explique na justificativa. A chegada conta da entrada no pátio de espera ou no local, o que vier primeiro. ${TEXTO_REGRA_ESTADIA}</div>` : '')
+    + (defendendo ? `<div class="section-sub" style="margin-bottom:10px">${prazoDefesaMaisProximoEstadia(reg) ? `<b>Prazo: até ${fmtDtEstadia(prazoDefesaMaisProximoEstadia(reg))}.</b> ` : ''}Explique por que a recusa deve ser revista e, se precisar, corrija os horários. A solicitação volta para análise da Nexta, com a decisão e o pedido anteriores guardados. Cada local tem direito a uma defesa, que não muda depois de enviada.</div>` : '')
     + blocos + conversa + campoMsg + htmlHistoricoEstadia(reg);
   _estModal.sujo = false;
 
@@ -26081,16 +26210,21 @@ function renderModalEstadia() {
   const acoes = [b('Fechar', 'fecharModalEstadia()')];
   if (transp) {
     if (!reg) acoes.push(b('Enviar solicitação', 'enviarSolicitacaoEstadia()', 'btn-primary'));
-    else if (reg.status === 'em_analise') {
-      acoes.push(b('Cancelar solicitação', 'cancelarSolicitacaoEstadia()', 'btn-danger'));
-      acoes.push(b('Salvar', "salvarEstadiaTransportador('salvar')", 'btn-primary'));
+    else if (defendendo) {
+      acoes.push(b('Voltar', 'mostrarDefesaEstadia(false)'));
+      acoes.push(b('Enviar defesa', 'enviarDefesaEstadia()', 'btn-primary'));
+    } else if (reg.status === 'em_analise') {
+      if (!temDefesaEstadia(reg)) acoes.push(b('Cancelar solicitação', 'cancelarSolicitacaoEstadia()', 'btn-danger'));
+      if (Object.keys(LOCAIS_ESTADIA).some(l => localEditavelTransportador(reg, l))) acoes.push(b('Salvar', "salvarEstadiaTransportador('salvar')", 'btn-primary'));
+      else acoes.push(b('Enviar mensagem', 'enviarMensagemEstadia()', 'btn-primary'));
     } else if (reg.status === 'aguardando_transportador') {
-      acoes.push(b('Cancelar solicitação', 'cancelarSolicitacaoEstadia()', 'btn-danger'));
+      if (!temDefesaEstadia(reg)) acoes.push(b('Cancelar solicitação', 'cancelarSolicitacaoEstadia()', 'btn-danger'));
       acoes.push(b('Responder e devolver para análise', "salvarEstadiaTransportador('responder')", 'btn-primary'));
     } else if (reg.status === 'cancelada' && editavelTransp) {
       acoes.push(b('Reabrir solicitação', "salvarEstadiaTransportador('reabrir')", 'btn-primary'));
-    } else if (reg.status === 'concluida') {
-      acoes.push(b('Enviar mensagem', 'enviarMensagemEstadia()', 'btn-primary'));
+    } else if (reg.status === 'concluida' || reg.status === 'recusada') {
+      acoes.push(b('Enviar mensagem', 'enviarMensagemEstadia()', paraDefesa.length ? 'btn-secondary' : 'btn-primary'));
+      if (paraDefesa.length) acoes.push(b('Apresentar defesa', 'mostrarDefesaEstadia(true)', 'btn-primary'));
     }
   } else if (equipePodeEditarEstadia(reg) && reg.status !== 'cancelada') {
     acoes.push(b('Enviar mensagem', 'enviarMensagemEstadia()'));
@@ -26102,10 +26236,10 @@ function renderModalEstadia() {
 }
 
 // Bloco de um local na visão do transportador: formulário (editável) ou o que foi pedido.
-function htmlLocalTransportador(local, reg, mon, ctx, editavelTransp) {
+function htmlLocalTransportador(local, reg, mon, ctx) {
   const bloco = reg?.locais?.[local] || null;
   const dec = bloco?.decisao || null;
-  const editavel = editavelTransp && !dec;
+  const editavel = localEditavelTransportador(reg, local);
   const h = horariosHerrlogEstadia(mon, local);
   // Pedido novo: vem marcado o local em que a conta pela Herrlog já dá ao menos 1 diária.
   const calcHerrlog = reg ? null : calculoHerrlogEstadia(mon, local, ctx);
@@ -26118,7 +26252,7 @@ function htmlLocalTransportador(local, reg, mon, ctx, editavelTransp) {
       saida: bloco.saidaInformada, local, diasSemCobranca: ctx.diasSemCobranca, valorDiaria: ctx.valorDiaria });
     return `<div class="est-local"><div class="est-local-topo"><span class="est-local-nome">${esc(LOCAIS_ESTADIA[local])}</span></div>
       ${linhaProg}${htmlHerrlogLocalEstadia(mon, local)}${htmlJustificativaEstadia(bloco.justificativa)}
-      ${htmlMemoriaEstadia(calc)}${htmlDecisaoEstadia(dec)}</div>`;
+      ${htmlMemoriaEstadia(calc)}${htmlDefesaEstadia(bloco)}${htmlDecisaoEstadia(dec, bloco.defesa ? 'Decisão após a defesa' : '')}</div>`;
   }
   const ap = bloco?.apresentacaoInformada || _estDtLocal(h.apresentacao);
   const sa = bloco?.saidaInformada || _estDtLocal(h.saida);
@@ -26138,6 +26272,33 @@ function htmlLocalTransportador(local, reg, mon, ctx, editavelTransp) {
       <textarea class="config-input" id="estJust-${local}" rows="2" maxlength="${ESTADIA_TEXTO_MAX}" oninput="marcarEstadiaAlterada(); atualizarCalculoLocalEstadia('${local}')"
         placeholder="Obrigatória se os horários forem diferentes dos da Herrlog">${esc(bloco?.justificativa || '')}</textarea></div>
     <div id="estCalc-${local}"></div>
+  </div>`;
+}
+
+// Defesa de um local reprovado (transportador): o que foi pedido, por que a Nexta recusou e o formulário.
+// Os ids estSol/estAp/estSa/estCalc são os do pedido, para usar atualizarCalculoLocalEstadia.
+function htmlFormDefesaEstadia(local, reg, mon, ctx) {
+  const bloco = reg.locais[local];
+  const mudou = `oninput="marcarEstadiaAlterada(); atualizarCalculoLocalEstadia('${local}')"`;
+  return `<div class="est-local" id="estLocal-${local}">
+    <div class="est-local-topo">
+      <label class="est-local-nome" style="cursor:pointer"><input type="checkbox" id="estSol-${local}" checked
+        onchange="marcarEstadiaAlterada(); atualizarCalculoLocalEstadia('${local}')"> Contestar a recusa ${local === 'origem' ? 'na origem (carregamento)' : 'no destino (descarga)'}</label>
+    </div>
+    ${htmlProgramacaoEstadia(local, ctx.programacao[local])}${htmlHerrlogLocalEstadia(mon, local)}${htmlJustificativaEstadia(bloco.justificativa)}
+    ${htmlDecisaoEstadia(bloco.decisao, 'Decisão da Nexta')}
+    <div class="est-decisao">
+      <div class="modal-field"><div class="modal-label">Defesa <span style="color:var(--danger)">* obrigatória</span></div>
+        <textarea class="config-input" id="estDef-${local}" rows="4" maxlength="${ESTADIA_TEXTO_MAX}" oninput="marcarEstadiaAlterada()"
+          placeholder="Por que esta estadia deve ser paga? Cite o que comprova (portaria, nota, contato)."></textarea></div>
+      <div class="est-grade">
+        <div class="modal-field"><div class="modal-label" title="Entrada no pátio de espera ou no local, o que vier primeiro">Chegada${local === 'destino' ? ' na base' : ' no fornecedor'}</div>
+          <input type="datetime-local" class="config-input" id="estAp-${local}" value="${esc(bloco.apresentacaoInformada || '')}" ${mudou}></div>
+        <div class="modal-field"><div class="modal-label">Saída</div>
+          <input type="datetime-local" class="config-input" id="estSa-${local}" value="${esc(bloco.saidaInformada || '')}" ${mudou}></div>
+      </div>
+      <div id="estCalc-${local}"></div>
+    </div>
   </div>`;
 }
 
@@ -26165,7 +26326,8 @@ function htmlLocalEquipe(local, reg, mon, ctx) {
   const diariasSugeridas = dec ? dec.diariasAprovadas : (diariasHerrlog === null ? diariasPedido : Math.min(diariasPedido, diariasHerrlog));
   const resultadoSugerido = dec ? dec.resultado : (diariasSugeridas <= 0 ? 'reprovada' : diariasSugeridas < diariasPedido ? 'parcial' : 'aprovada');
   const valorDiaria = dec ? dec.valorDiaria : ctx.valorDiaria;
-  const formDecisao = podeDecidir ? `<div class="est-decisao">
+  const tituloDecisao = bloco.defesa ? 'Decisão após a defesa' : '';
+  const formDecisao = podeDecidir ? `<div class="est-decisao">${tituloDecisao ? `<div class="est-titulo-decisao">${tituloDecisao}</div>` : ''}
       <div class="est-grade">
         <div class="modal-field"><div class="modal-label">Decisão</div>
           <select class="config-input" id="estRes-${local}" onchange="mudouResultadoEstadia('${local}')">
@@ -26186,7 +26348,7 @@ function htmlLocalEquipe(local, reg, mon, ctx) {
         ${dec ? `<button class="btn btn-secondary btn-sm" onclick="desfazerDecisaoEstadia('${local}')">Desfazer decisão</button>` : ''}
       </div>
       ${dec ? `<div class="est-herrlog" style="margin-top:6px">Decisão atual: ${esc(RESULTADOS_ESTADIA[dec.resultado] || dec.resultado)} · ${esc(dec.porNome || '')} em ${fmtDtEstadia(dec.em)}</div>` : ''}
-    </div>` : htmlDecisaoEstadia(dec);
+    </div>` : htmlDecisaoEstadia(dec, tituloDecisao);
   return `<div class="est-local"><div class="est-local-topo"><span class="est-local-nome">${esc(LOCAIS_ESTADIA[local])}</span>
       ${seloHerrlog}</div>
     ${htmlProgramacaoEstadia(local, ctx.programacao[local], progMudou
@@ -26196,6 +26358,7 @@ function htmlLocalEquipe(local, reg, mon, ctx) {
       { titulo: 'Pedido do transportador', linhas: linhasContaEstadia(calcPedido) },
       { titulo: 'Herrlog', linhas: linhasContaEstadia(calcHerrlog, fonteApresentacaoHerrlog(mon, local)), vazio: 'Sem chegada ou saída na Herrlog para comparar.' },
     ])}
+    ${htmlDefesaEstadia(bloco)}
     ${formDecisao}
   </div>`;
 }
@@ -26227,7 +26390,7 @@ function coletarLocaisTransportador(reg) {
   const erros = [];
   const locais = {};
   Object.keys(LOCAIS_ESTADIA).forEach(local => {
-    if (reg?.locais?.[local]?.decisao) return; // já decidido: não muda
+    if (!localEditavelTransportador(reg, local)) return; // já decidido ou em defesa: não muda
     const chk = document.getElementById('estSol-' + local);
     if (!chk) return;
     const nome = local === 'origem' ? 'Origem' : 'Destino';
@@ -26245,7 +26408,7 @@ function coletarLocaisTransportador(reg) {
     if (calc.diarias <= 0) {
       const porque = calc.horasPermanencia <= 0 ? 'a saída foi antes da programação (chegada antecipada não gera estadia)'
         : calc.diariasDescontadas ? 'a única diária é descontada pelo atraso na chegada'
-        : `a permanência considerada não passa da franquia de ${calc.regra.franquiaHoras}h`;
+        : `a 1ª diária só vem com ${calc.regra.franquiaHoras + calc.regra.diariaHoras}h de permanência (${calc.regra.franquiaHoras}h de franquia + ${calc.regra.diariaHoras}h completas de estadia); aqui são ${fmtHorasEstadia(calc.horasConsideradas)}`;
       erros.push(`${nome}: pela regra não há diária a cobrar (${porque}). Desmarque este local.`);
       return;
     }
@@ -26357,9 +26520,79 @@ async function salvarEstadiaTransportador(modo) {
   if (await _estGravar(id, campos, modo === 'salvar' ? 'Estadia atualizada' : 'Estadia enviada para análise')) renderModalEstadia();
 }
 
+// Abre/fecha o formulário da defesa no modal.
+function mostrarDefesaEstadia(abrir) {
+  if (!_estModal || !isTransportador()) return;
+  if (_estModal.sujo && !confirm(abrir ? 'Abrir a defesa sem enviar a mensagem que você digitou?' : 'Voltar sem enviar a defesa que você digitou?')) return;
+  _estModal.defesa = abrir;
+  renderModalEstadia();
+}
+
+// Lê o formulário da defesa: { erros, campos } com os caminhos a gravar de cada local contestado.
+function coletarDefesaEstadia(reg, agora) {
+  const ctx = contextoCalculoEstadia(reg, _estModal.v);
+  const u = _estUsuario();
+  const erros = [], campos = {}, contestados = [];
+  locaisParaDefesaEstadia(reg).forEach(local => {
+    if (!document.getElementById('estSol-' + local)?.checked) return;
+    contestados.push(local);
+    const nome = local === 'origem' ? 'Origem' : 'Destino';
+    const bloco = reg.locais[local];
+    const texto = _estValor('estDef-' + local);
+    if (!texto) { erros.push(`${nome}: escreva a defesa.`); return; }
+    if (texto.length > ESTADIA_TEXTO_MAX) { erros.push(`${nome}: a defesa passou de ${ESTADIA_TEXTO_MAX} caracteres.`); return; }
+    const ap = _estValor('estAp-' + local), sa = _estValor('estSa-' + local);
+    if (ap !== (bloco.apresentacaoInformada || '') || sa !== (bloco.saidaInformada || '')) {
+      // Conta que dá zero diária não impede a defesa: quem decide é a Nexta.
+      const calc = calcularEstadia({ programacao: ctx.programacao[local], apresentacao: ap, saida: sa, local,
+        diasSemCobranca: ctx.diasSemCobranca, valorDiaria: ctx.valorDiaria });
+      if (!calc.ok) { erros.push(`${nome}: ${calc.erro}`); return; }
+      const h = horariosHerrlogEstadia(_estModal.mon, local);
+      Object.entries({ programacao: _estDtLocal(ctx.programacao[local]) || null, apresentacaoHerrlog: _estDtLocal(h.apresentacao) || null,
+        saidaHerrlog: _estDtLocal(h.saida) || null, apresentacaoInformada: ap, saidaInformada: sa,
+        diariasCalculadas: calc.diarias, valorCalculado: calc.valor })
+        .forEach(([campo, valor]) => { if ((bloco[campo] ?? null) !== valor) campos[`locais/${local}/${campo}`] = valor; });
+    }
+    // Arquivo do que foi contestado: a regra do banco só aceita se for igual ao que está gravado.
+    campos[`locais/${local}/defesa`] = {
+      texto, em: agora, porUid: u.uid, porNome: u.nome, decisaoAnterior: { ...bloco.decisao },
+      pedidoAnterior: Object.fromEntries(['programacao', 'apresentacaoInformada', 'saidaInformada', 'justificativa', 'diariasCalculadas', 'valorCalculado']
+        .map(campo => [campo, bloco[campo] ?? null])),
+    };
+    campos[`locais/${local}/decisao`] = null;
+  });
+  if (!contestados.length) erros.push('Marque ao menos um local para contestar.');
+  return { erros, campos, contestados };
+}
+
+async function enviarDefesaEstadia() {
+  if (!_estModal?.defesa || !isTransportador()) return;
+  const id = _estModal.id;
+  const reg = estadias[id];
+  if (!locaisParaDefesaEstadia(reg).length) {
+    const vencido = _locaisReprovadosSemDefesaEstadia(reg)[0];
+    alert(vencido ? `O prazo da defesa terminou em ${fmtDtEstadia(prazoDefesaEstadia(reg.locais[vencido].decisao.em))}.`
+      : 'A decisão desta estadia mudou. Feche e abra de novo para ver a versão atual.');
+    return;
+  }
+  const agora = _estAgoraUtc();
+  const { erros, campos, contestados } = coletarDefesaEstadia(reg, agora);
+  if (erros.length) { alert(erros.join('\n\n')); return; }
+  if (!confirm('Enviar a defesa? Cada local tem direito a uma defesa, e ela não muda depois de enviada.')) return;
+  const [k, h] = _estEntradaHistorico(id, `Defesa apresentada ${contestados.map(_estNoLocal).join(' e ')}: solicitação reaberta`, agora);
+  campos[k] = h;
+  campos.status = 'em_analise';
+  campos.atualizadoEm = agora;
+  if (await _estGravar(id, campos, 'Defesa enviada para análise')) {
+    if (_estModal) _estModal.defesa = false;
+    renderModalEstadia();
+  }
+}
+
 async function cancelarSolicitacaoEstadia() {
   if (!_estModal || !isTransportador()) return;
   const id = _estModal.id;
+  if (temDefesaEstadia(estadias[id])) return; // em defesa não se cancela: levaria junto o que já foi decidido
   if (!estadias[id] || !confirm('Cancelar esta solicitação de estadia? Dentro do prazo, você pode reabrir depois.')) return;
   const agora = _estAgoraUtc();
   const campos = { status: 'cancelada', atualizadoEm: agora };
@@ -26444,11 +26677,11 @@ async function registrarDecisaoEstadia(local) {
   };
   const decididos = locaisSolicitadosEstadia(reg).filter(l => l === local || reg.locais[l].decisao);
   const todos = decididos.length === locaisSolicitadosEstadia(reg).length;
-  const nomeLocal = local === 'origem' ? 'origem' : 'destino';
-  const [kh, h] = _estEntradaHistorico(id, `Decisão no ${nomeLocal}: ${RESULTADOS_ESTADIA[resultado]} — ${fmtDiariasEstadia(diarias)} = ${fmtReaisEstadia(decisao.valorAprovado)}`, agora);
+  // O motivo vai no histórico: alterar ou desfazer a decisão apaga o que está no local.
+  const [kh, h] = _estEntradaHistorico(id, `Decisão ${reg.locais[local].defesa ? 'após a defesa ' : ''}${_estNoLocal(local)}: ${RESULTADOS_ESTADIA[resultado]} — ${fmtDiariasEstadia(diarias)} = ${fmtReaisEstadia(decisao.valorAprovado)}${motivo ? ` · Motivo: ${motivo}` : ''}`, agora);
   const campos = { [`locais/${local}/decisao`]: decisao, [kh]: h, atualizadoEm: agora };
-  if (todos) campos.status = 'concluida';
-  if (await _estGravar(id, campos, todos ? 'Estadia concluída' : 'Decisão registrada')) renderModalEstadia();
+  if (todos) campos.status = statusPelasDecisoesEstadia(decididos.map(l => l === local ? decisao : reg.locais[l].decisao));
+  if (await _estGravar(id, campos, !todos ? 'Decisão registrada' : campos.status === 'recusada' ? 'Estadia recusada' : 'Estadia concluída')) renderModalEstadia();
 }
 
 async function desfazerDecisaoEstadia(local) {
@@ -26458,7 +26691,7 @@ async function desfazerDecisaoEstadia(local) {
   if (!reg?.locais?.[local]?.decisao) return;
   if (!confirm('Desfazer a decisão deste local? A solicitação volta para "Em análise".')) return;
   const agora = _estAgoraUtc();
-  const [kh, h] = _estEntradaHistorico(id, `Decisão no ${local === 'origem' ? 'origem' : 'destino'} desfeita`, agora);
+  const [kh, h] = _estEntradaHistorico(id, `Decisão ${_estNoLocal(local)} desfeita`, agora);
   if (await _estGravar(id, { [`locais/${local}/decisao`]: null, [kh]: h, status: 'em_analise', atualizadoEm: agora }, 'Decisão desfeita')) {
     renderModalEstadia();
   }
@@ -26493,6 +26726,9 @@ function exportarEstadias() {
         'Valor da diária (R$)': typeof d.valorDiaria === 'number' ? d.valorDiaria : null,
         'Valor aprovado (R$)': typeof d.valorAprovado === 'number' ? d.valorAprovado : null,
         'Motivo': d.motivo || '', 'Decidido por': d.porNome || '', 'Decidido em': d.em ? fmtDtEstadia(d.em) : '',
+        'Defesa do transportador': b.defesa?.texto || '', 'Defesa em': b.defesa ? fmtDtEstadia(b.defesa.em) : '',
+        'Motivo da recusa contestada': b.defesa?.decisaoAnterior?.motivo || '',
+        'Recusa contestada em': b.defesa ? fmtDtEstadia(b.defesa.decisaoAnterior?.em) : '',
         'Pedido em': fmtDtEstadia(r.criadoEm), 'Atualizado em': fmtDtEstadia(r.atualizadoEm),
       });
     });
