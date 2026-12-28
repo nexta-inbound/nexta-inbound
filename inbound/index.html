@@ -7236,6 +7236,9 @@ let monitoramentoHerrlog = {}; // { [idViagem]: { statusHerrlog, etaDestino, che
 // foi feita pra evitar. Busca e' sempre sob demanda, um idViagem por vez.
 let monitoramentoHerrlogHistoricoCache = {};
 let _monitoramentoHerrlogHistoricoPendentes = new Set();
+// true depois da carga inicial de monitoramentoHerrlog. Antes disso, "sem registro ao vivo" não
+// quer dizer arquivada — só que o node ainda não chegou (ver t5ArquivadoHerrlog).
+let _monitoramentoHerrlogCarregado = false;
 
 function monitoramentoComHistorico(idViagem) {
   return monitoramentoHerrlog[idViagem] || monitoramentoHerrlogHistoricoCache[idViagem] || null;
@@ -7260,6 +7263,7 @@ function garantirHistoricoHerrlog(idViagem) {
       _monitoramentoHerrlogHistoricoPendentes.delete(idViagem);
       if (dados) {
         monitoramentoHerrlogHistoricoCache[idViagem] = dados;
+        sincronizarStatusHerrlog([idViagem]); // T5 arquivado sem ninguém ver (ver t5ArquivadoHerrlog)
         clearTimeout(_historicoHerrlogRefreshTimer);
         _historicoHerrlogRefreshTimer = setTimeout(renderizarAbaAtual, 200);
       }
@@ -16903,6 +16907,22 @@ const STATUS_MANUAL_CIF_OPCOES = [
 // carregamento por índice, ou quando o node monitoramentoHerrlog em si muda — ver
 // configurarListenerMonitoramentoHerrlog), varre tudo; esses gatilhos são raros o bastante
 // (não um por edição) pra isso ser barato.
+// T5 que chegou atrasado e foi arquivado pelo robô (retenção contada da saída do destino) antes de
+// alguém com o portal aberto ver: a viagem ficava "Em Andamento" para sempre (caso NXT-007754,
+// 27/12/2026, um domingo). Sem registro ao vivo, confere o arquivo só dessa viagem (uma busca pontual).
+// Só vale para "Em Andamento", e só com T5 gravado depois da última entrada em andamento: viagem
+// reofertada pode ter no arquivo o T5 de uma execução anterior.
+function t5ArquivadoHerrlog(v) {
+  if (!_monitoramentoHerrlogCarregado || v.status !== 'Em Andamento' || monitoramentoHerrlog[v.idViagem]) return null;
+  const arquivado = monitoramentoHerrlogHistoricoCache[v.idViagem];
+  if (!arquivado) { garantirHistoricoHerrlog(v.idViagem); return null; }
+  if (arquivado.statusHerrlog !== STATUS_HERRLOG_FINALIZADA) return null;
+  const inicio = (Array.isArray(v.historico) ? v.historico : [])
+    .filter(h => h?.evento === 'Em Andamento').map(h => Date.parse(h.data)).filter(Number.isFinite).pop();
+  const gravado = Date.parse(`${arquivado.atualizadoEm}-03:00`); // o robô grava hora de Brasília, sem fuso
+  return inicio !== undefined && gravado >= inicio ? STATUS_HERRLOG_FINALIZADA : null;
+}
+
 function sincronizarStatusHerrlog(idsFiltro) {
   const filtro = idsFiltro && idsFiltro.length ? new Set(idsFiltro) : null;
   let alterou = false;
@@ -16911,7 +16931,7 @@ function sincronizarStatusHerrlog(idsFiltro) {
     // Cancelamento ja confirmado: nao deixar um snapshot T1..T5 anterior ao
     // cancelamento promover a viagem de volta enquanto ela aguarda autorizacao.
     if (v.herrlogReprocessamentoPendente) return;
-    const statusHerrlog = monitoramentoHerrlog[v.idViagem]?.statusHerrlog;
+    const statusHerrlog = monitoramentoHerrlog[v.idViagem]?.statusHerrlog || t5ArquivadoHerrlog(v);
     // Cancelado e' um marcador operacional, nao um ciclo T1..T5. Trata-lo como
     // qualquer status nao-final promovia a viagem para Em Andamento instantes
     // antes de processar o cancelamento e poluia o historico.
@@ -21264,12 +21284,14 @@ function configurarListenerMonitoramentoHerrlog() {
   const assinatura = window._fb.ouvirMonitoramentoHerrlog({
     onAdded: (id, dados) => { monitoramentoHerrlog[id] = dados; agendarRefresh(id); },
     onChanged: (id, dados) => { monitoramentoHerrlog[id] = dados; agendarRefresh(id); },
-    onRemoved: (id) => { delete monitoramentoHerrlog[id]; agendarRefresh(); },
+    // Com o id: saiu do node ao vivo, então confere se foi arquivada em T5 (ver t5ArquivadoHerrlog).
+    onRemoved: (id) => { delete monitoramentoHerrlog[id]; delete monitoramentoHerrlogHistoricoCache[id]; agendarRefresh(id); },
   });
   window._fbUnsubMonitoramento = assinatura.parar;
   assinatura.inicial.then(dados => {
     if (dados === null) return; // listener trocado antes de carregar
     monitoramentoHerrlog = dados;
+    _monitoramentoHerrlogCarregado = true;
     processarViagensCanceladasNaHerrlog();
     sincronizarStatusHerrlog();
     if (activeTab === 1) renderViagensTable();
