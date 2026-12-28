@@ -287,23 +287,26 @@
   /* Linhas de cliente no novo chamado */
   .clientes { display: flex; flex-direction: column; gap: 10px; }
   /* Novo chamado em painel largo: Data | Produto | Base numa linha; cada cliente numa linha */
-  .drawer.largo { width: min(900px, 100%); }
+  .drawer.largo { width: min(1120px, 100%); }
   @media (min-width: 761px) { .drawer.largo .kv { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  .novo-topo { display: grid; grid-template-columns: 170px minmax(0, 1fr) minmax(0, 1.6fr); gap: 14px; align-items: end; }
-  .cli-linha { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; grid-template-columns: minmax(0, 1fr) 170px 150px 110px 28px; gap: 10px 12px; align-items: end; background: var(--surface); }
+  .novo-topo { display: grid; grid-template-columns: 170px minmax(0, 1fr) 150px minmax(0, 1.4fr); gap: 14px; align-items: end; }
+  .cli-linha { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; grid-template-columns: minmax(0, 1fr) 160px 90px 150px 100px 28px; gap: 10px 12px; align-items: end; background: var(--surface); }
   .cli-num { display: block; }
   .cli-aviso { margin: 8px 0 0; }
   .cli-remover { background: none; border: none; color: var(--ink-3); cursor: pointer; font-size: 16px; padding: 0; height: 40px; }
   .cli-remover:hover { color: var(--crit); }
+  /* Tela média: o cliente ocupa a linha de cima e os outros campos ficam embaixo */
+  @media (max-width: 1080px) {
+    .cli-linha { grid-template-columns: 1.3fr 0.8fr 1.3fr 0.9fr 28px; }
+    .cli-linha .cli-nome { grid-column: 1 / -1; }
+  }
   @media (max-width: 760px) {
     .novo-topo { grid-template-columns: 1fr; }
     .cli-linha { grid-template-columns: 1fr 1fr; }
-    .cli-linha .cli-nome { grid-column: 1 / -1; }
     .cli-remover { grid-column: 1 / -1; height: auto; text-align: right; }
   }
   .cli-rodape { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; color: var(--ink-2); }
   .cli-rodape .mono { font-weight: 600; color: var(--ink); }
-  .cli-linha .seg label { padding: 9px 4px; }
   /* Volume acima do limite (provável digitação em litros) */
   label.f input.vol-alto { border-color: var(--crit); background: var(--crit-bg); color: var(--crit); }
   .vol-alerta { margin-top: 10px; }
@@ -591,6 +594,8 @@
   const PAPEIS = { comercial: "Comercial", demanda: "Time Demanda", logistica: "Time Logística", backoffice: "Time Backoffice", consulta: "Somente consulta" };
   const PAPEIS_ATIVOS = ["comercial", "demanda", "logistica", "backoffice"];
   const SEGMENTOS = ["Petronas", "Bravo", "Total", "Bandeira Branca"]; // segmento (bandeira) de cada cliente do chamado
+  const MODAIS = ["FOB", "CIF"]; // o primeiro já vem escolhido: FOB é ~90% dos casos
+  const TIPOS_PRODUTO = ["Comum", "Aditivado"]; // do chamado inteiro, como o produto (c.tipoProduto; vazio nos chamados até 28/12/2026)
 
   const FILTROS = [
     { id: "todos", label: "Todos os chamados", test: () => true },
@@ -732,10 +737,12 @@
     if (min < 24 * 60) return `${Math.floor(min / 60)}h${pad(min % 60)}`;
     return `${Math.floor(min / 1440)} d`;
   }
-  // Lista de clientes do chamado ({ nome, segmento, modal, volume }). Chamados antigos tinham um cliente só, em campos soltos.
+  // Lista de clientes do chamado ({ nome, segmento, modal, prazoPagamento, volume }). Chamados antigos tinham um cliente só, em campos soltos.
   // Tipo do pedido na abertura: D0 = faturamento no mesmo dia, D+1 = no dia seguinte, e assim por diante até D+5.
   // Chamados antigos gravaram "D-0"/"D-1" (dias antes do faturamento); exibidos no formato novo.
   const tipoDe = c => ({ "D-0": "D0", "D-1": "D+1" })[c.tipo] || c.tipo || "—";
+  // Tipo de produto do chamado. Na primeira versão do campo (28/12/2026) ele ficava em cada cliente.
+  const tipoProdutoDe = c => c.tipoProduto || [...new Set(clientesDe(c).map(x => x.tipoProduto).filter(Boolean))].join(" / ");
   function clientesDe(c) {
     const lista = Array.isArray(c.clientes) ? c.clientes : Object.values(c.clientes || {});
     if (lista.length) return lista;
@@ -1274,12 +1281,16 @@
       c.devolucaoBo.motivo || ""));
 
     // Dados
+    // Tipo de produto e prazo de pagamento não entram na decisão da Demanda e da Logística: só o Backoffice (que insere o
+    // pedido) e o solicitante veem
+    const verPedido = S.papel !== "demanda" && S.papel !== "logistica";
     const kv = (k, v, full) => el("div", { class: full ? "full" : "" }, el("dt", { text: k }), el("dd", { text: v || "—" }));
     body.append(el("div", {}, el("p", { class: "section-t", text: "Solicitação" }),
       el("dl", { class: "kv" },
         kv("Data de faturamento", `${fmtData(c.dataEntrega)} (${tipoDe(c)})`),
         kv("Volume adicional total", fmtVol(c.volume)),
         kv("Base", c.base), kv("Produto", c.produto),
+        verPedido ? kv("Tipo de produto", tipoProdutoDe(c)) : null,
         kv("Motivo / observações", c.motivo, true),
         d?.tradeoff ? kv("Trade-off que subsidia o aumento", d.tradeoff, true) : null,
         b?.motivo ? kv(b.decisao === "recusado" ? "Motivo da recusa do Backoffice" : "Observações do Backoffice", b.motivo, true) : null,
@@ -1323,6 +1334,7 @@
     body.append(el("div", {}, el("p", { class: "section-t", text: `Clientes (${cs.length})` }),
       el("div", { class: "tablebox", style: "margin-top:0" }, el("table", { class: "lista clientes-det" },
         el("thead", {}, el("tr", {}, el("th", { text: "Cliente" }), el("th", { text: "Segmento" }), el("th", { text: "Modal" }),
+          verPedido ? el("th", { text: "Prazo de pagamento" }) : null,
           el("th", { class: "num", text: "Solicitado" }),
           colDem ? el("th", { class: "num", text: "Aprovado Demanda" }) : null,
           colLog ? el("th", { class: "num", text: "Aprovado Logística" }) : null,
@@ -1331,12 +1343,13 @@
           // Código do SAP: chamados abertos antes do cadastro de clientes têm só o nome digitado
           el("td", {}, x.nome, x.codigo ? el("div", { class: "sub", text: `Cód. ${x.codigo}` }) : null),
           el("td", { text: x.segmento || "—" }), el("td", { text: x.modal || "—" }),
+          verPedido ? el("td", { text: x.prazoPagamento || "—" }) : null,
           el("td", { class: "num mono", text: fmtVol(x.volume) }),
           colDem ? colAprov("demanda", vDem, i, Number(x.volume) || 0) : null,
           colLog ? colAprov("logistica", vLog, i, vDem?.[i] ?? (Number(x.volume) || 0)) : null,
           colOv ? celOv(i) : null))),
         el("tfoot", {}, el("tr", {},
-          el("td", { text: "Total", colspan: "3" }),
+          el("td", { text: "Total", colspan: verPedido ? "4" : "3" }),
           el("td", { class: "num mono", text: fmtVol(c.volume) }),
           colDem ? (etapaEdit === "demanda" ? totEdit : el("td", { class: "num mono", text: fmtVol(soma(vDem)) })) : null,
           colLog ? (etapaEdit === "logistica" ? totEdit : el("td", { class: "num mono", text: fmtVol(soma(vLog)) })) : null,
@@ -2088,9 +2101,6 @@
 
     const faltamCad =Object.entries(CAD).filter(([t]) => !S.cad[t].length).map(([, c]) => c.label.toLowerCase());
 
-    const seg = (name, opts, padrao = opts[0]) => el("div", { class: "seg", role: "radiogroup" },
-      opts.map((o, i) => el("label", {}, el("input", { type: "radio", name, value: o, id: `n-${name}-${i}`, checked: o === padrao }), el("span", { text: o }))));
-
     // Clientes: escolhidos do cadastro do SAP (busca por nome ou código, como a base), uma linha por cliente
     carregarClientes();
     const boxClientes = el("div", { class: "clientes" });
@@ -2125,14 +2135,18 @@
       cCli.dataset.cliente = k;
       const vol = el("input", { type: "number", id: `n-vol-${k}`, min: "0.5", step: "0.5", inputmode: "decimal", placeholder: "Ex.: 15", "data-vol": true });
       vol.addEventListener("input", atualizarTotal);
-      // Uma linha só por cliente: cliente | segmento | modal | volume | ✕
+      // Uma linha só por cliente: cliente | segmento | modal | prazo de pagamento | volume | ✕
       const linha = el("div", { class: "cli-linha" },
         el("div", { class: "campo cli-nome" }, el("label", { class: "cli-num", for: `n-cli-${k}` }), cCli),
         el("label", { class: "f", for: `n-seg-${k}` }, "Segmento",
           el("select", { id: `n-seg-${k}`, name: `segmento-${k}`, required: true },
             el("option", { value: "", text: "Selecione…", disabled: true, selected: true }),
             SEGMENTOS.map(s => el("option", { value: s, text: s })))),
-        el("div", { class: "campo" }, "Modal", seg(`modal-${k}`, ["CIF", "FOB"], "FOB")), // FOB é ~90% dos casos
+        el("label", { class: "f", for: `n-modal-${k}` }, "Modal",
+          el("select", { id: `n-modal-${k}`, name: `modal-${k}`, required: true }, MODAIS.map(m => el("option", { value: m, text: m })))),
+        el("label", { class: "f", for: `n-prazo-${k}` }, "Prazo de pagamento",
+          el("input", { type: "text", id: `n-prazo-${k}`, name: `prazoPagamento-${k}`, required: true, maxlength: "60", autocomplete: "off",
+            placeholder: "Ex.: 7 dias", title: "Prazo de pagamento do cliente" })),
         el("label", { class: "f", for: `n-vol-${k}` }, "Volume (m³)", vol),
         el("button", { class: "cli-remover", type: "button", "data-remover": true, title: "Remover cliente", "aria-label": "Remover cliente",
           onclick: () => { linha.remove(); atualizarTotal(); } }, "✕"));
@@ -2177,6 +2191,10 @@
       el("div", { class: "novo-topo" },
         el("label", { class: "f", for: "n-data" }, "Data de faturamento", data),
         campo("n-prod", "Produto", cProd),
+        el("label", { class: "f", for: "n-tipo" }, "Tipo de produto",
+          el("select", { id: "n-tipo", name: "tipoProduto", required: true },
+            el("option", { value: "", text: "Selecione…", disabled: true, selected: true }),
+            TIPOS_PRODUTO.map(t => el("option", { value: t, text: t })))),
         campo("n-base", "Base", cBase)),
       aviso,
       el("div", {},
@@ -2206,7 +2224,8 @@
           codigo: cad?.valor || "",
           nome: cad?.nome || "",
           segmento: String(fd.get(`segmento-${k}`) || ""),
-          modal: String(fd.get(`modal-${k}`) || "FOB"),
+          modal: String(fd.get(`modal-${k}`) || MODAIS[0]),
+          prazoPagamento: String(fd.get(`prazoPagamento-${k}`) || "").trim(),
           volume: parseFloat(ln.querySelector("[data-vol]").value.replace(",", ".")),
         };
       });
@@ -2214,6 +2233,7 @@
         dataEntrega: data.value,
         base: String(fd.get("base") || "").trim(),
         produto: String(fd.get("produto") || "").trim(),
+        tipoProduto: String(fd.get("tipoProduto") || ""),
         motivo: String(fd.get("motivo") || "").trim(),
       };
       const solic = paraOutro && chkOutro.checked ? outros.find(u => u.uid === String(fd.get("solicitante") || "")) : null;
@@ -2221,10 +2241,12 @@
       if (paraOutro && chkOutro.checked && !solic) faltando.push("para quem é o chamado");
       if (!v.dataEntrega) faltando.push("data de faturamento");
       if (!v.produto) faltando.push("produto");
+      if (!v.tipoProduto) faltando.push("tipo de produto");
       if (!v.base) faltando.push("base");
       for (const x of clientes) {
         if (!x.codigo) faltando.push(`cliente ${x.n} (escolha na lista)`);
         if (!x.segmento) faltando.push(`segmento do cliente ${x.n}`);
+        if (!x.prazoPagamento) faltando.push(`prazo de pagamento do cliente ${x.n}`);
         if (!(x.volume > 0)) faltando.push(`volume do cliente ${x.n}`);
       }
       if (!v.motivo) faltando.push("motivo");
@@ -2634,8 +2656,9 @@
     // Uma linha por cliente (o código do chamado se repete), para facilitar somar volumes por cliente/segmento no Excel
     // volumeAprovadoFinal = o que virou pedido no portal (só chamados concluídos); lancadoMis = quando a Logística ajustou
     // o MIS e enviou ao portal (nome mantido para quem já usa o CSV); devolvidoBackoffice = última devolução por falta de saldo;
-    // codigoCliente = código do SAP (no fim, para não mudar a posição das colunas de quem já usa; vazio nos chamados antigos)
-    const cols = ["codigo", "criadoEm", "criadoPor", "registradoPor", "tipo", "dataFaturamento", "base", "produto", "cliente", "segmento", "modal", "volumeSolicitadoCliente", "volumeAprovadoDemanda", "volumeAprovadoLogistica", "ordemVenda", "volumeAprovadoFinal", "volumeTotalChamado", "status", "prioridadeDemanda", "sla", "slaDemanda", "slaLogistica", "slaBackoffice", "motivo", "tradeoff", "obsLogistica", "obsBackoffice", "lancadoMis", "devolvidoBackoffice", "codigoCliente"];
+    // codigoCliente (código do SAP), tipoProduto e prazoPagamento ficam no fim, para não mudar a posição das colunas de quem
+    // já usa; vazios nos chamados antigos
+    const cols = ["codigo", "criadoEm", "criadoPor", "registradoPor", "tipo", "dataFaturamento", "base", "produto", "cliente", "segmento", "modal", "volumeSolicitadoCliente", "volumeAprovadoDemanda", "volumeAprovadoLogistica", "ordemVenda", "volumeAprovadoFinal", "volumeTotalChamado", "status", "prioridadeDemanda", "sla", "slaDemanda", "slaLogistica", "slaBackoffice", "motivo", "tradeoff", "obsLogistica", "obsBackoffice", "lancadoMis", "devolvidoBackoffice", "codigoCliente", "tipoProduto", "prazoPagamento"];
     const esc = v => { const s = v == null ? "" : String(v); return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const num = v => String(v ?? "").replace(".", ",");
     const linhas = visiveis().flatMap(c => {
@@ -2644,7 +2667,7 @@
       return clientesDe(c).map((x, i) => [c.codigo, fmtDataHora(c.criadoEm), c.criadoPorNome, c.abertoPorNome, tipoDe(c), fmtData(c.dataEntrega), c.base, c.produto,
         x.nome, x.segmento, x.modal, num(x.volume), num(vDem?.[i]), num(vLog?.[i]), ps[i]?.ov || (ps[i]?.naoInserido ? "Não inserido" : ""), num(vFin?.[i]), num(c.volume),
         statusDe(c).label, prioridadeDe(c)?.label, c.semSla ? "Sem SLA" : "Com SLA", slaCsv(c, "Demanda"), slaCsv(c, "Logística"), slaCsv(c, "Backoffice"),
-        c.motivo, c.demanda?.tradeoff, c.logistica?.obs, c.backoffice?.motivo, misEm ? fmtDataHora(misEm) : "", devEm ? fmtDataHora(devEm) : "", x.codigo].map(esc).join(";"));
+        c.motivo, c.demanda?.tradeoff, c.logistica?.obs, c.backoffice?.motivo, misEm ? fmtDataHora(misEm) : "", devEm ? fmtDataHora(devEm) : "", x.codigo, x.tipoProduto || c.tipoProduto, x.prazoPagamento].map(esc).join(";"));
     });
     const csv = "﻿" + [cols.join(";"), ...linhas].join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
