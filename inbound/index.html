@@ -8618,7 +8618,9 @@ function ordenarViagensDoGrupo(a, b) {
     const n = String(v.idViagem || '').match(/(\d+)$/);
     return n ? parseInt(n[1], 10) : 0;
   };
-  return seq(a) - seq(b);
+  // Canceladas por último: só seguram a vaga da cadência (para não serem recriadas) quando não há
+  // viagem ativa para ela. Senão a substituta de uma cancelada sairia como "Volume reduziu".
+  return (viagemCancelada(a) ? 1 : 0) - (viagemCancelada(b) ? 1 : 0) || seq(a) - seq(b);
 }
 
 function reconciliarViagensComCadencias(grupos, cap) {
