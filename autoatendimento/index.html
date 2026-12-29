@@ -4204,6 +4204,8 @@ async function processarFaturamento() {
     await window._fb.salvarCheckin(protocolo, registro);
     atd = null;
     acompanharFaturamento(protocolo);
+    // Envio paralelo para a TI: o faturamento e a tela continuam com o runner atual.
+    window._fb.agendarEnvioTi(protocolo);
   } catch (e) {
     console.error(e);
     if (!ehErroPermissao(e)) { toast('Sem conexão com o sistema. Tente de novo.', 'error'); return; }
@@ -5126,6 +5128,34 @@ setTimeout(() => {
   let sso = null;
   const carregarSso = async () => (sso = sso || await import('/central/sso.js'));
 
+  // Se a conexão cair antes de alcançar o serviço, retomamos neste aparelho. A reserva no servidor evita duplicar POST.
+  const CHAVE_ENVIOS_TI = 'nextaEnviosFaturamentoTi';
+  let enviandoTi = false;
+  const lerEnviosTi = () => {
+    try { const itens = JSON.parse(localStorage.getItem(CHAVE_ENVIOS_TI) || '[]'); return Array.isArray(itens) ? itens : []; }
+    catch { return []; }
+  };
+  const gravarEnviosTi = (itens) => {
+    try { localStorage.setItem(CHAVE_ENVIOS_TI, JSON.stringify(itens)); return true; }
+    catch (e) { console.warn('Não foi possível guardar o envio pendente à TI.', e); return false; }
+  };
+  async function retomarEnviosTi() {
+    if (enviandoTi || !auth.currentUser) return;
+    enviandoTi = true;
+    try {
+      const uid = auth.currentUser.uid;
+      for (const item of lerEnviosTi().filter((v) => v?.uid === uid && v?.protocolo)) {
+        try {
+          const resultado = await window._fb.enviarFaturamentoTi(item.protocolo);
+          if (!['aceito', 'ja_registrado'].includes(resultado.status)) console.warn('Envio à TI registrado com situação:', resultado.status);
+          gravarEnviosTi(lerEnviosTi().filter((v) => v?.uid !== uid || v?.protocolo !== item.protocolo));
+        } catch (e) { console.warn('Envio à TI ainda não confirmado:', e); }
+      }
+    } finally { enviandoTi = false; }
+  }
+  window.addEventListener('online', () => void retomarEnviosTi());
+  setInterval(() => void retomarEnviosTi(), 60000);
+
   window._fb = {
     // 'central': sessão trocada pelo login central (totem ou remoto); 'antigo': login de quiosque por e-mail e senha
     // deste projeto, de antes do central, que segue valendo até alguém sair (migração um totem por vez)
@@ -5146,6 +5176,29 @@ setTimeout(() => {
       ? (await carregarSso()).confirmarSenhaCentral(senha)
       : reauthenticateWithCredential(auth.currentUser, EmailAuthProvider.credential(auth.currentUser.email, senha)),
     carregarPerfil: (uid) => ler('usuarios/' + uid),
+    agendarEnvioTi: (protocolo) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid) return;
+      const itens = lerEnviosTi();
+      if (!itens.some((v) => v?.uid === uid && v?.protocolo === protocolo)
+          && !gravarEnviosTi([...itens, { uid, protocolo }])) {
+        void window._fb.enviarFaturamentoTi(protocolo).catch((e) => console.warn('Envio à TI não confirmado:', e));
+        return;
+      }
+      void retomarEnviosTi();
+    },
+    enviarFaturamentoTi: async (protocolo) => {
+      if (!auth.currentUser) throw new Error('Sessão do autoatendimento indisponível.');
+      const token = await auth.currentUser.getIdToken();
+      const resposta = await fetch('https://southamerica-east1-nexta-logistica.cloudfunctions.net/enviarFaturamentoTi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ protocolo }),
+      });
+      if (!resposta.ok) throw new Error(`Serviço da TI indisponível (HTTP ${resposta.status}).`);
+      const resultado = await resposta.json();
+      return resultado;
+    },
     carregarBases: async () => (await ler('bases')) || {},
     // Leituras de agendamentos liberadas ao quiosque (agendamentos/ inteiro é negado): os do CPF digitado e,
     // para não agendar duas vezes o mesmo pedido, os de uma data em diante
@@ -5238,14 +5291,14 @@ setTimeout(() => {
       mostrarLogin();
       return;
     }
-    pararSessao = onAuthStateChanged(auth, (user) => onSessaoFirebase(user));
+    pararSessao = onAuthStateChanged(auth, (user) => { void onSessaoFirebase(user); if (user) void retomarEnviosTi(); });
   }
   // Login antigo do quiosque (e-mail e senha deste projeto) já aberto no aparelho: segue com ele até alguém sair
   const primeiro = await new Promise((resolve) => { const parar = onAuthStateChanged(auth, (u) => { parar(); resolve(u); }); });
   const antigo = primeiro ? (await primeiro.getIdTokenResult().catch(() => null))?.signInProvider === 'password' : false;
   if (antigo) {
     window._fb.sessao = 'antigo';
-    pararSessao = onAuthStateChanged(auth, (user) => onSessaoFirebase(user));
+    pararSessao = onAuthStateChanged(auth, (user) => { void onSessaoFirebase(user); if (user) void retomarEnviosTi(); });
   } else {
     await entrarPeloCentral();
   }
