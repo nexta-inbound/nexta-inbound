@@ -8572,16 +8572,39 @@ const PREFIXO_VIAGEM_RETORNO_VAZIO = 'RV';
 // Sem isso, editar a Data Desejada faria a viagem "sumir" do casamento na próxima
 // reconciliação (⚡ Quebrar em Viagens) e, se ainda estiver em Backlog, ser removida
 // silenciosamente (ver reconciliarViagensComCadencias > resumo.removidas).
+// O destino segue a mesma ideia: trocado entre bases do mesmo CNPJ (ver trocarDestinoInline), a
+// viagem continua sendo da linha de cadência com o destino original (destinoCadencia).
 function assinaturaGrupoViagem(v) {
   return [
     v.produto || '',
     v.origem || '',
     v.base || '',
-    v.destino || '',
+    destinoDaCadencia(v) || v.destino || '',
     v.dtCarregOriginal || v.dtCarreg || '',
     v.dtDescOriginal   || v.dtDesc   || '',
     v.modal || 'FOB'
   ].join('||');
+}
+
+// Destino que a viagem tinha na cadência antes da troca de destino ('' se nunca foi trocado).
+// Trocas anteriores ao campo destinoCadencia são recuperadas pelo histórico da viagem.
+function destinoDaCadencia(v) {
+  if (v.destinoCadencia) return v.destinoCadencia;
+  const historico = Array.isArray(v.historicoProgramacao) ? v.historicoProgramacao : [];
+  for (const h of historico) {
+    const m = /^Destino ajustado: (.+?) → /.exec(h?.evento || '');
+    if (m) return m[1];
+  }
+  return '';
+}
+
+// Grupo de cadência da viagem. Se a planilha passou a trazer o MESMO pedido já com o destino
+// trocado, a linha com o destino original não existe mais: casa pelo destino atual.
+function chaveGrupoDaViagem(v, pedidosPorGrupo) {
+  const key = assinaturaGrupoViagem(v);
+  if (pedidosPorGrupo.has(key) || !destinoDaCadencia(v)) return key;
+  const keyAtual = assinaturaGrupoViagem({ ...v, destinoCadencia: v.destino });
+  return pedidosPorGrupo.get(keyAtual) === v.cadenciaOrigem ? keyAtual : key;
 }
 
 function viagemTemProgramacao(v) {
@@ -8599,9 +8622,10 @@ function ordenarViagensDoGrupo(a, b) {
 }
 
 function reconciliarViagensComCadencias(grupos, cap) {
+  const pedidosPorGrupo = new Map(grupos.map(g => [assinaturaGrupoViagem(g), g.ids.join(' / ')]));
   const existentesPorGrupo = new Map();
   viagens.forEach(v => {
-    const key = assinaturaGrupoViagem(v);
+    const key = chaveGrupoDaViagem(v, pedidosPorGrupo);
     if (!existentesPorGrupo.has(key)) existentesPorGrupo.set(key, []);
     existentesPorGrupo.get(key).push(v);
   });
@@ -8670,6 +8694,12 @@ function reconciliarViagensComCadencias(grupos, cap) {
         const atualizada = {
           ...anterior,
           ...baseViagem,
+          // Destino trocado na tela não volta para o da cadência (ver trocarDestinoInline).
+          ...(destinoDaCadencia(anterior) ? {
+            destino: anterior.destino,
+            cnpjDestino: anterior.cnpjDestino || baseViagem.cnpjDestino,
+            destinoCadencia: g.destino,
+          } : {}),
           cadenciaOrigem: travado ? anterior.cadenciaOrigem : baseViagem.cadenciaOrigem,
           pedidoProvisorio: travado ? false : baseViagem.pedidoProvisorio,
           volume: anterior.volumeAjustadoManualmente ? anterior.volume : baseViagem.volume,
@@ -16334,6 +16364,8 @@ async function trocarDestinoInline(realIdx, novoNomeMis) {
 
   const anterior = v.destino;
   const novaBase = bases.find(b => b.nomeMis === novoNomeMis);
+  // Congela o destino da cadência só na 1ª troca: é por ele que o ⚡ Quebrar em Viagens acha a viagem.
+  if (!v.destinoCadencia) v.destinoCadencia = destinoDaCadencia(v) || anterior;
   v.destino = novoNomeMis;
   if (novaBase?.cnpj) v.cnpjDestino = novaBase.cnpj;
   if (!Array.isArray(v.historicoProgramacao)) v.historicoProgramacao = [];
