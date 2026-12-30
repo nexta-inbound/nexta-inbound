@@ -3237,10 +3237,18 @@ async function setTab(t){
   await renderTabBody();
 }
 async function renderTabBody(){
-  const body=document.getElementById("tab-body");
+  let body=document.getElementById("tab-body");
   if(!body) return;
   document.querySelector('.main')?.classList.remove('sob-larga'); // só a aba Operação sob demanda usa a tela toda
   parkRoteirizadorShell();
+  // Cada aba desenha no próprio espaço: a que termina de carregar atrasada não apaga a tela atual
+  // (era o que causava "Módulo de roteirização não encontrado", 30/12/2026).
+  if(body.dataset.aba!==S.adminTab){
+    const novo=body.cloneNode(false);
+    novo.dataset.aba=S.adminTab;
+    body.replaceWith(novo);
+    body=novo;
+  }
   if(S.adminTab==="dashboard") await renderDashboard(body);
   else if(S.adminTab==="kpis") await renderKpisMensais(body);
   else if(S.adminTab==="today") await renderToday(body);
@@ -3410,8 +3418,10 @@ function atualizarMenuOut(){
 }
 window.irMenuOut=irMenuOut; window.alternarMenuOut=alternarMenuOut; window.alternarSecaoMenuOut=alternarSecaoMenuOut;
 window.atualizarMenuOut=atualizarMenuOut;
+// Referência ao Roteirizador: se alguma tela o apagar da página, volta daqui com os dados (30/12/2026).
+let _rotShell=null;
 function parkRoteirizadorShell(){
-  const shell=document.getElementById("roteirizador-shell");
+  const shell=_rotShell=document.getElementById("roteirizador-shell")||_rotShell;
   const stash=document.getElementById("roteirizador-stash");
   if(shell&&stash&&!stash.contains(shell)){
     shell.style.display="none";
