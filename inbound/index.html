@@ -1071,6 +1071,9 @@
   .filter-input::placeholder { color: var(--text-muted); }
   .filter-input.fi-wide { width: 240px; }
   .filter-input.fi-date { width: 60px; text-align: center; }
+  /* Gerir Viagens: o campo mostra o ano (DD/MM/AA) */
+  .date-filter-grid .filter-input.fi-date { width: 60px; padding-left: 2px; padding-right: 2px; }
+  .date-filter-grid .filter-input.fi-date::placeholder { font-size: 10.5px; }
   .btn-cal {
     background: var(--panel);
     border: 1.5px solid var(--border);
@@ -1082,7 +1085,7 @@
   }
   .btn-cal:hover { border-color: var(--accent); }
   /* Input nativo type=date usado só para abrir o seletor de calendário do navegador —
-     o valor exibido ao usuário continua no campo de texto DD/MM ao lado. Fica no fluxo
+     o valor exibido ao usuário continua no campo de texto DD/MM/AA ao lado. Fica no fluxo
      normal (não position:absolute) para o popup do calendário abrir ancorado no botão 📅. */
   .fi-date-picker { width: 1px; height: 1px; padding: 0; margin: 0; border: 0; opacity: 0; pointer-events: none; overflow: hidden; }
   .filter-sep { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
@@ -3535,11 +3538,11 @@
             </div>
 
             <span class="filter-sep" style="grid-row:2;grid-column:1;font-size:10px;text-align:center">↑</span>
-            <input type="text" class="filter-input fi-date" id="fCarrDe" placeholder="DD/MM" maxlength="5" oninput="onCarregamentoManualInputDebounced()" title="Carregamento De (ano atual)" style="grid-row:2;grid-column:2">
+            <input type="text" class="filter-input fi-date" id="fCarrDe" placeholder="DD/MM/AA" maxlength="10" onchange="completarAnoFiltroViagem('fCarrDe')" oninput="onCarregamentoManualInputDebounced()" title="Carregamento De — DD/MM/AA. Sem o ano, usa o mais próximo de hoje" style="grid-row:2;grid-column:2">
             <button type="button" class="btn-cal" onclick="abrirCalendarioData('fCarrDe','fCarrDePicker')" title="Abrir calendário" style="grid-row:2;grid-column:3">📅</button>
             <input type="date" id="fCarrDePicker" class="fi-date-picker" tabindex="-1" onchange="aplicarDataCalendario('fCarrDe','fCarrDePicker', onCarregamentoManualInput)" style="grid-row:2;grid-column:3">
             <span class="filter-sep" style="grid-row:2;grid-column:4">—</span>
-            <input type="text" class="filter-input fi-date" id="fCarrAte" placeholder="DD/MM" maxlength="5" oninput="onCarregamentoManualInputDebounced()" title="Carregamento Até (ano atual)" style="grid-row:2;grid-column:5">
+            <input type="text" class="filter-input fi-date" id="fCarrAte" placeholder="DD/MM/AA" maxlength="10" onchange="completarAnoFiltroViagem('fCarrAte')" oninput="onCarregamentoManualInputDebounced()" title="Carregamento Até — DD/MM/AA. Sem o ano, usa o mais próximo de hoje" style="grid-row:2;grid-column:5">
             <button type="button" class="btn-cal" onclick="abrirCalendarioData('fCarrAte','fCarrAtePicker')" title="Abrir calendário" style="grid-row:2;grid-column:6">📅</button>
             <input type="date" id="fCarrAtePicker" class="fi-date-picker" tabindex="-1" onchange="aplicarDataCalendario('fCarrAte','fCarrAtePicker', onCarregamentoManualInput)" style="grid-row:2;grid-column:6">
             <select class="filter-select" id="fCarrModo" style="grid-row:2;grid-column:7;padding:4px 6px;font-size:11px" onchange="renderViagensTable()" title="Qual data de carregamento considerar no filtro acima">
@@ -3549,11 +3552,11 @@
             </select>
 
             <span class="filter-sep" style="grid-row:3;grid-column:1;font-size:10px;text-align:center">↓</span>
-            <input type="text" class="filter-input fi-date" id="fDtDe" placeholder="DD/MM" maxlength="5" oninput="renderViagensTableDebounced()" title="Descarga De (ano atual)" style="grid-row:3;grid-column:2">
+            <input type="text" class="filter-input fi-date" id="fDtDe" placeholder="DD/MM/AA" maxlength="10" onchange="completarAnoFiltroViagem('fDtDe')" oninput="renderViagensTableDebounced()" title="Descarga De — DD/MM/AA. Sem o ano, usa o mais próximo de hoje" style="grid-row:3;grid-column:2">
             <button type="button" class="btn-cal" onclick="abrirCalendarioData('fDtDe','fDtDePicker')" title="Abrir calendário" style="grid-row:3;grid-column:3">📅</button>
             <input type="date" id="fDtDePicker" class="fi-date-picker" tabindex="-1" onchange="aplicarDataCalendario('fDtDe','fDtDePicker', renderViagensTable)" style="grid-row:3;grid-column:3">
             <span class="filter-sep" style="grid-row:3;grid-column:4">—</span>
-            <input type="text" class="filter-input fi-date" id="fDtAte" placeholder="DD/MM" maxlength="5" oninput="renderViagensTableDebounced()" title="Descarga Até (ano atual)" style="grid-row:3;grid-column:5">
+            <input type="text" class="filter-input fi-date" id="fDtAte" placeholder="DD/MM/AA" maxlength="10" onchange="completarAnoFiltroViagem('fDtAte')" oninput="renderViagensTableDebounced()" title="Descarga Até — DD/MM/AA. Sem o ano, usa o mais próximo de hoje" style="grid-row:3;grid-column:5">
             <button type="button" class="btn-cal" onclick="abrirCalendarioData('fDtAte','fDtAtePicker')" title="Abrir calendário" style="grid-row:3;grid-column:6">📅</button>
             <input type="date" id="fDtAtePicker" class="fi-date-picker" tabindex="-1" onchange="aplicarDataCalendario('fDtAte','fDtAtePicker', renderViagensTable)" style="grid-row:3;grid-column:6">
             <select class="filter-select" id="fDtModo" style="grid-row:3;grid-column:7;padding:4px 6px;font-size:11px" onchange="renderViagensTable()" title="Qual data de descarga considerar no filtro acima">
@@ -9209,11 +9212,11 @@ function estadoFiltrosViagem() {
   return {
     buscaTermos: tokensBusca((document.getElementById('fBusca')?.value || '').toLowerCase().trim()),
     transp: (document.getElementById('fTransp')?.value || '').toLowerCase().trim(),
-    carrDe: document.getElementById('fCarrDe')?.value || '',
-    carrAte: document.getElementById('fCarrAte')?.value || '',
+    carrDe: lerDataFiltroViagem('fCarrDe'),
+    carrAte: lerDataFiltroViagem('fCarrAte'),
     carrModo: document.getElementById('fCarrModo')?.value || 'todas',
-    dtDe: document.getElementById('fDtDe')?.value || '',
-    dtAte: document.getElementById('fDtAte')?.value || '',
+    dtDe: lerDataFiltroViagem('fDtDe'),
+    dtAte: lerDataFiltroViagem('fDtAte'),
     dtModo: document.getElementById('fDtModo')?.value || 'todas',
     produtos: new Set(msVProduto?.getSelected() || []),
     ufs: new Set(msVUf?.getSelected() || []),
@@ -9264,14 +9267,10 @@ function passaFiltrosViagem(v, f, ignorar = '') {
     if (!okDesejada && !okProgramada) return false;
   }
   if (f.carrDe || f.carrAte) {
-    const de = parseDMSemAno(f.carrDe);
-    const ate = parseDMSemAno(f.carrAte);
-    if (!passaFiltroDeData(v.dtCarreg, v.dtCarregProg, de, ate, f.carrModo)) return false;
+    if (!passaFiltroDeData(v.dtCarreg, v.dtCarregProg, f.carrDe, f.carrAte, f.carrModo)) return false;
   }
   if (f.dtDe || f.dtAte) {
-    const de = parseDMSemAno(f.dtDe);
-    const ate = parseDMSemAno(f.dtAte);
-    if (!passaFiltroDeData(v.dtDesc, v.dtDescProg, de, ate, f.dtModo)) return false;
+    if (!passaFiltroDeData(v.dtDesc, v.dtDescProg, f.dtDe, f.dtAte, f.dtModo)) return false;
   }
   return true;
 }
@@ -9829,13 +9828,38 @@ function descargaAntesDoCarregamento(dtCarreg, horaCarreg, dtDesc, horaDesc) {
   return `Descarga (${dtDesc} ${horaDesc || '12:00'}) está ANTES do carregamento (${dtCarreg} ${horaCarreg || '12:00'}).`;
 }
 
-// Filtro de período "DD/MM" sem ano — assume o ano atual (evita digitar o ano a cada filtro).
-function parseDMSemAno(s) {
-  const m = (s || '').trim().match(/^(\d{1,2})\/(\d{1,2})$/);
+// Data dos filtros De/Até do Gerir Viagens: "DD/MM/AA", "DD/MM/AAAA" ou "DD/MM". Sem o ano, usa o
+// mais próximo de hoje (2026-12-30: assumia sempre o ano atual, e em dezembro "01/01 a 31/01"
+// procurava o janeiro que já passou). Com `aPartirDe` (campo Até), usa a primeira ocorrência a
+// partir do De, para o período nunca ficar invertido na virada do ano.
+function parseDataFiltro(s, aPartirDe = null) {
+  const m = (s || '').trim().match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?$/);
   if (!m) return null;
   const dia = +m[1], mes = +m[2];
   if (dia < 1 || dia > 31 || mes < 1 || mes > 12) return null;
-  return new Date(new Date().getFullYear(), mes - 1, dia);
+  if (m[3]) return new Date(m[3].length === 2 ? 2000 + +m[3] : +m[3], mes - 1, dia);
+  if (aPartirDe) {
+    const d = new Date(aPartirDe.getFullYear(), mes - 1, dia);
+    return d < aPartirDe ? new Date(aPartirDe.getFullYear() + 1, mes - 1, dia) : d;
+  }
+  return parseDMY(dataDigitadaComAno(`${dia}/${mes}`));
+}
+
+// Campo Até -> campo De correspondente.
+const FILTRO_DATA_DE = { fCarrAte: 'fCarrDe', fDtAte: 'fDtDe' };
+function lerDataFiltroViagem(id) {
+  const de = FILTRO_DATA_DE[id] ? lerDataFiltroViagem(FILTRO_DATA_DE[id]) : null;
+  return parseDataFiltro(document.getElementById(id)?.value, de);
+}
+
+function fmtDataFiltro(d) {
+  return [d.getDate(), d.getMonth() + 1, d.getFullYear() % 100].map(n => String(n).padStart(2, '0')).join('/');
+}
+
+// Ao sair do campo, escreve o ano que está valendo — o usuário vê e corrige se quiser outro.
+function completarAnoFiltroViagem(id) {
+  const d = lerDataFiltroViagem(id);
+  if (d) document.getElementById(id).value = fmtDataFiltro(d);
 }
 
 function fmtShort(s) {
@@ -9984,7 +10008,7 @@ function onCarregamentoManualInput() {
 }
 
 // Só dispara `fn` depois que o usuário para de digitar por `espera` ms — evita refiltrar/
-// re-renderizar a tabela a cada tecla dos campos de data (DD/MM), que é pesado com muitas linhas.
+// re-renderizar a tabela a cada tecla dos campos de data, que é pesado com muitas linhas.
 function debounce(fn, espera = 400) {
   let timer;
   return (...args) => {
@@ -9996,28 +10020,26 @@ const onCarregamentoManualInputDebounced = debounce(onCarregamentoManualInput);
 const renderViagensTableDebounced = debounce(renderViagensTable);
 
 // ── Calendário nos filtros de data ──
-// Cada campo DD/MM tem um <input type="date"> irmão (invisível) que só existe para acionar o
-// seletor nativo do navegador; a data escolhida é convertida de volta para DD/MM (sem ano,
-// mesma convenção do filtro manual) e aplicada no campo de texto visível.
-function isoParaDMSemAno(iso) {
-  const [, mm, dd] = (iso || '').split('-');
-  return (dd && mm) ? `${dd}/${mm}` : '';
+// Cada campo DD/MM/AA tem um <input type="date"> irmão (invisível) que só existe para acionar o
+// seletor nativo do navegador; a data escolhida é convertida de volta para DD/MM/AA e aplicada
+// no campo de texto visível.
+function isoParaDataFiltro(iso) {
+  const [aaaa, mm, dd] = (iso || '').split('-');
+  return (dd && mm) ? `${dd}/${mm}/${aaaa.slice(-2)}` : '';
 }
 
-function dmSemAnoParaIso(valor) {
-  const d = parseDMSemAno(valor);
+function dataFiltroParaIso(d) {
   if (!d) return '';
-  const yyyy = d.getFullYear();
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+  return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
 function abrirCalendarioData(idTexto, idPicker) {
   const picker = document.getElementById(idPicker);
   const texto = document.getElementById(idTexto);
   if (!picker) return;
-  picker.value = dmSemAnoParaIso(texto?.value);
+  picker.value = dataFiltroParaIso(lerDataFiltroViagem(idTexto));
   if (typeof picker.showPicker === 'function') picker.showPicker();
   else { picker.focus(); picker.click(); }
 }
@@ -10026,7 +10048,7 @@ function aplicarDataCalendario(idTexto, idPicker, callback) {
   const picker = document.getElementById(idPicker);
   const texto = document.getElementById(idTexto);
   if (!picker || !texto || !picker.value) return;
-  texto.value = isoParaDMSemAno(picker.value);
+  texto.value = isoParaDataFiltro(picker.value);
   callback();
 }
 
