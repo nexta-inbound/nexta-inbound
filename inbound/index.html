@@ -2785,6 +2785,18 @@
       await set(ref(db, 'fornecedores'), lista);
     },
     carregarLeadtimes: () => lerComEtag('leadtimes'),
+    // Km pelo mapa para rota sem leadtime (portal_hub/functions/distancias.py; a chave do serviço fica lá).
+    // Recebe até 20 rotas e devolve um {km} ou {erro} por rota, na mesma ordem.
+    calcularDistancias: async (rotas) => {
+      const token = await auth.currentUser.getIdToken();
+      const resp = await fetch('https://southamerica-east1-nexta-logistica.cloudfunctions.net/distanciaInbound', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ rotas }), signal: AbortSignal.timeout(30000),
+      });
+      const dados = await resp.json().catch(() => null);
+      if (!resp.ok || !Array.isArray(dados?.rotas)) throw new Error(dados?.erro || `O cálculo pelo mapa respondeu ${resp.status}.`);
+      return dados.rotas;
+    },
     carregarVeiculosDedicados: () => lerComEtag('veiculosDedicados'),
     salvarVeiculosDedicados: async (lista) => {
       await set(ref(db, 'veiculosDedicados'), lista);
@@ -4155,6 +4167,7 @@
           <span class="table-title">⚠️ Pendentes de Cadastro</span>
           <span class="badge badge-warn" id="badge-leadtime-pendentes">0 rotas</span>
         </div>
+        <button class="btn btn-secondary btn-sm" id="btnLeadtimeMapa" onclick="calcularPendentesPeloMapa()" title="Busca o km de cada rota no mapa e calcula o leadtime. Depois é só conferir na lista abaixo.">🗺️ Calcular pelo mapa</button>
       </div>
       <div class="section-sub" style="padding:0 16px 10px">Rotas de viagens ativas sem leadtime cadastrado (Origem × Destino) — cadastre aqui em vez de caçar uma a uma na aba Gerir Viagens</div>
       <div class="scrollable" style="max-height:260px">
@@ -4205,6 +4218,7 @@
               <th>Origem UF</th>
               <th style="white-space:normal">Destino Cidade</th>
               <th>Destino UF</th>
+              <th style="white-space:normal" title="Rota com km: o leadtime é calculado em cada viagem, com o tempo de carregamento do fornecedor. Sem km: vale o leadtime digitado.">Km</th>
               <th style="white-space:normal">Leadtime (h)</th>
               <th class="col-acao" style="text-align:center">Ações</th>
             </tr>
@@ -5286,10 +5300,17 @@
       </div>
     </div>
 
-    <div class="modal-field">
-      <div class="modal-label">Leadtime (horas) *</div>
-      <input type="number" class="config-input" id="lt-leadtimeHoras" min="0" step="0.01" placeholder="51.44">
+    <div class="modal-row" style="grid-template-columns:1fr 1fr">
+      <div class="modal-field">
+        <div class="modal-label">Km da rota</div>
+        <input type="number" class="config-input" id="lt-km" min="1" step="0.1" placeholder="486.7" oninput="kmLeadtimeDigitado()">
+      </div>
+      <div class="modal-field">
+        <div class="modal-label">Leadtime (horas) *</div>
+        <input type="number" class="config-input" id="lt-leadtimeHoras" min="0" step="0.01" placeholder="51.44" oninput="horasLeadtimeDigitadas()">
+      </div>
     </div>
+    <div id="lt-calculo" style="font-size:12px;color:var(--text-muted);margin:-4px 0 10px"></div>
 
     <div class="modal-actions">
       <button class="btn btn-secondary" onclick="fecharModalLeadtime()">Cancelar</button>
@@ -7451,7 +7472,7 @@ function diasCarregamentoPadrao(origem) {
   return origemPropria(origem) ? DIAS_CARREGAMENTO_PADRAO_PROPRIA : DIAS_CARREGAMENTO_PADRAO_GERAL;
 }
 let fornecedorDiasSelecionados = new Set(DIAS_CARREGAMENTO_PADRAO_GERAL);
-let leadtimes = []; // { origemCidade, origemUf, destinoCidade, destinoUf, leadtimeHoras }
+let leadtimes = []; // { origemCidade, origemUf, destinoCidade, destinoUf, leadtimeHoras, km?, mapa? } — ver leadtimePeloKm
 let editingLeadtimeIdx = null;
 let veiculosDedicados = [];
 let editingVeiculoIdx = null;
@@ -8942,6 +8963,13 @@ async function gerarViagens() {
     if (!semanaAtiva) throw new Error('Crie ou selecione uma semana antes de gerar viagens.');
     if (!window._fb?.salvarComViagensUnicas) throw new Error('Firebase indisponível para gerar IDs únicos.');
 
+    // Rota nova: o leadtime precisa existir antes, para a descarga já nascer calculada. Sem resposta do mapa, a
+    // viagem é criada como sempre (descarga = data desejada) e a rota fica em Leadtime › Pendentes de Cadastro.
+    if (grupos.some(rotaSemLeadtime)) {
+      if (btn) btn.textContent = 'Calculando rota nova...';
+      await garantirLeadtimeDasViagens(grupos);
+    }
+
     // A conciliação decide o que manter/remover olhando `viagens` em memória e depois
     // sobrescreve a semana inteira — então ela tem que partir do estado real do banco:
     // (1) grava antes as edições ainda no debounce do autosave (senão uma viagem recém-
@@ -10158,6 +10186,8 @@ function aplicarMudancaCadastro(cad, lista, mudanca) {
     if (posAntiga !== undefined) {
       nova[posAntiga] = { ...nova[posAntiga], ...campos };
       if (pos !== undefined) fora.add(pos); // outra pessoa já tinha criado a chave nova: fica um só
+    } else if (pos !== undefined && mudanca.automatico) {
+      // cálculo do portal nunca passa por cima do que outra pessoa já cadastrou
     } else if (pos !== undefined) {
       nova[pos] = { ...nova[pos], ...(de === undefined ? campos : registro) };
     } else {
@@ -10169,17 +10199,17 @@ function aplicarMudancaCadastro(cad, lista, mudanca) {
 
 // Grava o que mudou desde a última leitura/gravação. Chamar logo depois de alterar a lista, sem `await` no meio.
 // Devolve true quando o servidor confirmou.
-function persistirCadastro(nome) {
+function persistirCadastro(nome, { automatico = false } = {}) {
   const cad = CADASTROS[nome];
   if (!window._fb?.mesclarCadastro) return Promise.resolve(false);
-  if (!podeEditarAba(cad.aba)) {
+  if (!automatico && !podeEditarAba(cad.aba)) {
     console.warn(`${cad.rotulo}: não gravado — acesso só de visualização na aba ${nomeAba(cad.aba)}`);
     return Promise.resolve(false);
   }
   const agora = copiarCadastro(cad.ler());
   const mudanca = diferencaCadastro(cad, cad.base, agora);
   cad.base = agora;
-  if (mudanca) cad.pendentes.push(mudanca);
+  if (mudanca) cad.pendentes.push(automatico ? { ...mudanca, automatico } : mudanca);
   // Um envio por vez; o que for alterado durante ele entra na volta seguinte do laço.
   if (!cad.envio) cad.envio = enviarCadastro(cad, nome).finally(() => { cad.envio = null; });
   return cad.envio;
@@ -10890,40 +10920,157 @@ async function removerFornecedor(idx) {
 
 async function persistirFornecedores() { return persistirCadastro('fornecedores'); }
 
+// ── LEADTIME PELO KM (30/12/2026) ──
+// Fórmula da planilha NEXTA_LEAD_TRANSIT (aba CADASTRO MIS, coluna "Transit time (Horas)"), que a Logística usava para
+// calcular à mão: direção = km ÷ 45; a cada 10h de jornada completas (o carregamento conta como jornada), 13h parado.
+// Até 10h no total não há parada. O resultado NÃO inclui o carregamento: quem soma é buscarLeadtimeHorasParaViagem.
+// Registro com `km` é calculado em cada viagem, com o carregamento do fornecedor dela (a mesma cidade pode ter
+// fornecedor de 4h e de 7h); sem `km` vale o leadtimeHoras digitado, como sempre. `leadtimeHoras` também é gravado nas
+// rotas com km (maior carregamento da cidade), para a Tabela de Frete e para quem está com a página antiga aberta.
+// `mapa: true` = km veio do mapa e ninguém conferiu ainda; aparece só na aba Leadtime (pedido do usuário).
+const LEADTIME_KMH = 45, LEADTIME_JORNADA_H = 10, LEADTIME_PARADA_H = 13;
+function leadtimePeloKm(km, carregamentoH) {
+  const direcao = km / LEADTIME_KMH;
+  const jornada = direcao + carregamentoH + 1e-9; // folga: 270 km + 4h dá 10h cravadas
+  const paradas = jornada > LEADTIME_JORNADA_H + 1e-6 ? Math.floor(jornada / LEADTIME_JORNADA_H) : 0;
+  return Math.round((direcao + paradas * LEADTIME_PARADA_H) * 100) / 100;
+}
+
+const chaveRotaLeadtime = r => [r.origemCidade, r.origemUf, r.destinoCidade, r.destinoUf]
+  .map(s => String(s || '').trim().toLowerCase()).join('|');
+
+// Tempos de carregamento dos fornecedores da cidade de origem, sem repetir, do menor para o maior
+function carregamentosDaOrigem(cidade, uf) {
+  const norm = s => String(s || '').trim().toLowerCase();
+  const tempos = fornecedores.filter(f => norm(f.cidade) === norm(cidade) && norm(f.uf) === norm(uf))
+    .map(f => f.tempoCarregamentoHoras ?? TEMPO_CARREGAMENTO_PADRAO_HORAS);
+  return tempos.length ? [...new Set(tempos)].sort((a, b) => a - b) : [TEMPO_CARREGAMENTO_PADRAO_HORAS];
+}
+
+const _fmtHorasLt = h => Number(h).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+
+// [{horas, cargas}]: um item por leadtime diferente que a rota pode ter, conforme o carregamento do fornecedor
+function leadtimesDaRotaComKm(rota) {
+  const porHoras = new Map();
+  carregamentosDaOrigem(rota.origemCidade, rota.origemUf).forEach(c => {
+    const horas = leadtimePeloKm(rota.km, c);
+    porHoras.set(horas, [...(porHoras.get(horas) || []), c]);
+  });
+  return [...porHoras].map(([horas, cargas]) => ({ horas, cargas }));
+}
+
+function registroLeadtimeComKm(rota, km, extra = {}) {
+  const { origemCidade, origemUf, destinoCidade, destinoUf } = rota;
+  const base = { origemCidade, origemUf, destinoCidade, destinoUf, km };
+  return { ...base, leadtimeHoras: Math.max(...leadtimesDaRotaComKm(base).map(x => x.horas)), ...extra };
+}
+
+// Cadastra pelo mapa as rotas que ainda não têm leadtime. Nunca mexe em rota já cadastrada. Devolve
+// {criadas, falhas: [{rota, erro}]}; sem mapa (fora do ar, cidade não reconhecida) a rota continua em Pendentes.
+async function cadastrarLeadtimesPeloMapa(rotas) {
+  const existe = r => leadtimes.some(l => chaveRotaLeadtime(l) === chaveRotaLeadtime(r));
+  const novas = [...new Map(rotas.map(r => [chaveRotaLeadtime(r), r])).values()].filter(r => !existe(r));
+  const saida = { criadas: 0, falhas: [] };
+  if (!novas.length || isTransportador()) return saida;
+  const registros = [];
+  for (let i = 0; i < novas.length; i += 20) {
+    const lote = novas.slice(i, i + 20);
+    try {
+      if (!window._fb?.calcularDistancias) throw new Error('Cálculo pelo mapa indisponível.');
+      const resultado = await window._fb.calcularDistancias(lote.map(({ origemCidade, origemUf, destinoCidade, destinoUf }) =>
+        ({ origemCidade: String(origemCidade || ''), origemUf: String(origemUf || ''), destinoCidade: String(destinoCidade || ''), destinoUf: String(destinoUf || '') })));
+      lote.forEach((rota, j) => {
+        const km = Number(resultado[j]?.km);
+        if (km > 0) registros.push(registroLeadtimeComKm(rota, km, { mapa: true }));
+        else saida.falhas.push({ rota, erro: resultado[j]?.erro || 'Sem distância.' });
+      });
+    } catch (e) {
+      console.warn('Leadtime pelo mapa:', e);
+      lote.forEach(rota => saida.falhas.push({ rota, erro: e?.message || String(e) }));
+    }
+  }
+  // Durante a espera alguém pode ter cadastrado a rota nesta tela: o cadastro da pessoa fica
+  const gravar = registros.filter(r => !existe(r));
+  if (gravar.length) {
+    leadtimes.push(...gravar);
+    saida.criadas = gravar.length;
+    // Cadastro automático: vale também para quem programa viagem mas só visualiza a aba Leadtime
+    persistirCadastro('leadtimes', { automatico: true });
+    if (activeTab === 8) { renderLeadtimeTable(); renderLeadtimesPendentes(); }
+  }
+  return saida;
+}
+
+// Rota de uma viagem (ou grupo de cadência) sem leadtime; null se já tem, se é CIF ou se falta fornecedor/base
+function rotaSemLeadtime(v) {
+  if (v.modal === 'CIF' || v.status === 'CIF' || buscarLeadtimeHorasParaViagem(v) !== null) return null;
+  const fornecedor = buscarFornecedorDaViagem(v), base = buscarBaseDaViagem(v);
+  if (!fornecedor || !base) return null;
+  return { origemCidade: fornecedor.cidade, origemUf: fornecedor.uf, destinoCidade: base.cidade, destinoUf: base.estado };
+}
+const garantirLeadtimeDasViagens = lista => cadastrarLeadtimesPeloMapa(lista.map(rotaSemLeadtime).filter(Boolean));
+
+async function calcularPendentesPeloMapa() {
+  if (!exigirEdicaoAba(8)) return;
+  const btn = document.getElementById('btnLeadtimeMapa');
+  btn.disabled = true; btn.textContent = 'Calculando...';
+  try {
+    const { criadas, falhas } = await cadastrarLeadtimesPeloMapa(calcularLeadtimesPendentes());
+    if (falhas.length) {
+      alert(`${criadas} rota(s) calculada(s) e ${falhas.length} sem resultado:\n\n` + falhas.slice(0, 10).map(({ rota: r, erro }) =>
+        `• ${r.origemCidade}/${r.origemUf} → ${r.destinoCidade}/${r.destinoUf}: ${erro}`).join('\n') + (falhas.length > 10 ? `\n… e mais ${falhas.length - 10}` : ''));
+    }
+  } finally { btn.disabled = false; btn.textContent = '🗺️ Calcular pelo mapa'; }
+}
+
 // ── CADASTRO DE LEADTIME (origem/destino) ──
 function renderLeadtimeTable() {
   const busca = (document.getElementById('fLeadtimeBusca')?.value || '').toLowerCase().trim();
   const filtered = leadtimes.filter(l =>
     !busca || [l.origemCidade, l.origemUf, l.destinoCidade, l.destinoUf].join(' ').toLowerCase().includes(busca)
-  );
+  ).sort((a, b) => (b.mapa === true) - (a.mapa === true)); // a conferir primeiro
 
   const isEmpty = leadtimes.length === 0;
   document.getElementById('leadtimeEmpty').style.display = isEmpty ? 'block' : 'none';
   document.getElementById('leadtimeContent').style.display = isEmpty ? 'none' : 'block';
   if (isEmpty) return;
 
+  const aConferir = leadtimes.filter(l => l.mapa === true).length;
   document.getElementById('badge-leadtime').textContent =
-    filtered.length < leadtimes.length
+    (filtered.length < leadtimes.length
       ? `${filtered.length} de ${leadtimes.length} cadastrados`
-      : `${leadtimes.length} cadastrado${leadtimes.length !== 1 ? 's' : ''}`;
+      : `${leadtimes.length} cadastrado${leadtimes.length !== 1 ? 's' : ''}`)
+    + (aConferir ? ` · ${aConferir} a conferir` : '');
 
   document.getElementById('leadtimeBody').innerHTML = filtered.map(l => {
     const realIdx = leadtimes.indexOf(l);
+    const opcoes = l.km > 0 ? leadtimesDaRotaComKm(l) : [];
+    const horas = !opcoes.length ? esc(Number(l.leadtimeHoras).toFixed(2))
+      : opcoes.map(o => `${esc(o.horas.toFixed(2))}${opcoes.length > 1 ? ` <span style="color:var(--text-muted);font-size:11px">(carrega em ${esc(o.cargas.map(_fmtHorasLt).join(' ou '))}h)</span>` : ''}`).join('<br>');
     return `
     <tr>
       <td style="white-space:normal">${esc(l.origemCidade)}</td>
       <td>${esc(l.origemUf)}</td>
       <td style="white-space:normal">${esc(l.destinoCidade)}</td>
       <td>${esc(l.destinoUf)}</td>
-      <td style="white-space:normal">${esc(Number(l.leadtimeHoras).toFixed(2))}</td>
+      <td style="white-space:normal">${l.km > 0 ? esc(_fmtHorasLt(l.km)) : '—'}${l.mapa === true ? ' <span class="badge badge-warn" title="Km calculado pelo mapa. Confirme em ✓ ou corrija em ✏️. A rota já vale no planejamento.">🗺️ Calculado pelo mapa</span>' : ''}</td>
+      <td style="white-space:normal">${horas}</td>
       <td class="col-acao">
         <div style="display:flex;gap:4px;justify-content:center">
+          ${l.mapa === true ? `<button class="btn btn-primary btn-sm" style="padding:4px 8px;font-size:11px" title="O km está certo" onclick="confirmarLeadtimeMapa(${realIdx})">✓</button>` : ''}
           <button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px" onclick="abrirModalLeadtime(${realIdx})">✏️</button>
           <button class="btn btn-danger btn-sm" style="padding:4px 8px;font-size:11px" onclick="removerLeadtime(${realIdx})">✕</button>
         </div>
       </td>
     </tr>`;
   }).join('');
+}
+
+async function confirmarLeadtimeMapa(idx) {
+  if (!exigirEdicaoAba(8)) return;
+  leadtimes[idx] = { ...leadtimes[idx], mapa: false }; // false, não ausente: a gravação por diferença não apaga campo
+  renderLeadtimeTable();
+  await persistirLeadtimes();
 }
 
 function abrirModalLeadtime(idx, prefill) {
@@ -10936,10 +11083,36 @@ function abrirModalLeadtime(idx, prefill) {
   document.getElementById('lt-origemUf').value = l.origemUf || '';
   document.getElementById('lt-destinoCidade').value = l.destinoCidade || '';
   document.getElementById('lt-destinoUf').value = l.destinoUf || '';
+  document.getElementById('lt-km').value = l.km > 0 ? l.km : '';
   document.getElementById('lt-leadtimeHoras').value = l.leadtimeHoras ?? '';
+  if (l.km > 0) kmLeadtimeDigitado(); else document.getElementById('lt-calculo').textContent = 'Informe o km e o portal calcula, ou digite as horas direto.';
   document.getElementById('modalLeadtime').classList.add('open');
-  // Vindo da lista de pendentes: origem/destino já preenchidos, foca direto no leadtime
-  setTimeout(() => document.getElementById(prefill ? 'lt-leadtimeHoras' : 'lt-origemCidade').focus(), 100);
+  // Vindo da lista de pendentes: origem/destino já preenchidos, foca direto no km
+  setTimeout(() => document.getElementById(prefill || l.km > 0 ? 'lt-km' : 'lt-origemCidade').focus(), 100);
+}
+
+const _rotaDoModalLeadtime = () => ({
+  origemCidade: document.getElementById('lt-origemCidade').value.trim(),
+  origemUf: document.getElementById('lt-origemUf').value.trim().toUpperCase(),
+  destinoCidade: document.getElementById('lt-destinoCidade').value.trim(),
+  destinoUf: document.getElementById('lt-destinoUf').value.trim().toUpperCase(),
+});
+
+// Km digitado: as horas passam a ser as calculadas
+function kmLeadtimeDigitado() {
+  const km = parseFloat(document.getElementById('lt-km').value);
+  const aviso = document.getElementById('lt-calculo');
+  if (!(km > 0)) { aviso.textContent = 'Sem km, vale o leadtime digitado.'; return; }
+  const registro = registroLeadtimeComKm(_rotaDoModalLeadtime(), km);
+  document.getElementById('lt-leadtimeHoras').value = registro.leadtimeHoras;
+  aviso.textContent = 'Calculado pelo km: ' + leadtimesDaRotaComKm(registro)
+    .map(o => `${_fmtHorasLt(o.horas)}h (carregando em ${o.cargas.map(_fmtHorasLt).join(' ou ')}h)`).join(' · ') + '. O carregamento é somado depois.';
+}
+
+// Horas digitadas à mão: a rota deixa de ser calculada pelo km
+function horasLeadtimeDigitadas() {
+  document.getElementById('lt-km').value = '';
+  document.getElementById('lt-calculo').textContent = 'Leadtime digitado: vale igual para todos os fornecedores da cidade.';
 }
 
 function fecharModalLeadtime() {
@@ -10973,7 +11146,11 @@ async function salvarLeadtime() {
     return;
   }
 
-  const registro = { origemCidade, origemUf, destinoCidade, destinoUf, leadtimeHoras };
+  const km = parseFloat(document.getElementById('lt-km').value);
+  // km 0 / mapa false em vez de campo ausente: a gravação por diferença só leva campo presente (diferencaCadastro)
+  const registro = km > 0
+    ? registroLeadtimeComKm({ origemCidade, origemUf, destinoCidade, destinoUf }, km, { mapa: false })
+    : { origemCidade, origemUf, destinoCidade, destinoUf, leadtimeHoras, ...(leadtimes[editingLeadtimeIdx]?.km > 0 ? { km: 0, mapa: false } : {}) };
   const isNovo = editingLeadtimeIdx === null || editingLeadtimeIdx === undefined;
   if (isNovo) leadtimes.push(registro);
   else leadtimes[editingLeadtimeIdx] = registro;
@@ -11108,7 +11285,7 @@ function processarArquivoLeadtime(file) {
           l.destinoCidade.toLowerCase() === registro.destinoCidade.toLowerCase() &&
           l.destinoUf.toLowerCase() === registro.destinoUf.toLowerCase()
         );
-        if (existenteIdx >= 0) { leadtimes[existenteIdx] = registro; atualizados++; }
+        if (existenteIdx >= 0) { leadtimes[existenteIdx] = leadtimes[existenteIdx].km > 0 ? { ...registro, km: 0, mapa: false } : registro; atualizados++; }
         else { leadtimes.push(registro); importados++; }
       }
 
@@ -15644,6 +15821,7 @@ function mostrarAjusteChegadaFreteRetorno(motivo) {
 // Atendimento), sem somar tempo de carregamento (ver nota em buscarLeadtimeHorasParaViagem)
 // — é só o deslocamento vazio de volta. Sem leadtime cadastrado pra essa rota, não mexe no
 // campo (fica pro usuário preencher manualmente, mesmo padrão do resto do app).
+const _retornoBuscadoNoMapa = new Set();
 function atualizarChegadaFreteRetorno() {
   const aviso = document.getElementById('fr-chegada-aviso');
   mostrarAjusteChegadaFreteRetorno('');
@@ -15651,7 +15829,19 @@ function atualizarChegadaFreteRetorno() {
   // Sem base de atendimento escolhida ainda, nem tenta — fica esperando o usuário
   // completar o destino (não é "sem leadtime", é "faltando informação").
   if (chegada.horas === undefined) { aviso.style.display = 'none'; return; }
-  if (chegada.horas === null) { aviso.style.display = ''; return; }
+  if (chegada.horas === null) {
+    aviso.style.display = '';
+    // Rota nova: busca no mapa (uma vez por rota) e, se achar, preenche a chegada
+    const rota = rotaSemLeadtime(chegada);
+    const chave = rota && chaveRotaLeadtime(rota);
+    if (rota && !_retornoBuscadoNoMapa.has(chave)) {
+      _retornoBuscadoNoMapa.add(chave);
+      cadastrarLeadtimesPeloMapa([rota]).then(({ criadas }) => {
+        if (criadas && document.getElementById('fr-chegada-aviso').style.display !== 'none') atualizarChegadaFreteRetorno();
+      });
+    }
+    return;
+  }
   aviso.style.display = 'none';
   document.getElementById('fr-dtChegada').value = chegada.dtDescProg.split('/').reverse().join('-');
   document.getElementById('fr-horaChegada').value = chegada.horaDescProg;
@@ -16378,6 +16568,8 @@ async function trocarDestinoInline(realIdx, novoNomeMis) {
   });
   marcarEAgendar(v);
   renderViagensTable();
+  // Destino novo pode ser rota nova: cadastra em segundo plano; a data da viagem não muda aqui, como com rota cadastrada
+  garantirLeadtimeDasViagens([v]).then(({ criadas }) => { if (criadas && activeTab === 1) renderViagensTable(); });
 }
 
 function salvarPlacaInline(realIdx, value) {
@@ -19189,9 +19381,9 @@ function buscarLeadtimeHorasParaViagem(v) {
   // Frete Retorno é só deslocamento vazio de volta ao fornecedor — não carrega nada nesse
   // trecho (o carregamento é a próxima viagem, já no fornecedor), então não soma o tempo
   // médio de carregamento do fornecedor como nas viagens normais.
-  if (v.produto === PRODUTO_RETORNO_VAZIO) return registro.leadtimeHoras;
+  if (v.produto === PRODUTO_RETORNO_VAZIO) return registro.km > 0 ? leadtimePeloKm(registro.km, 0) : registro.leadtimeHoras;
   const tempoCarregamento = fornecedor.tempoCarregamentoHoras ?? TEMPO_CARREGAMENTO_PADRAO_HORAS;
-  return tempoCarregamento + registro.leadtimeHoras;
+  return tempoCarregamento + (registro.km > 0 ? leadtimePeloKm(registro.km, tempoCarregamento) : registro.leadtimeHoras);
 }
 
 // Regras de ajuste do horário de descarga calculado (todas em cascata — um empurrão pode
